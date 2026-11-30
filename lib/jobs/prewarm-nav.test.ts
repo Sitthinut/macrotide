@@ -33,9 +33,24 @@ describe("prewarmNav", () => {
       _warm: warm,
     });
 
-    expect(res).toEqual({ tickersSeen: 2, ok: 2, failed: 0, errors: [] });
+    expect(res).toEqual({ tickersSeen: 2, ok: 2, failed: 0, errors: [], retiredUnavailable: 0 });
     expect(warm).toHaveBeenCalledWith("thai_mutual_fund", "A", "max");
     expect(warm).toHaveBeenCalledWith("thai_mutual_fund", "B", "max");
+  });
+
+  it("does not count a retired class with no fetchable history as a failure", async () => {
+    const warm = vi.fn(async (_source: string, ticker: string) => {
+      if (ticker.startsWith("@")) throw new Error("No NAV data returned");
+      return {};
+    });
+    const res = await prewarmNav({
+      range: "1mo",
+      _listTickers: () => [makeTicker({ ticker: "LIVE" })],
+      _listHeld: () => [makeTicker({ ticker: "@P-OLD/main", projId: "P-OLD" })],
+      _prime: vi.fn(),
+      _warm: warm,
+    });
+    expect(res).toEqual({ tickersSeen: 2, ok: 1, failed: 0, errors: [], retiredUnavailable: 1 });
   });
 
   it("primes the resolution cache from the work-list (ticker → projId + className)", async () => {

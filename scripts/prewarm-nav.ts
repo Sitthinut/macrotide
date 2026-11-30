@@ -107,6 +107,8 @@ async function main() {
   console.log(`  Tickers seen: ${result.tickersSeen}`);
   console.log(`  Warmed (ok):  ${result.ok}`);
   console.log(`  Failed:       ${result.failed}`);
+  if (result.retiredUnavailable > 0)
+    console.log(`  Retired, no history: ${result.retiredUnavailable} (not failures)`);
   if (exceedsErrorThreshold(result.failed, result.tickersSeen)) {
     console.error(
       `Error rate ${result.failed}/${result.tickersSeen} exceeds threshold ` +

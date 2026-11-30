@@ -3,6 +3,7 @@ import { quoteCacheKey } from "@/lib/market/sources";
 import type { TxnKind } from "@/lib/portfolio/lots";
 import { isAnchorKind, isCashKind, signedAmount, signFor } from "@/lib/portfolio/txn-import";
 import { deriveUnits } from "@/lib/portfolio/value-ledger";
+import { navTickerKey, navTickersForBuckets } from "./nav-tickers";
 import { listFundQuotes, navOnDates } from "./quotes";
 import type { Transaction } from "./transactions";
 
@@ -19,7 +20,13 @@ import type { Transaction } from "./transactions";
 
 const DERIVABLE_TRADE = new Set(["buy", "sell", "reinvest"]);
 
-const cacheKey = (r: Transaction): string => quoteCacheKey(r.quoteSource, r.ticker);
+/** The NAV cache key a row prices under: its own ticker, unless the holding's NAV
+ * lives elsewhere (a renamed fund's current code, or a retired class's anchor-scoped
+ * ticker after a different fund took its code — see `navTickersForBuckets`). */
+const cacheKeyWith =
+  (navTickers: Map<string, string>) =>
+  (r: Transaction): string =>
+    quoteCacheKey(r.quoteSource, navTickers.get(navTickerKey(r.bucketId, r.ticker)) ?? r.ticker);
 
 /** A row whose unit count is missing and must be derived from a money total. */
 const needsUnits = (r: Transaction): boolean => {
@@ -52,6 +59,8 @@ const moneyTotal = (r: Transaction): number =>
 export function resolveDerivedUnits(rows: readonly Transaction[]): Transaction[] {
   const targets = rows.filter(isDerivable);
   if (targets.length === 0) return [...rows];
+
+  const cacheKey = cacheKeyWith(navTickersForBuckets(targets.map((r) => r.bucketId)));
 
   const keys = [...new Set(targets.map(cacheKey))];
   const latest = new Map<string, number>();

@@ -175,6 +175,23 @@ describe("sec-thailand provider", () => {
     expect(secThailandProvider.matches("", "EX-CLASS-A")).toBe(false);
   });
 
+  it("fetches a retired class's anchor ticker by proj_id + class, with no code lookup", async () => {
+    const fetchStub = makeFetchStub();
+    vi.stubGlobal("fetch", fetchStub);
+
+    const main = await secThailandProvider.fetchSeries(`@${FAKE_PROJ_ID_MAIN}/main`, "1mo", "1d");
+    const cls = await secThailandProvider.fetchSeries(
+      `@${FAKE_PROJ_ID_PARENT}/EX-CLASS-A`,
+      "1mo",
+      "1d",
+    );
+
+    expect(main.series.length).toBeGreaterThan(0);
+    expect(cls.series.length).toBeGreaterThan(0);
+    const urls = fetchStub.mock.calls.map((c) => (c[0] as URL | string).toString());
+    expect(urls.some((u) => u.includes("/general-info/profiles"))).toBe(false);
+  });
+
   it("resolves a share-class code via fund_class_name lookup", async () => {
     const fetchStub = makeFetchStub();
     vi.stubGlobal("fetch", fetchStub);

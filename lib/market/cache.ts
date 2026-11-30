@@ -4,7 +4,7 @@ import { getMarketDb } from "@/lib/db/context";
 import { fundQuotes, navHistory } from "@/lib/db/schema";
 import { rangeStartDate, type SeriesInterval, type SeriesRange } from "./providers/types";
 import { resolveProviderChain } from "./registry";
-import { quoteCacheKey } from "./sources";
+import { parseRetiredClassTicker, quoteCacheKey } from "./sources";
 
 // Cache freshness. One TTL governs each cached entry — both the daily series and
 // the latest quote derived from it — so a quote refreshes at most once a day.
@@ -19,6 +19,8 @@ import { quoteCacheKey } from "./sources";
 // alone. See docs/reference/auth-and-providers.md § Cache freshness.
 const CACHE_TTL_MS = 24 * 60 * 60_000; // 24h; one window for series + quote
 const FAIL_BACKOFF_MS = 3 * 60_000; // after an upstream error, don't refetch this key for 3 min
+// A retired class with nothing cached and nothing upstream: retry rarely, not per page load.
+const RETIRED_FAIL_BACKOFF_MS = 7 * 24 * 60 * 60_000;
 
 // Negative cache: last upstream-failure time per (source:ticker) key. Stops a
 // 429'd symbol from being re-hit on every page load — that hammer-loop is what
@@ -100,6 +102,16 @@ export async function getCachedSeries(
   const key = cacheKey(source, ticker);
   const cachedQuote = db.select().from(fundQuotes).where(eq(fundQuotes.ticker, key)).get();
 
+  // A retired class (its code taken by a different fund, see `retiredClassTicker`)
+  // publishes no new NAV, so its history is final: fetch it once in full whatever
+  // range was asked (a short daily refresh would find nothing and never refill a
+  // missing series), then always serve the cache.
+  const retired = source === "thai_mutual_fund" && parseRetiredClassTicker(ticker) !== null;
+  const fetchRange: SeriesRange = retired ? "max" : range;
+  if (retired && cachedQuote && rangeCovers(cachedQuote.deepestRange, "max")) {
+    return readCached(db, key, ticker, range, cachedQuote);
+  }
+
   // Serve from cache only when it's fresh AND already deep enough for this
   // request. A wider range than we've stored (e.g. "All" on a fund only ever
   // fetched at 6mo) falls through to a refetch even while the quote is fresh, so
@@ -107,6 +119,7 @@ export async function getCachedSeries(
   if (
     cachedQuote &&
     !force &&
+    !retired &&
     isFresh(cachedQuote.updatedAt, CACHE_TTL_MS) &&
     rangeCovers(cachedQuote.deepestRange, range)
   ) {
@@ -116,7 +129,8 @@ export async function getCachedSeries(
   // Skip the live call if this key failed within the backoff window — serve
   // stale if we have it, otherwise surface the outage.
   const lastFail = recentFailures.get(key);
-  const backingOff = lastFail !== undefined && Date.now() - lastFail < FAIL_BACKOFF_MS;
+  const backoffMs = retired ? RETIRED_FAIL_BACKOFF_MS : FAIL_BACKOFF_MS;
+  const backingOff = lastFail !== undefined && Date.now() - lastFail < backoffMs;
 
   if (!backingOff) {
     // Try each matching provider in preference order — keyed source first,
@@ -129,7 +143,7 @@ export async function getCachedSeries(
     let lastErr: unknown;
     for (const provider of chain) {
       try {
-        const fresh = await provider.fetchSeries(ticker, range, interval);
+        const fresh = await provider.fetchSeries(ticker, fetchRange, interval);
         if (fresh.series.length === 0) {
           lastErr = new Error(`${provider.id} returned no data for ${ticker}`);
           continue; // empty result — try the next provider
@@ -138,8 +152,12 @@ export async function getCachedSeries(
         // Record the deepest range we've fetched so a fresh-but-shallow cache
         // still deepens on a wider request; never shrink it (nightly 6mo
         // refreshes keep a prior "max" depth).
-        const deepest = widerRange(cachedQuote?.deepestRange, range);
-        return persistFresh(db, key, ticker, fresh, deepest);
+        const deepest = widerRange(cachedQuote?.deepestRange, fetchRange);
+        const persisted = persistFresh(db, key, ticker, fresh, deepest);
+        if (!retired) return persisted;
+        // The full fetch is deeper than the caller asked for: answer their range.
+        const row = db.select().from(fundQuotes).where(eq(fundQuotes.ticker, key)).get();
+        return row ? readCached(db, key, ticker, range, row) : persisted;
       } catch (err) {
         lastErr = err; // upstream failed — fall through to the next provider
       }
@@ -147,11 +165,23 @@ export async function getCachedSeries(
     // Every provider failed. Back off this key, then serve the last good values
     // rather than blanking the symbol; only surface the error on a cold cache.
     recentFailures.set(key, Date.now());
+    // A retired class's full history is all there will ever be: once a full fetch
+    // has come back EMPTY, record it as attempted so no later read (a page load,
+    // the nightly warm) asks the SEC for 20 years of nothing again. An outage
+    // (timeout, HTTP error) is not an answer: it keeps the backoff and retries.
+    if (retired && cachedQuote && isNoDataError(lastErr)) {
+      db.update(fundQuotes).set({ deepestRange: "max" }).where(eq(fundQuotes.ticker, key)).run();
+    }
     if (!cachedQuote) throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
   }
 
   if (cachedQuote) return readCached(db, key, ticker, range, cachedQuote);
   throw new Error(`No cached data for ${key}; upstream is backing off`);
+}
+
+/** The upstream answered, with nothing: a provider's empty-series result. */
+function isNoDataError(err: unknown): boolean {
+  return err instanceof Error && /\bno (nav )?data\b/i.test(err.message);
 }
 
 /** Read the cached series + quote for a key (used for fresh and stale serves). */

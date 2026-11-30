@@ -126,4 +126,10 @@ written. (New decisions live in the [Picks table](./README.md#picks), not here.)
   cache-key id — the rest of C is unchanged.
   A holding anchored to a retired row follows the code only to a class of the
   same `proj_id`; a different fund that takes the code is never treated as the
-  holding's fund.
+  holding's fund. When a different fund takes a code, the cached NAV under it moves
+  to the retired class's own anchor-scoped key (`@<proj_id>/<class_name>`) rather
+  than being dropped, so the previous fund's holders keep their last known NAV and
+  the new fund still starts a clean series under the code. Moved rows dated from
+  the new fund's inception (or after the old fund's cancellation) are dropped as
+  possibly the new fund's, never from a date at or before the old series' start,
+  and the retired class is refetched once in full by `proj_id`.

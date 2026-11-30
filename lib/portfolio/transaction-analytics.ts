@@ -1,11 +1,13 @@
 import "server-only";
+import { navTickerKey, navTickersForBuckets } from "@/lib/db/queries/nav-tickers";
 import { listFundQuotes } from "@/lib/db/queries/quotes";
 import { foldableEvents } from "@/lib/db/queries/resolve-derived-units";
 import type { Transaction } from "@/lib/db/queries/transactions";
 import { inferHoldingCurrency } from "@/lib/market/currency";
 import { buildFxConverter } from "@/lib/market/fx";
-import { quoteCacheKey } from "@/lib/market/sources";
+import { parseRetiredClassTicker, quoteCacheKey } from "@/lib/market/sources";
 import { type ContributionSummary, summarizeContributions } from "./contributions";
+import { type EstimatedPrice, retiredFallbackPrice } from "./estimated-price";
 import {
   type BasisPoint,
   type CostBasisMethod,
@@ -52,6 +54,13 @@ export interface TransactionAnalytics {
   irrUnavailable: string | null;
   /** Currencies whose FX rate couldn't be resolved (terminal value degraded). */
   missingFx: string[];
+  /**
+   * Held positions valued at an ESTIMATED price because their own NAV isn't
+   * cached yet: a class whose code a different fund took, valued at its last
+   * price recorded in the ledger, else its average cost. Empty when every
+   * position has a real NAV. For a UI to flag; `marketValue` already includes them.
+   */
+  estimatedPrices: EstimatedPrice[];
 }
 
 // Day this analytics snapshot is "as of" (the terminal cash-flow date).
@@ -140,6 +149,7 @@ export async function computeTransactionAnalytics(
   let irr: number | null = null;
   let irrUnavailable: string | null = null;
   const missingFx: string[] = [];
+  const estimatedPrices: EstimatedPrice[] = [];
 
   if (held.length === 0) {
     // Fully exited — no synthetic terminal flow needed; IRR rests on real flows
@@ -147,9 +157,17 @@ export async function computeTransactionAnalytics(
     marketValue = 0;
     ({ irr, irrUnavailable } = solveIrr(txns, null, opts.asOf, cashFlows));
   } else {
-    const cacheKeys = held.map((p) =>
-      quoteCacheKey(sourceByTicker.get(p.ticker) ?? "market", p.ticker),
-    );
+    // Where each held ticker's NAV is cached (a renamed fund's current code, or a
+    // retired class's anchor-scoped ticker after a different fund took its code).
+    const navTickers = navTickersForBuckets(rows.map((r) => r.bucketId));
+    const navTickerOf = new Map<string, string>();
+    for (const r of rows) {
+      const nav = navTickers.get(navTickerKey(r.bucketId, r.ticker));
+      if (nav && !navTickerOf.has(r.ticker)) navTickerOf.set(r.ticker, nav);
+    }
+    const navKeyOf = (source: string, ticker: string) =>
+      quoteCacheKey(source, navTickerOf.get(ticker) ?? ticker);
+    const cacheKeys = held.map((p) => navKeyOf(sourceByTicker.get(p.ticker) ?? "market", p.ticker));
     const navByKey = new Map<string, number>();
     for (const q of listFundQuotes(cacheKeys)) {
       if (q.nav > 0) navByKey.set(q.ticker, q.nav);
@@ -174,12 +192,23 @@ export async function computeTransactionAnalytics(
       const source = sourceByTicker.get(p.ticker) ?? "market";
       // Cash is priced at 1.0 in its currency; manual uses the latest recorded
       // price; everything else uses the cached NAV.
-      const nav =
+      let nav =
         source === "cash"
           ? 1
           : source === "manual"
             ? manualPrice.get(p.ticker)
-            : navByKey.get(quoteCacheKey(source, p.ticker));
+            : navByKey.get(navKeyOf(source, p.ticker));
+      // A class whose code a different fund took keeps its own NAV under its anchor
+      // key, but until that series is fetched it may have none. Value it at its last
+      // recorded price, then its average cost, and say so in `estimatedPrices`; with
+      // neither it is unpriced like any other position, never silently dropped.
+      if (nav === undefined && parseRetiredClassTicker(navTickerOf.get(p.ticker) ?? "")) {
+        const fallback = retiredFallbackPrice(manualPrice.get(p.ticker), p.costBasis, p.units);
+        if (fallback) {
+          nav = fallback.price;
+          estimatedPrices.push({ ticker: p.ticker, basis: fallback.basis });
+        }
+      }
       const rate = fx.rateOn(currencyFor(source, p.ticker), opts.asOf);
       if (nav === undefined || rate === null) {
         unpriced.push(p.ticker);
@@ -229,6 +258,7 @@ export async function computeTransactionAnalytics(
     irr,
     irrUnavailable,
     missingFx,
+    estimatedPrices,
   };
 }
 

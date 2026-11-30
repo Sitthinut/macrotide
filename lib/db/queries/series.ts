@@ -15,8 +15,9 @@ import { isAnchorKind } from "@/lib/portfolio/txn-import";
 import { getDb, getMarketDb, isDemoRequest, type MarketDb } from "../context";
 import { fundCatalog, holdings as holdingsTable, navHistory } from "../schema";
 import { listBuckets } from "./buckets";
-import { resolveCatalogSymbol } from "./funds";
+import { navTickerFor, resolveCatalogSymbol } from "./funds";
 import { listHoldings } from "./holdings";
+import { navTickerKey, navTickersForBuckets } from "./nav-tickers";
 import { foldableEvents } from "./resolve-derived-units";
 import { listTransactionsForBuckets, type Transaction } from "./transactions";
 
@@ -269,11 +270,15 @@ function holdsDistributingFund(marketDb: MarketDb, tickers: string[]): boolean {
 function tradeImpliedRows(
   events: readonly Transaction[],
   currencyByKey: ReadonlyMap<string, string>,
+  // The NAV cache key each row's position is valued under, so implied prices join
+  // the same series as the cached NAV (a renamed or retired class's NAV lives
+  // under another ticker than the ledger's code).
+  keyOf: (r: Transaction) => string = (r) => quoteCacheKey(r.quoteSource, r.ticker),
 ): { ticker: string; date: string; nav: number }[] {
   const rows: { ticker: string; date: string; nav: number }[] = [];
   for (const r of events) {
     if (r.units == null || r.units <= 0) continue;
-    const key = quoteCacheKey(r.quoteSource, r.ticker);
+    const key = keyOf(r);
     if (currencyByKey.get(key) !== BASE_CURRENCY) continue;
     let price: number | null = null;
     if (r.kind === "buy" || r.kind === "sell" || r.kind === "reinvest") {
@@ -375,40 +380,19 @@ export async function getPortfolioSeries(
     arr.push(r);
   }
 
-  // Map a held (possibly renamed) ledger ticker to the fund's CURRENT code (#235),
-  // so NAV resolves under the symbol the cache + prewarm actually use. Built from
-  // the raw holdings anchors — the enriched list already shows the current code,
-  // losing the stored old one we need to bridge the ledger. Only renamed funds get
-  // an entry; everything else keeps its ledger ticker unchanged.
-  const navTickerByBucketTicker = new Map<string, string>();
-  for (const r of getDb()
-    .select({
-      bucketId: holdingsTable.bucketId,
-      ticker: holdingsTable.ticker,
-      catalogProjId: holdingsTable.catalogProjId,
-      catalogClassName: holdingsTable.catalogClassName,
-      catalogIsin: holdingsTable.catalogIsin,
-    })
-    .from(holdingsTable)
-    .where(
-      inArray(
-        holdingsTable.bucketId,
-        buckets.map((b) => b.id),
-      ),
-    )
-    .all()) {
-    const cur = resolveCatalogSymbol(r)?.currentTicker;
-    if (cur && tickerKey(cur) !== tickerKey(r.ticker))
-      navTickerByBucketTicker.set(`${r.bucketId} ${tickerKey(r.ticker)}`, cur);
-  }
+  // Map a held ledger ticker to the ticker its NAV is cached under (navTickerFor):
+  // a renamed fund's CURRENT code, or a retired class's anchor-scoped ticker when a
+  // different fund took its code. Built from the raw holdings anchors — the
+  // enriched list already shows the current code, losing the stored old one we
+  // need to bridge the ledger. Everything else keeps its ledger ticker unchanged.
+  const navTickerByBucketTicker = navTickersForBuckets(buckets.map((b) => b.id));
 
   // One cache key + currency per (bucket, ledger ticker) — the last row's
   // quote_source wins, matching how the holdings projection routes a ticker.
   const keyByBucketTicker = new Map<string, string>();
   const keyMeta = new Map<string, { quoteSource: string; ticker: string }>();
   for (const r of events) {
-    const navTicker =
-      navTickerByBucketTicker.get(`${r.bucketId} ${tickerKey(r.ticker)}`) ?? r.ticker;
+    const navTicker = navTickerByBucketTicker.get(navTickerKey(r.bucketId, r.ticker)) ?? r.ticker;
     const key = quoteCacheKey(r.quoteSource, navTicker);
     keyByBucketTicker.set(`${r.bucketId} ${tickerKey(r.ticker)}`, key);
     keyMeta.set(key, { quoteSource: r.quoteSource, ticker: navTicker });
@@ -443,7 +427,10 @@ export async function getPortfolioSeries(
   // they seed the forward-fill so a window opening mid-gap is still priced.
   const rowsByKey = new Map<string, Map<string, number>>();
   const firstCachedByKey = new Map<string, string>();
-  for (const r of tradeImpliedRows(events, currencyByKey)) {
+  const valuedUnder = (r: Transaction) =>
+    keyByBucketTicker.get(navTickerKey(r.bucketId, r.ticker)) ??
+    quoteCacheKey(r.quoteSource, r.ticker);
+  for (const r of tradeImpliedRows(events, currencyByKey, valuedUnder)) {
     let m = rowsByKey.get(r.ticker);
     if (!m) {
       m = new Map();
@@ -800,6 +787,7 @@ export async function getHoldingValueSeries(
   const held = getDb()
     .select({
       ticker: holdingsTable.ticker,
+      quoteSource: holdingsTable.quoteSource,
       catalogProjId: holdingsTable.catalogProjId,
       catalogClassName: holdingsTable.catalogClassName,
       catalogIsin: holdingsTable.catalogIsin,
@@ -816,7 +804,7 @@ export async function getHoldingValueSeries(
     held.find((h) => tickerKey(h.ticker) === want) ??
     held.find((h) => tickerKey(resolveCatalogSymbol(h)?.currentTicker ?? "") === want);
   const ledgerTicker = hit?.ticker ?? ticker;
-  const navTicker = hit ? (resolveCatalogSymbol(hit)?.currentTicker ?? hit.ticker) : ticker;
+  const navTicker = hit ? navTickerFor(hit) : ticker;
 
   // One instrument across every bucket it appears in. `foldableEvents` is the
   // same pre-pass holdings/analytics run, so the chart can't disagree with them.

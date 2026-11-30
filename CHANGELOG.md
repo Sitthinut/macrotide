@@ -62,10 +62,10 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   refresh, freezing the catalog. The claim now transfers: the superseded class is
   retired rather than removed (so it stays a valid anchor for anything recorded
   against it) and disappears from listings, search, and pricing. When a *different*
-  fund takes a code, the cached NAV under it is dropped too, so the new fund never
-  charts the previous fund's price history, and a holding of the previous fund is
-  no longer re-linked to the new fund, warmed as it, or shown with its name and
-  fees.
+  fund takes a code, the new fund starts a clean price history under it, and a
+  holding of the previous fund keeps its own last known price instead of picking
+  up the new fund's. It is no longer re-linked to the new fund or shown with its
+  name and fees.
 - **Dividends paid twice on one day are both counted.** A stock that pays a regular
   plus a supplemental dividend on the same ex-date, or a base plus a variable
   component, now stores both — previously the second one aborted the dividend

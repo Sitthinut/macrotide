@@ -105,12 +105,28 @@ previous holder is still there; when a new class claims its code, that row is
 a holdings anchor. NULL is why the column is nullable and why the `UNIQUE` index
 still holds (SQLite permits many NULLs). Every read filters retired rows out, so
 they are not listable, searchable, or priceable. A **cross-fund** handover also
-drops the cached NAV under that code, so the new fund never inherits the previous
-fund's price history; a handover between two classes of the *same* fund keeps it.
+moves the cached NAV under that code to the retired class's own anchor-scoped
+ticker (`@<proj_id>/<class_name>`, `retiredClassTicker`), so the new fund starts
+a clean series under the code and never inherits the previous fund's price
+history; a handover between two classes of the *same* fund keeps it in place.
 A holding anchored to a retired row follows its code to the new owner only when
 that owner is the same fund (same `proj_id`). A holding never resolves to a
 different fund: not when it is re-anchored or rebuilt, not for the NAV pre-warm,
-and not for its catalog name and facts (`resolveCatalogSymbol`).
+and not for its catalog name and facts (`resolveCatalogSymbol`). Its NAV is read
+and fetched under the anchor-scoped ticker instead (`navTickerFor`, used by every
+valuation read: the holdings view, analytics, the fold's derived units, the value
+series and the quote refresh); the Thai SEC provider fetches that ticker by
+`proj_id` and class directly. A retired class publishes no new NAV, so its
+series is fetched once in full (whatever range is asked; an empty answer counts
+as that one attempt) and then served from the cache; the NAV pre-warm counts a
+retired class it can't fetch separately, not as a failure. Rows moved at a
+handover that may already be the new fund's (dated from the new fund's
+inception, or after the old fund's cancellation) are dropped, but never from a
+date at or before the old series' first row or the old fund's own inception (an
+older claimant or a re-registration keeping its inception date drops nothing),
+and the next read refetches the old fund's history in full by `proj_id`. Until it has a NAV, such a holding is valued at its last recorded
+price, then its average cost (listed in the analytics' `estimatedPrices`); with
+neither it counts as unpriced, like any other holding.
 
 Rows are populated by the same SEC general-info/profiles enumeration that builds
 the catalog, de-duped per class — **no extra API calls**. Queries live in

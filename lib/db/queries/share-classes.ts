@@ -5,8 +5,8 @@
 // validates a typed ticker against them.
 
 import "server-only";
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
-import { quoteCacheKey, tickerKey } from "@/lib/market/sources";
+import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
+import { quoteCacheKey, retiredClassTicker, tickerKey } from "@/lib/market/sources";
 import { getDb, getMarketDb } from "../context";
 import { fundCatalog, fundQuotes, fundShareClasses, holdings, navHistory } from "../schema";
 
@@ -44,15 +44,110 @@ function repointNavCache(db: ReturnType<typeof getMarketDb>, oldTicker: string, 
 }
 
 /**
- * Drop the cached NAV/quote rows for a ticker that has changed hands between
- * funds. market.db is regenerable and the next prewarm refills it, so losing a
- * cache entry is cheap; serving the previous fund's prices under the new fund's
- * code is not.
+ * Move the cached NAV/quote rows under a code that a DIFFERENT fund has just taken
+ * to the retired class's anchor-scoped key (`retiredClassTicker`). The code's key
+ * is left empty, so the new fund fills it with its own series and never charts the
+ * previous fund's history; holdings of the previous fund keep their last known NAV
+ * under the anchor key. market.db is regenerable, so OR REPLACE on a rare key
+ * collision is safe.
+ *
+ * The moved series can already hold the new fund's prices: if the SEC reassigned
+ * the code before this sync, a refresh of the code in between fetched the new
+ * fund. Those can only be dated on or after the new fund's inception, and the old
+ * fund has none after its cancellation, so rows from the earlier of those two
+ * dates are dropped, but never from a date at or before the old series' first row
+ * (see `handoverCutoff`), so at least the old fund's own early prices survive. The anchor's quote is then reset to its latest remaining row
+ * and marked not fully fetched, so the next read fetches the old fund's full
+ * history by proj_id (see `getCachedSeries`) and restores any of its own prices in
+ * the dropped window. With neither date known nothing is dropped, and that full
+ * refetch still overwrites every date the old fund has.
  */
-function purgeNavCache(db: ReturnType<typeof getMarketDb>, ticker: string) {
+function moveNavCacheToRetiredClass(
+  db: ReturnType<typeof getMarketDb>,
+  ticker: string,
+  retired: { projId: string; className: string },
+  claimantProjId: string,
+) {
   const key = quoteCacheKey(THAI_SOURCE, ticker);
-  db.run(sql`DELETE FROM ${fundQuotes} WHERE ticker = ${key}`);
-  db.run(sql`DELETE FROM ${navHistory} WHERE ticker = ${key}`);
+  const anchorKey = quoteCacheKey(
+    THAI_SOURCE,
+    retiredClassTicker(retired.projId, retired.className),
+  );
+  db.run(sql`UPDATE OR REPLACE ${fundQuotes} SET ticker = ${anchorKey} WHERE ticker = ${key}`);
+  db.run(sql`UPDATE OR REPLACE ${navHistory} SET ticker = ${anchorKey} WHERE ticker = ${key}`);
+
+  const cutoff = handoverCutoff(db, anchorKey, retired.projId, claimantProjId);
+  if (cutoff) {
+    db.delete(navHistory)
+      .where(and(eq(navHistory.ticker, anchorKey), gte(navHistory.date, cutoff)))
+      .run();
+  }
+  const latest = db
+    .select({ nav: navHistory.nav })
+    .from(navHistory)
+    .where(eq(navHistory.ticker, anchorKey))
+    .orderBy(desc(navHistory.date))
+    .get();
+  // Anchor the quote to the last surviving row; with no history behind it, keep
+  // the moved quote's NAV (the old fund's only known price) rather than lose it.
+  db.update(fundQuotes)
+    .set({
+      ...(latest ? { nav: latest.nav } : {}),
+      d1Pct: null,
+      ytdPct: null,
+      y1Pct: null,
+      deepestRange: null,
+    })
+    .where(eq(fundQuotes.ticker, anchorKey))
+    .run();
+}
+
+/**
+ * The first date a moved series may hold the claiming fund's prices rather than
+ * the retired one's: the claimant's inception, or the day after the retired
+ * fund's cancellation, whichever is earlier. A candidate only counts when it falls
+ * AFTER the moved series' first row and after the retired fund's own inception:
+ * an older fund taking the code, or a re-registration that keeps the original
+ * inception date, has an `init_date` before the old series even starts, and
+ * cutting there would delete prices the retired fund plainly owns. Null when no
+ * candidate is safe (or the catalog knows neither date): nothing is dropped.
+ */
+function handoverCutoff(
+  db: ReturnType<typeof getMarketDb>,
+  anchorKey: string,
+  retiredProjId: string,
+  claimantProjId: string,
+): string | null {
+  const datesOf = (projId: string) =>
+    db
+      .select({ initDate: fundCatalog.initDate, cancelDate: fundCatalog.cancelDate })
+      .from(fundCatalog)
+      .where(eq(fundCatalog.projId, projId))
+      .get();
+  const firstRow = db
+    .select({ date: navHistory.date })
+    .from(navHistory)
+    .where(eq(navHistory.ticker, anchorKey))
+    .orderBy(navHistory.date)
+    .get()?.date;
+  if (!firstRow) return null;
+  const retired = datesOf(retiredProjId);
+  const retiredStart = retired?.initDate?.slice(0, 10);
+  const safe = (d: string) => d > firstRow && (!retiredStart || d > retiredStart);
+
+  const candidates: string[] = [];
+  const claimantStart = datesOf(claimantProjId)?.initDate?.slice(0, 10);
+  if (claimantStart && safe(claimantStart)) candidates.push(claimantStart);
+  const retiredEnd = retired?.cancelDate?.slice(0, 10);
+  if (retiredEnd) {
+    const next = new Date(`${retiredEnd}T00:00:00Z`);
+    if (!Number.isNaN(next.getTime())) {
+      next.setUTCDate(next.getUTCDate() + 1);
+      const dayAfter = next.toISOString().slice(0, 10);
+      if (safe(dayAfter)) candidates.push(dayAfter);
+    }
+  }
+  return candidates.length > 0 ? candidates.sort()[0] : null;
 }
 
 /** Batch-upsert share classes, keyed on (projId, className). A ticker CHANGE for an
@@ -111,10 +206,12 @@ export function upsertShareClasses(rows: ShareClassInsert[]): void {
             .run();
           // A DIFFERENT fund taking the code means the cached NAV under it is the
           // previous fund's price series. Inheriting it would draw a stranger's
-          // history on the new fund's chart, so drop it and let the fetch refill.
-          // (Same fund, code moved between its own classes → the series still
-          // belongs to it; keep it.)
-          if (heldBy.projId !== row.projId) purgeNavCache(db, row.ticker);
+          // history on the new fund's chart, so move it to the retired class's own
+          // key and let the fetch refill the code for the new fund. (Same fund,
+          // code moved between its own classes → the series still belongs to it;
+          // keep it.)
+          if (heldBy.projId !== row.projId)
+            moveNavCacheToRetiredClass(db, row.ticker, heldBy, row.projId);
         }
       }
 
@@ -229,6 +326,9 @@ export function listActiveShareClassTickers(
  * request-path query would instead scope per user. The catalog (market.db) is
  * joined app-side via the stable `(proj_id, class_name)` anchor (so a renamed
  * holding resolves to its current symbol), with a ticker match for unanchored rows.
+ * A holding whose class gave up its code to a DIFFERENT fund is warmed under the
+ * retired class's anchor-scoped ticker (`retiredClassTicker`), which the provider
+ * fetches by proj_id, never as the fund that now owns the code.
  * Two batched market.db queries — not one per held row — since the held set grows
  * with the whole user base.
  */
@@ -251,16 +351,24 @@ export function listHeldShareClassTickers(): ShareClassTicker[] {
   };
   // Partition once: anchored rows resolve by (proj_id, class_name); the rest by an
   // upper-cased ticker match. Then ONE batched query per partition.
-  const anchorPairs = new Map<string, string>();
+  // Anchor pair → every held code recorded against it (users may differ).
+  const anchorPairs = new Map<string, Set<string>>();
   const projIds = new Set<string>();
   // Unanchored rows take whichever class owns their code now.
   const unanchoredKeys = new Set<string>();
-  // Codes reached through a retired anchor → the proj_id that must own them now.
-  const successorOf = new Map<string, Set<string>>();
+  // Code → proj_ids it is pinned to by a fund-only anchor (proj_id, no class name).
+  const pinnedTo = new Map<string, Set<string>>();
+  const addTo = (m: Map<string, Set<string>>, k: string, v: string) =>
+    m.set(k, (m.get(k) ?? new Set<string>()).add(v));
+  // Held code → the retired anchor rows that reach it. Each follows the code only
+  // to a class of its own fund; otherwise it is warmed under its own anchor key.
+  const retiredByCode = new Map<string, Array<Omit<ShareClassTicker, "ticker">>>();
   for (const h of held) {
     if (h.projId && h.className) {
-      anchorPairs.set(`${h.projId} ${h.className}`, h.ticker);
+      addTo(anchorPairs, `${h.projId} ${h.className}`, h.ticker);
       projIds.add(h.projId);
+    } else if (h.projId && h.ticker.trim()) {
+      addTo(pinnedTo, tickerKey(h.ticker), h.projId);
     } else if (h.ticker.trim()) {
       unanchoredKeys.add(tickerKey(h.ticker));
     }
@@ -273,28 +381,29 @@ export function listHeldShareClassTickers(): ShareClassTicker[] {
       .innerJoin(fundCatalog, eq(fundShareClasses.projId, fundCatalog.projId))
       .where(inArray(fundShareClasses.projId, [...projIds]))
       .all()) {
-      const heldTicker = anchorPairs.get(`${r.projId} ${r.className}`);
-      if (heldTicker === undefined) continue;
+      const heldTickers = anchorPairs.get(`${r.projId} ${r.className}`);
+      if (heldTickers === undefined) continue;
       // The anchored class gave up its code (NULL ticker). Fall through to the
       // ticker pass on the code the user actually holds, but accept its new owner
       // only when it is the SAME fund (a single-class fund going multi-class), so
       // the NAV keeps updating across that handover. A different fund owning the
       // code (a recycled fixed-term code, a re-registration under a new proj_id)
-      // is not this holding's fund; warming it would price the holding as that
-      // stranger, so the ticker pass drops it.
+      // is not this holding's fund: the retired class is warmed under its own
+      // anchor-scoped key instead (see `retiredClassTicker`).
       if (r.ticker === null) {
-        if (heldTicker.trim()) {
+        const { ticker: _retired, ...anchor } = r;
+        for (const heldTicker of heldTickers) {
+          if (!heldTicker.trim()) continue;
           const k = tickerKey(heldTicker);
-          const owners = successorOf.get(k) ?? new Set<string>();
-          owners.add(r.projId);
-          successorOf.set(k, owners);
+          retiredByCode.set(k, [...(retiredByCode.get(k) ?? []), anchor]);
         }
         continue;
       }
       out.set(r.ticker, { ...r, ticker: r.ticker });
     }
   }
-  const tickerKeys = new Set([...unanchoredKeys, ...successorOf.keys()]);
+  const tickerKeys = new Set([...unanchoredKeys, ...retiredByCode.keys(), ...pinnedTo.keys()]);
+  const followed = new Set<string>(); // `${code} ${projId}` handed over within a fund
   if (tickerKeys.size > 0) {
     for (const r of liveTickers(
       db
@@ -305,7 +414,17 @@ export function listHeldShareClassTickers(): ShareClassTicker[] {
         .all(),
     )) {
       const k = tickerKey(r.ticker);
-      if (unanchoredKeys.has(k) || successorOf.get(k)?.has(r.projId)) out.set(r.ticker, r);
+      const sameFund = retiredByCode.get(k)?.some((a) => a.projId === r.projId) ?? false;
+      if (sameFund) followed.add(`${k} ${r.projId}`);
+      const pinned = pinnedTo.get(k)?.has(r.projId) ?? false;
+      if (unanchoredKeys.has(k) || sameFund || pinned) out.set(r.ticker, r);
+    }
+  }
+  for (const [k, anchors] of retiredByCode) {
+    for (const a of anchors) {
+      if (followed.has(`${k} ${a.projId}`)) continue;
+      const ticker = retiredClassTicker(a.projId, a.className);
+      out.set(ticker, { ...a, ticker });
     }
   }
   return [...out.values()];
