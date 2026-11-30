@@ -65,7 +65,8 @@ Browser ──HTTPS──▶ Reverse proxy (Caddy) ──▶ Next.js (App Router
 | **API** | [app/api/](../../app/api) | Route handlers. Validate, run inside `withDb`, call queries. See [api reference](../reference/api.md). |
 | **Domain logic** | [lib/portfolio/](../../lib/portfolio), [lib/market/](../../lib/market), [lib/memory/](../../lib/memory), [lib/advisor/](../../lib/advisor), [lib/ai/](../../lib/ai) | Pure-ish helpers and integrations: analytics, market providers, memory, Advisor tools, model provider. |
 | **Persistence** | [lib/db/](../../lib/db) | Drizzle client, [schema](../../lib/db/schema) (split app/market), the two-handle context, migrations, and all queries (`server-only`). |
-| **Auth** | [lib/auth/](../../lib/auth) | better-auth singleton, session helpers, providers. |
+| **Auth** | [lib/auth/](../../lib/auth) | better-auth singleton (including the OAuth server for MCP clients), session helpers, providers. |
+| **MCP** | [lib/mcp/](../../lib/mcp) | The MCP endpoint's auth gate, the server over the Advisor's read tools, app keys, connected apps. See [mcp reference](../reference/mcp.md). |
 | **Content** | [lib/static/](../../lib/static) | Editorial strings and placeholder analytics, shipped in the bundle. |
 
 A strict boundary: **components never import `lib/db/queries/*` or
@@ -280,6 +281,7 @@ lib/db/queries/            All DB access, server-only
 lib/auth/                  better-auth singleton + session helpers
 lib/ai/                    OpenRouter provider, summarization
 lib/advisor/, lib/memory/  Advisor tools + long-term memory
+lib/mcp/                   MCP endpoint: auth gate, server, app keys
 lib/market/                Provider registry, cache, index/FX chain + Thai SEC
 lib/search/                In-memory MiniSearch indexes (fund + US security)
 lib/stores/                Typed useSyncExternalStore UI stores

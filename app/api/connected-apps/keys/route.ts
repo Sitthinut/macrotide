@@ -1,0 +1,49 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { accountUser } from "@/lib/api/account-user";
+import { withDb } from "@/lib/api/with-db";
+import { mcpEnabled } from "@/lib/auth/base-url";
+import { APP_KEY_NAME_MAX, createAppKey, listAppKeys } from "@/lib/mcp/app-keys";
+
+// Create an app key: a bearer key for an MCP client that can't sign in through
+// a browser. The plaintext key is in this response only.
+export const dynamic = "force-dynamic";
+
+/** Live keys per user; a guard against runaway creation. */
+const MAX_LIVE_KEYS = 20;
+
+const createBody = z.object({
+  name: z.string().trim().min(1).max(APP_KEY_NAME_MAX),
+  expiresInDays: z.number().int().min(1).max(3650).nullish(),
+});
+
+export async function POST(req: Request) {
+  return withDb(async (ctx) => {
+    const userId = accountUser(ctx);
+    if (typeof userId !== "string") return userId;
+    if (!mcpEnabled()) return NextResponse.json({ error: "mcp_unavailable" }, { status: 404 });
+    const parsed = createBody.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error: "validation_failed",
+          message: `Give the key a name (up to ${APP_KEY_NAME_MAX} characters).`,
+        },
+        { status: 400 },
+      );
+    }
+    if (listAppKeys(userId).length >= MAX_LIVE_KEYS) {
+      return NextResponse.json(
+        { error: "too_many_keys", message: `Revoke a key first (limit ${MAX_LIVE_KEYS}).` },
+        { status: 409 },
+      );
+    }
+    const days = parsed.data.expiresInDays;
+    const { key, summary } = createAppKey({
+      userId,
+      name: parsed.data.name,
+      expiresAt: days ? new Date(Date.now() + days * 86_400_000) : null,
+    });
+    return NextResponse.json({ key, summary }, { status: 201 });
+  });
+}

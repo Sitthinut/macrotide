@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { globalRateLimit, rateLimit } from "./rate-limit";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { globalRateLimit, isRateLimited, rateLimit } from "./rate-limit";
 
 const TEST_CFG = { scope: "test", limit: 3, windowMs: 1000 };
 
@@ -61,5 +61,34 @@ describe("globalRateLimit (IP-independent circuit breaker)", () => {
     globalRateLimit(G);
     expect(globalRateLimit(G).ok).toBe(false);
     expect(globalRateLimit({ ...G, scope: "chat-global-test" }).ok).toBe(true);
+  });
+});
+
+describe("isRateLimited", () => {
+  it("reports the limit without counting a request", () => {
+    expect(isRateLimited("9.9.9.9", TEST_CFG)).toBe(false);
+    rateLimit("9.9.9.9", TEST_CFG);
+    rateLimit("9.9.9.9", TEST_CFG);
+    expect(isRateLimited("9.9.9.9", TEST_CFG)).toBe(false);
+    rateLimit("9.9.9.9", TEST_CFG);
+    expect(isRateLimited("9.9.9.9", TEST_CFG)).toBe(true);
+    expect(isRateLimited("9.9.9.9", TEST_CFG)).toBe(true);
+  });
+});
+
+describe("rateLimit eviction", () => {
+  it("sweeps expired windows so caller-chosen keys can't grow the map forever", () => {
+    vi.useFakeTimers();
+    try {
+      const cfg = { scope: "evict", limit: 1, windowMs: 1000 };
+      for (let i = 0; i < 6000; i++) rateLimit(`k${i}`, cfg);
+      const map = globalForRl.__macrotideRateBuckets as Map<string, unknown>;
+      expect(map.size).toBe(6000);
+      vi.advanceTimersByTime(1500);
+      rateLimit("fresh", cfg);
+      expect(map.size).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

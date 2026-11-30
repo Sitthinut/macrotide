@@ -8,6 +8,7 @@ the code. Come here to check a fact, not to learn a workflow.
 | [Configuration](./configuration.md) | How configuration is loaded + the canonical env-var table |
 | [Auth & AI providers](./auth-and-providers.md) | Passkeys, OpenRouter, rate limits, where data lives |
 | [API routes](./api.md) | Every `app/api/*` route handler, grouped by domain |
+| [MCP server](./mcp.md) | The MCP endpoint for users' own agents: authorization, app keys, tools and result conventions |
 | [Data model](./data-model.md) | The SQLite tables, key columns, and relationships |
 | [Design system](./design-system.md) | The real CSS tokens, high-reuse classes, and shared UI components for building matching UI |
 

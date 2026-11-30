@@ -12,6 +12,7 @@ import { LINK_ERROR_CALLBACK_URL } from "@/lib/auth/oauth-errors";
 import { isPlaceholderEmail } from "@/lib/auth/placeholder-email";
 import { useResource } from "@/lib/fetchers/swr";
 import { fmtTokens } from "@/lib/format";
+import { ConnectedApps } from "./ConnectedApps";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -765,6 +766,9 @@ export function AccountScreen({
         </div>
       </div>
 
+      {/* ── Connected apps (MCP clients and app keys); accounts only ── */}
+      {!isDemo && <ConnectedApps />}
+
       {/* ── Today's usage ── */}
       <div className="section">
         <div className="section-header">
@@ -893,7 +897,8 @@ export function AccountScreen({
             lineHeight: 1.5,
           }}
         >
-          Revokes all active sessions across all devices. You'll be redirected to sign in.
+          Revokes all active sessions across all devices. You'll be redirected to sign in. Connected
+          apps stay connected; disconnect them under Connected apps.
         </div>
       </div>
 

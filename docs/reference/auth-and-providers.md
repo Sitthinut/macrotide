@@ -82,6 +82,21 @@ path ever lets someone claim an address they haven't proven. Full rationale:
 - Stored as a `passkey` row in the same SQLite as app data, with `publicKey` + `credentialID` + `counter` columns. We never see the private key — it lives on the device's secure enclave.
 - Email/password exists only as a hidden bootstrap: passkey signup creates the `user` row via it with a random, unknowable password and no password sign-in UI, then registers the passkey. It's never a usable login. Magic-link email is on the roadmap (needs a transactional sender).
 
+## OAuth server for MCP clients
+
+Macrotide is also an OAuth 2.1 authorization server, so a user's own agents
+(Claude, Claude Code, Codex) can connect to the MCP endpoint with that user's
+sign-in. better-auth's `jwt` plugin holds the signing keys (`/api/auth/jwks`);
+`mcp` (built on `@better-auth/oauth-provider`) issues tokens bound to
+`<PUBLIC_APP_URL>/api/mcp`; `cimd` registers clients by Client ID Metadata
+Document. Open dynamic registration and the client-credentials grant are off, the
+client-admin endpoints refuse every caller (`clientPrivileges`), and the JWT
+plugin's session-to-token `/api/auth/token` is disabled. These plugins load only
+when `PUBLIC_APP_URL` is HTTPS (or localhost); otherwise connected apps are off. Access tokens
+live 15 minutes; refresh tokens 30 days from last use, rotating. Apps that can't
+sign in through a browser use app keys instead. No new env vars: the resource and
+issuer derive from `PUBLIC_APP_URL`. Full detail: [mcp.md](./mcp.md).
+
 ## AI provider — OpenRouter
 
 `/api/chat` resolves the model based on whether the request carries a demo cookie:
@@ -270,11 +285,14 @@ good value is served stale rather than blanked.
 
 `/api/chat` is IP-rate-limited at **20 requests/minute** regardless of demo / owner status. Demo sessions add a **10-turn-per-session** cap on top. Both are in-memory; replace with Upstash/Redis when you go multi-instance.
 
+`/api/mcp` is limited to **120 calls/minute per user** (not per IP). Auth POSTs are limited to 10/minute per IP, except the OAuth token and revocation endpoints, which get 300/minute per IP, a process-wide ceiling of 600/minute, and 20/minute per grant being redeemed: hosted MCP clients refresh every user's tokens from one shared range of server addresses. The OAuth plugin's own per-IP limits on those two paths are switched off for the same reason. On `/api/mcp`, an IP whose presented credentials fail 30 times in a minute is refused for the rest of that minute. The in-memory limiter sweeps expired windows, so keys a caller chooses (a grant) can't grow it without bound.
+
 ## Where the data lives
 
 | Item | Storage |
 | --- | --- |
 | Owner user/session/passkey | `data/app.db` (better-auth tables) |
+| OAuth clients, grants, refresh tokens, signing keys; app key hashes | `data/app.db` (better-auth OAuth tables, `mcp_app_key`) |
 | Owner portfolio/journal/etc | `data/app.db` (app tables) |
 | Fund catalog/fees + NAV/quote cache | `data/market.db` (regenerable; not backed up) |
 | Demo session data | In-memory app.db, keyed by demo cookie, swept after 1h idle; reads the shared real market.db |

@@ -50,10 +50,14 @@
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^2.0.47",
+    "@better-auth/cimd": "^1.7.29",
     "@better-auth/core": "^1.7.29",
+    "@better-auth/mcp": "^1.7.29",
+    "@better-auth/oauth-provider": "^1.7.29",
     "@better-auth/passkey": "^1.7.29",
     "@dnd-kit/helpers": "^0.4.0",
     "@dnd-kit/react": "^0.4.0",
+    "@modelcontextprotocol/server": "^2.4.0",
     "ai": "^6.0.191",
     "better-auth": "^1.7.29",
     "better-sqlite3": "^12.10.0",
@@ -76,6 +80,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.4.16",
+    "@modelcontextprotocol/client": "^2.4.0",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "25.9.1",
     "@types/qrcode": "^1.5.6",

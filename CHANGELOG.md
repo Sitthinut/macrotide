@@ -15,6 +15,11 @@ cut: this section is sliced into a dated/versioned heading and a fresh
 
 ### Added
 
+- **Connect your own apps over MCP.** Claude, Claude Code, Codex and other MCP
+  apps can read your portfolio, performance, plan and journal, and search funds,
+  after you sign in and approve them on a consent screen. Each app sees only
+  your data. Account → Connected apps lists what's connected, disconnects an app
+  at once, and creates app keys for apps that can't sign in through a browser.
 - **Broker sync has size limits and saves all or nothing.** One sync can
   include up to 50 broker accounts, and each user can link up to 100 (accounts
   already linked keep syncing). The login label, account and fund names, order

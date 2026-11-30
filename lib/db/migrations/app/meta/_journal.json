@@ -190,6 +190,13 @@
       "when": 1795782218265,
       "tag": "0026_user_scoped_broker_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "6",
+      "when": 1796037038731,
+      "tag": "0027_mcp_oauth_and_app_keys",
+      "breakpoints": true
     }
   ]
 }
