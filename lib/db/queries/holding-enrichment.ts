@@ -119,7 +119,11 @@ export function catalogMetadataForHoldings(tickers: string[]): Map<string, Catal
   return out;
 }
 
-/** The latest positive market price recorded in a holding's own ledger, if any. */
+/**
+ * The latest positive market price recorded in a holding's own ledger, if any:
+ * latest trade date, then latest entry, the same rule as `isLaterRecordedPrice`
+ * (which the analytics use), so both views pick the same price.
+ */
 function latestRecordedPrice(bucketId: string, ticker: string): number | null {
   const row = getDb()
     .select({ price: transactions.marketPrice })

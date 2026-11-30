@@ -1180,6 +1180,21 @@ export function navTickerFor(input: {
       .get();
     if (retired && retired.ticker === null) return retiredClassTicker(projId, className);
   }
+  if (thai && projId && !className) {
+    // A fund-only anchor (no class recorded) whose code now belongs to a different
+    // fund: pricing under the code would value it as that fund. Use its own fund's
+    // retired class when there is exactly one; otherwise the fund's "main" anchor
+    // key, which may hold no series, so valuation falls back to an estimated price.
+    const owner = resolveShareClassByTicker(input.ticker);
+    if (owner && owner.projId !== projId) {
+      const retired = getMarketDb()
+        .select({ className: fundShareClasses.className })
+        .from(fundShareClasses)
+        .where(and(eq(fundShareClasses.projId, projId), isNull(fundShareClasses.ticker)))
+        .all();
+      return retiredClassTicker(projId, retired.length === 1 ? retired[0].className : "main");
+    }
+  }
   return input.ticker;
 }
 
