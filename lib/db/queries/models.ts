@@ -42,25 +42,29 @@ const allocationSlice = z.object({
 });
 
 /**
- * Request body for updating a model portfolio: any subset of the editable fields,
- * each type-checked; unknown keys are dropped. `name` and `allocation` are NOT
- * NULL columns, so they can be changed but not cleared.
+ * Request body for creating a model portfolio: the editable fields, each
+ * type-checked; unknown keys (id, owner, `builtIn`, timestamps) are dropped, so
+ * the server alone sets them. `name` and `allocation` are NOT NULL columns.
  */
-export const modelUpdateBody = z
-  .object({
-    name: z.string().trim().min(1).max(200),
-    tagline: shortText(500).nullable(),
-    blurb: z.string().max(5000).nullable(),
-    allocation: z.array(allocationSlice).min(1).max(100),
-    expectedReturn: z.number().finite().nullable(),
-    expectedVolatility: z.number().finite().nullable(),
-    ter: z.number().finite().nullable(),
-    horizon: shortText(200).nullable(),
-    risk: shortText(200).nullable(),
-    pros: listOfText.nullable(),
-    cons: listOfText.nullable(),
-  })
-  .partial();
+export const modelCreateBody = z.object({
+  name: z.string().trim().min(1).max(200),
+  tagline: shortText(500).nullish(),
+  blurb: z.string().max(5000).nullish(),
+  allocation: z.array(allocationSlice).min(1).max(100),
+  expectedReturn: z.number().finite().nullish(),
+  expectedVolatility: z.number().finite().nullish(),
+  ter: z.number().finite().nullish(),
+  horizon: shortText(200).nullish(),
+  risk: shortText(200).nullish(),
+  pros: listOfText.nullish(),
+  cons: listOfText.nullish(),
+});
+
+/**
+ * Request body for updating a model portfolio: any subset of the create fields.
+ * `name` and `allocation` can be changed but not cleared.
+ */
+export const modelUpdateBody = modelCreateBody.partial();
 
 export function listModelPortfolios(): ModelPortfolio[] {
   return (

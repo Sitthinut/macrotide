@@ -1,7 +1,7 @@
-// The model-portfolio edit route type-checks its body: malformed JSON is a 400
-// bad_request, an invalid field a 400 validation_failed, and neither stores
-// anything. Only the editable fields pass; ownership and builtIn stay
-// server-managed.
+// The model-portfolio create and edit routes type-check their body: malformed
+// JSON is a 400 bad_request, an invalid field a 400 validation_failed, and
+// neither stores anything. Only the editable fields pass; the id, owner and
+// builtIn stay server-managed.
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -10,9 +10,10 @@ vi.mock("@/lib/api/with-db", () => ({
 }));
 
 import { PATCH } from "@/app/api/models/[id]/route";
+import { POST } from "@/app/api/models/route";
 import { getDb, runWithUserScope } from "@/lib/db/context";
 import { createModelPortfolio, getModelPortfolio } from "@/lib/db/queries/models";
-import { user } from "@/lib/db/schema";
+import { modelPortfolios, user } from "@/lib/db/schema";
 import { withFreshContext } from "@/tests/db-helpers";
 
 function seedUser(id: string): void {
@@ -136,6 +137,82 @@ describe("PATCH /api/models/[id]", () => {
       await runWithUserScope("bob", async () => {
         expect(getModelPortfolio("m-bob")?.name).toBe("Bob's");
       });
+    });
+  });
+});
+
+function post(body: unknown): Promise<Response> {
+  return POST(
+    new Request("http://localhost/api/models", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    }),
+  );
+}
+
+const models = () => getDb().select().from(modelPortfolios).all();
+
+describe("POST /api/models", () => {
+  it("mints the id, stamps the caller as owner, and never stores a built-in", async () => {
+    await asAlice(async () => {
+      // The shape the Models screen's duplicate action sends.
+      const res = await post({
+        id: "custom_123",
+        name: "Mine (copy)",
+        tagline: null,
+        blurb: null,
+        builtIn: true,
+        userId: "bob",
+        createdAt: "2000-01-01",
+        allocation: ALLOCATION,
+        expectedReturn: 6.5,
+        expectedVolatility: null,
+        ter: 0.4,
+        horizon: null,
+        risk: "Moderate",
+        pros: ["Diversified"],
+        cons: [],
+        extra: "x",
+      });
+      expect(res.status).toBe(201);
+      const body = await res.json();
+      expect(body.id).toMatch(/^[0-9a-f-]{36}$/);
+      expect(getModelPortfolio(body.id)).toMatchObject({
+        name: "Mine (copy)",
+        allocation: ALLOCATION,
+        expectedReturn: 6.5,
+        risk: "Moderate",
+        pros: ["Diversified"],
+        userId: "alice",
+        builtIn: false,
+      });
+      expect(getModelPortfolio("custom_123")).toBeUndefined();
+    });
+  });
+
+  it("answers malformed JSON with 400 bad_request", async () => {
+    await asAlice(async () => {
+      const res = await post("{not json");
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "bad_request" });
+      expect(models()).toHaveLength(1);
+    });
+  });
+
+  it.each([
+    ["no name", { allocation: ALLOCATION }],
+    ["a null name", { name: null, allocation: ALLOCATION }],
+    ["no allocation", { name: "New" }],
+    ["an empty allocation", { name: "New", allocation: [] }],
+    ["an allocation that isn't a list", { name: "New", allocation: "60/40" }],
+    ["a body that isn't an object", ["New"]],
+  ])("refuses %s with 400 validation_failed and stores nothing", async (_label, body) => {
+    await asAlice(async () => {
+      const res = await post(body);
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe("validation_failed");
+      expect(models()).toHaveLength(1);
     });
   });
 });
