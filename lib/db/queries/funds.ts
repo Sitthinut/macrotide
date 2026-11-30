@@ -998,8 +998,22 @@ const toSymbol = (r: ShareClassRow | undefined): CatalogSymbol | null =>
     ? null
     : { projId: r.projId, className: r.className, currentTicker: r.ticker, isin: r.isin };
 
-/** Resolve a stored anchor `(projId, className)` to the current share class. */
-export function resolveShareClassByAnchor(projId: string, className: string): CatalogSymbol | null {
+/**
+ * Resolve a stored anchor `(projId, className)` to the current share class.
+ *
+ * When the anchored class is RETIRED (it gave up its code), its successor is the
+ * class of the SAME fund that now holds the code the holding was recorded under
+ * (`heldTicker`) — a single-class fund going multi-class moves its code off the
+ * "main" row. The parent abbr is not a fallback then: a multi-class fund's abbr is
+ * a parent code, not a priceable class (and may have changed with the move), so a
+ * retired "main" anchor takes the abbr only where a class of its own fund holds it
+ * as a code. The plain abbr fallback serves a "main" anchor with no share-class row.
+ */
+export function resolveShareClassByAnchor(
+  projId: string,
+  className: string,
+  heldTicker?: string,
+): CatalogSymbol | null {
   const db = getMarketDb();
   const sc = db
     .select(SHARE_CLASS_COLS)
@@ -1008,9 +1022,38 @@ export function resolveShareClassByAnchor(projId: string, className: string): Ca
     .get();
   const sym = toSymbol(sc);
   if (sym) return sym;
-  // A single-class fund exposes the parent abbr as the holdable ticker — unless a
-  // different fund's class now claims that code (a recycled fixed-term code, a
-  // re-registration): its NAV cache is the other fund's prices, not this one's.
+  if (sc) {
+    const sameFundClassHolding = (code: string | null | undefined) => {
+      const key = code ? tickerKey(code) : "";
+      if (!key) return null;
+      return toSymbol(
+        db
+          .select(SHARE_CLASS_COLS)
+          .from(fundShareClasses)
+          .where(
+            and(
+              eq(fundShareClasses.projId, projId),
+              sql`upper(${fundShareClasses.ticker}) = ${key}`,
+            ),
+          )
+          .get(),
+      );
+    };
+    // The held code first; then the fund's abbr, but only where one of its own
+    // classes holds it (a holding recorded under an older, since-renamed code).
+    if (className !== "main") return sameFundClassHolding(heldTicker);
+    const abbr = () =>
+      db
+        .select({ abbr: fundCatalog.abbrName })
+        .from(fundCatalog)
+        .where(eq(fundCatalog.projId, projId))
+        .get()?.abbr;
+    return sameFundClassHolding(heldTicker) ?? sameFundClassHolding(abbr());
+  }
+  // A single-class fund with no share-class row exposes the parent abbr as the
+  // holdable ticker — unless a different fund's class now claims that code (a
+  // recycled fixed-term code, a re-registration): its NAV cache is the other
+  // fund's prices, not this one's.
   if (className === "main") {
     const cat = db
       .select({ abbr: fundCatalog.abbrName })
@@ -1103,7 +1146,7 @@ export function resolveCatalogSymbol(input: {
     if (byIsin) return byIsin;
   }
   if (anchoredTo && input.catalogClassName) {
-    const byAnchor = resolveShareClassByAnchor(anchoredTo, input.catalogClassName);
+    const byAnchor = resolveShareClassByAnchor(anchoredTo, input.catalogClassName, input.ticker);
     if (byAnchor) return byAnchor;
   }
   const byTicker = resolveShareClassByTicker(input.ticker);

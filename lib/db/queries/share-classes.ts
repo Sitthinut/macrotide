@@ -265,17 +265,24 @@ export function listHeldShareClassTickers(): ShareClassTicker[] {
   };
   // Partition once: anchored rows resolve by (proj_id, class_name); the rest by an
   // upper-cased ticker match. Then ONE batched query per partition.
-  const anchorPairs = new Map<string, string>();
+  // Anchor pair → every held code recorded against it (users may differ).
+  const anchorPairs = new Map<string, Set<string>>();
   const projIds = new Set<string>();
   // Unanchored rows take whichever class owns their code now.
   const unanchoredKeys = new Set<string>();
+  // Code → proj_ids it is pinned to by a fund-only anchor (proj_id, no class name).
+  const pinnedTo = new Map<string, Set<string>>();
+  const addTo = (m: Map<string, Set<string>>, k: string, v: string) =>
+    m.set(k, (m.get(k) ?? new Set<string>()).add(v));
   // Held code → the retired anchor rows that reach it. Each follows the code only
   // to a class of its own fund; otherwise it is warmed under its own anchor key.
   const retiredByCode = new Map<string, Array<Omit<ShareClassTicker, "ticker">>>();
   for (const h of held) {
     if (h.projId && h.className) {
-      anchorPairs.set(`${h.projId} ${h.className}`, h.ticker);
+      addTo(anchorPairs, `${h.projId} ${h.className}`, h.ticker);
       projIds.add(h.projId);
+    } else if (h.projId && h.ticker.trim()) {
+      addTo(pinnedTo, tickerKey(h.ticker), h.projId);
     } else if (h.ticker.trim()) {
       unanchoredKeys.add(tickerKey(h.ticker));
     }
@@ -288,8 +295,8 @@ export function listHeldShareClassTickers(): ShareClassTicker[] {
       .innerJoin(fundCatalog, eq(fundShareClasses.projId, fundCatalog.projId))
       .where(inArray(fundShareClasses.projId, [...projIds]))
       .all()) {
-      const heldTicker = anchorPairs.get(`${r.projId} ${r.className}`);
-      if (heldTicker === undefined) continue;
+      const heldTickers = anchorPairs.get(`${r.projId} ${r.className}`);
+      if (heldTickers === undefined) continue;
       // The anchored class gave up its code (NULL ticker). Fall through to the
       // ticker pass on the code the user actually holds, but accept its new owner
       // only when it is the SAME fund (a single-class fund going multi-class), so
@@ -298,9 +305,10 @@ export function listHeldShareClassTickers(): ShareClassTicker[] {
       // is not this holding's fund: the retired class is warmed under its own
       // anchor-scoped key instead (see `retiredClassTicker`).
       if (r.ticker === null) {
-        if (heldTicker.trim()) {
+        const { ticker: _retired, ...anchor } = r;
+        for (const heldTicker of heldTickers) {
+          if (!heldTicker.trim()) continue;
           const k = tickerKey(heldTicker);
-          const { ticker: _retired, ...anchor } = r;
           retiredByCode.set(k, [...(retiredByCode.get(k) ?? []), anchor]);
         }
         continue;
@@ -308,7 +316,7 @@ export function listHeldShareClassTickers(): ShareClassTicker[] {
       out.set(r.ticker, { ...r, ticker: r.ticker });
     }
   }
-  const tickerKeys = new Set([...unanchoredKeys, ...retiredByCode.keys()]);
+  const tickerKeys = new Set([...unanchoredKeys, ...retiredByCode.keys(), ...pinnedTo.keys()]);
   const followed = new Set<string>(); // `${code} ${projId}` handed over within a fund
   if (tickerKeys.size > 0) {
     for (const r of liveTickers(
@@ -322,7 +330,8 @@ export function listHeldShareClassTickers(): ShareClassTicker[] {
       const k = tickerKey(r.ticker);
       const sameFund = retiredByCode.get(k)?.some((a) => a.projId === r.projId) ?? false;
       if (sameFund) followed.add(`${k} ${r.projId}`);
-      if (unanchoredKeys.has(k) || sameFund) out.set(r.ticker, r);
+      const pinned = pinnedTo.get(k)?.has(r.projId) ?? false;
+      if (unanchoredKeys.has(k) || sameFund || pinned) out.set(r.ticker, r);
     }
   }
   for (const [k, anchors] of retiredByCode) {

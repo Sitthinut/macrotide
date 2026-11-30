@@ -9,7 +9,7 @@ vi.mock("@/lib/market/fx", async (orig) => ({
 
 import { runWithDbContext } from "@/lib/db/context";
 import { createBucket, getBucket } from "@/lib/db/queries/buckets";
-import { resolveCatalogSymbol } from "@/lib/db/queries/funds";
+import { navTickerFor, resolveCatalogSymbol } from "@/lib/db/queries/funds";
 import { listHeldQuoteKeys, listHeldQuoteRefs, listHoldings } from "@/lib/db/queries/holdings";
 import { createHoldingViaLedger, reconcileHoldingCatalog } from "@/lib/db/queries/project-holdings";
 import { listFundQuotes } from "@/lib/db/queries/quotes";
@@ -381,3 +381,192 @@ describe("NAV after a code changes hands", () => {
 function heldRowIn(bucketId: string) {
   return ctx().appDb.select().from(holdingsTable).where(eq(holdingsTable.bucketId, bucketId)).get();
 }
+
+describe("edge cases of a code changing hands", () => {
+  it("same fund going multi-class under a new parent abbr: follows the held code, not the abbr", async () => {
+    run(() => {
+      seedCatalog("P-MULTI", "MULTI-R", "Multi Fund");
+      upsertShareClasses([{ projId: "P-MULTI", className: "main", ticker: "MULTI-R" }]);
+      hold("MULTI-R");
+      cacheNav("MULTI-R", 15);
+      // The fund goes multi-class: the SEC renames the parent to MULTI and files the
+      // held code under a named class of the same fund.
+      ctx()
+        .marketDb.update(fundCatalog)
+        .set({ abbrName: "MULTI" })
+        .where(eq(fundCatalog.projId, "P-MULTI"))
+        .run();
+      upsertShareClasses([
+        { projId: "P-MULTI", className: "MULTI-R", ticker: "MULTI-R" },
+        { projId: "P-MULTI", className: "MULTI-A", ticker: "MULTI-A" },
+      ]);
+    });
+    expect(run(() => resolveCatalogSymbol(heldRow() ?? { ticker: "" }))).toMatchObject({
+      projId: "P-MULTI",
+      className: "MULTI-R",
+      currentTicker: "MULTI-R",
+    });
+    expect(run(() => listHoldings("b1")[0].ticker)).toBe("MULTI-R");
+    const v = await valuations("b1");
+    expect(v.refs).toEqual(["MULTI-R"]);
+    expect(v.holdingValue).toBe(150);
+    const series = await runWithDbContext(ctx(), () => getHoldingValueSeries("MULTI-R", "max"));
+    expect(series.value.at(-1)?.value).toBe(150);
+  });
+
+  it("a holding recorded under an older code follows its renamed fund through a multi-class move", () => {
+    const sym = run(() => {
+      seedCatalog("P-RENAMED", "NEW-NAME", "Renamed Fund");
+      upsertShareClasses([{ projId: "P-RENAMED", className: "main", ticker: "NEW-NAME" }]);
+      hold("NEW-NAME");
+      // The ledger (and holdings row) still carry the code before the rename.
+      ctx().appDb.update(holdingsTable).set({ ticker: "OLD-NAME" }).run();
+      // The fund then goes multi-class: its current code moves to a named class.
+      upsertShareClasses([{ projId: "P-RENAMED", className: "NEW-NAME", ticker: "NEW-NAME" }]);
+      return resolveCatalogSymbol(heldRow() ?? { ticker: "" });
+    });
+    expect(sym).toMatchObject({
+      projId: "P-RENAMED",
+      className: "NEW-NAME",
+      currentTicker: "NEW-NAME",
+    });
+  });
+
+  it("matches a held code case-insensitively when following a same-fund move", () => {
+    const out = run(() => {
+      seedCatalog("P-CASE", "CASE-CODE", "Case Fund");
+      upsertShareClasses([{ projId: "P-CASE", className: "main", ticker: "CASE-CODE" }]);
+      hold("CASE-CODE");
+      upsertShareClasses([{ projId: "P-CASE", className: "CASE-CODE", ticker: "CASE-CODE" }]);
+      // Legacy data stored the code in another case.
+      ctx().appDb.update(holdingsTable).set({ ticker: "case-code" }).run();
+      return {
+        sym: resolveCatalogSymbol(heldRow() ?? { ticker: "" }),
+        warm: listHeldShareClassTickers().map((t) => [t.projId, t.ticker]),
+      };
+    });
+    expect(out.sym).toMatchObject({ projId: "P-CASE", currentTicker: "CASE-CODE" });
+    expect(out.warm).toEqual([["P-CASE", "CASE-CODE"]]);
+  });
+
+  it("keeps the old holding's own fees and risk; a new holding shows the new fund's", () => {
+    const out = run(() => {
+      seedCatalog("P-TERM1", "TERM-CODE", "Term One Fund", "inactive");
+      ctx()
+        .marketDb.update(fundCatalog)
+        .set({ currentTer: 0.4, riskSpectrum: "RS4" })
+        .where(eq(fundCatalog.projId, "P-TERM1"))
+        .run();
+      upsertShareClasses([{ projId: "P-TERM1", className: "main", ticker: "TERM-CODE" }]);
+      hold("TERM-CODE");
+      seedCatalog("P-TERM2", "TERM-CODE", "Term Two Fund");
+      ctx()
+        .marketDb.update(fundCatalog)
+        .set({ currentTer: 1.5, riskSpectrum: "RS6" })
+        .where(eq(fundCatalog.projId, "P-TERM2"))
+        .run();
+      upsertShareClasses([{ projId: "P-TERM2", className: "main", ticker: "TERM-CODE" }]);
+      createBucket({ ...BUCKET, id: "b2", name: "New term" });
+      hold("TERM-CODE", "b2");
+      return { old: listHoldings("b1")[0], fresh: listHoldings("b2")[0] };
+    });
+    expect(out.old).toMatchObject({ englishName: "Original Fund" });
+    expect(out.old.ter).not.toBe(1.5);
+    expect(out.old.riskSpectrum ?? null).not.toBe("RS6");
+    expect(out.fresh).toMatchObject({
+      englishName: "Term Two Fund",
+      ter: 1.5,
+      riskSpectrum: "RS6",
+    });
+  });
+
+  it("a 'main' anchor with no share-class row uses its abbr only while no other fund claims it", () => {
+    const resolve = () =>
+      resolveCatalogSymbol({
+        ticker: "NOROW-CODE",
+        catalogProjId: "P-NOROW",
+        catalogClassName: "main",
+      });
+    const before = run(() => {
+      seedCatalog("P-NOROW", "NOROW-CODE", "No Row Fund");
+      return resolve();
+    });
+    expect(before).toMatchObject({ projId: "P-NOROW", currentTicker: "NOROW-CODE" });
+    const after = run(() => {
+      seedCatalog("P-CLAIM", "CLAIM-PARENT", "Claiming Fund");
+      upsertShareClasses([{ projId: "P-CLAIM", className: "NOROW-CODE", ticker: "NOROW-CODE" }]);
+      return resolve();
+    });
+    expect(after).toBeNull();
+  });
+
+  it("an unanchored holding follows its code to a different fund", () => {
+    const out = run(() => {
+      seedCatalog("P-ONE", "MOVING-CODE", "First Fund", "inactive");
+      upsertShareClasses([{ projId: "P-ONE", className: "main", ticker: "MOVING-CODE" }]);
+      hold("MOVING-CODE");
+      ctx()
+        .appDb.update(holdingsTable)
+        .set({ catalogProjId: null, catalogClassName: null, catalogIsin: null })
+        .run();
+      seedCatalog("P-TWO", "MOVING-CODE", "Second Fund");
+      upsertShareClasses([{ projId: "P-TWO", className: "main", ticker: "MOVING-CODE" }]);
+      const row = heldRow() ?? { ticker: "" };
+      return {
+        warm: listHeldShareClassTickers().map((t) => [t.projId, t.ticker]),
+        sym: resolveCatalogSymbol(row),
+        nav: navTickerFor(row),
+      };
+    });
+    // With no anchor there is nothing to tell the funds apart: it follows the code.
+    expect(out.warm).toEqual([["P-TWO", "MOVING-CODE"]]);
+    expect(out.sym).toMatchObject({ projId: "P-TWO" });
+    expect(out.nav).toBe("MOVING-CODE");
+  });
+
+  it("a fund-only anchor (no class name) never follows its code to a different fund", () => {
+    const warm = run(() => {
+      seedCatalog("P-ONE", "PIN-CODE", "First Fund", "inactive");
+      upsertShareClasses([{ projId: "P-ONE", className: "main", ticker: "PIN-CODE" }]);
+      hold("PIN-CODE");
+      ctx().appDb.update(holdingsTable).set({ catalogClassName: null }).run();
+      seedCatalog("P-TWO", "PIN-CODE", "Second Fund");
+      upsertShareClasses([{ projId: "P-TWO", className: "main", ticker: "PIN-CODE" }]);
+      return listHeldShareClassTickers();
+    });
+    expect(warm).toEqual([]);
+  });
+
+  it("warms every code recorded against one anchor", () => {
+    const warm = run(() => {
+      seedCatalog("P-TWOCODES", "OLD-NAME", "Renamed Fund");
+      upsertShareClasses([{ projId: "P-TWOCODES", className: "main", ticker: "OLD-NAME" }]);
+      hold("OLD-NAME");
+      // A second portfolio recorded the same class under another code.
+      createBucket({ ...BUCKET, id: "b2", name: "Other" });
+      hold("OLD-NAME", "b2");
+      ctx()
+        .appDb.update(holdingsTable)
+        .set({ ticker: "OTHER-NAME" })
+        .where(eq(holdingsTable.bucketId, "b2"))
+        .run();
+      // The class's code moves within the fund; both held codes reach the anchor.
+      seedCatalog("P-STRANGER", "STRANGER", "Stranger Fund");
+      upsertShareClasses([
+        { projId: "P-TWOCODES", className: "OTHER-NAME", ticker: "OTHER-NAME" },
+        { projId: "P-STRANGER", className: "main", ticker: "OLD-NAME" },
+      ]);
+      return listHeldShareClassTickers()
+        .map((t) => [t.projId, t.ticker])
+        .sort();
+    });
+    // OTHER-NAME follows within the fund; OLD-NAME went to a stranger, so the
+    // retired class is warmed under its own anchor key.
+    expect(warm).toEqual(
+      [
+        ["P-TWOCODES", "OTHER-NAME"],
+        ["P-TWOCODES", retiredClassTicker("P-TWOCODES", "main")],
+      ].sort(),
+    );
+  });
+});
