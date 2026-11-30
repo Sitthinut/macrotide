@@ -157,4 +157,26 @@ describe("PATCH /api/buckets/[id]", () => {
       expect(rows()[0].name).toBe("Mine");
     });
   });
+
+  it("answers malformed JSON with 400 bad_request", async () => {
+    await asAlice(async () => {
+      createBucket({ id: "b-alice", name: "Mine", brokerage: "ACC-1" });
+      const res = await PATCH(request("PATCH", "{not json"), params);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "bad_request" });
+    });
+  });
+
+  it.each([
+    ["a null name", { name: null }],
+    ["a malformed target allocation", { targetAllocation: { equity: "most" } }],
+  ])("refuses %s with 400 validation_failed and stores nothing", async (_label, body) => {
+    await asAlice(async () => {
+      createBucket({ id: "b-alice", name: "Mine", brokerage: "ACC-1" });
+      const res = await PATCH(request("PATCH", body), params);
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe("validation_failed");
+      expect(rows()[0]).toMatchObject({ name: "Mine", targetAllocation: null });
+    });
+  });
 });
