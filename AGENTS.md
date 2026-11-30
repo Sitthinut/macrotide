@@ -280,12 +280,14 @@ nothing fits, and say so; a bespoke redesign was rejected and rebuilt on these.
 
 ## Product copy & vocabulary
 
-These are durable rules for user-facing copy in macrotide. Apply them
+These are durable rules for user-facing copy in Macrotide. Apply them
 when writing UI strings, toasts, banners, page titles, button labels, or
 chat-system prompts — anywhere a user sees words.
 
 **Voice:** formal and friendly. Plain English over jargon. No emojis in
 product copy unless the user explicitly asks.
+
+**Write "Macrotide"** in prose; `macrotide` only in identifiers (repo, paths, hostnames, code).
 
 **The AI is "Advisor".** Never "agent", "bot", "assistant", or "AI" in
 running copy. Page titles, system prompts, marketing pages all use
