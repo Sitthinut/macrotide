@@ -7,7 +7,7 @@ import { inferHoldingCurrency } from "@/lib/market/currency";
 import { buildFxConverter } from "@/lib/market/fx";
 import { parseRetiredClassTicker, quoteCacheKey } from "@/lib/market/sources";
 import { type ContributionSummary, summarizeContributions } from "./contributions";
-import { type EstimatedPrice, retiredFallbackPrice } from "./estimated-price";
+import { type EstimatedPrice, isLaterRecordedPrice, retiredFallbackPrice } from "./estimated-price";
 import {
   type BasisPoint,
   type CostBasisMethod,
@@ -86,16 +86,17 @@ export interface AnalyticsOptions {
 
 const MIN_IRR_DAYS = 28; // annualized XIRR over < ~1 month is meaningless
 
-// Latest positive market_price per ticker, by trade date — the current price for
+// Latest positive market_price per ticker (latest trade date, then latest entry) — the current price for
 // a holding with no live NAV (a "manual" / custom asset). Prices come straight
 // from the ledger: a Balance's current-price field, or a trade's execution price.
 function latestMarketPriceByTicker(rows: readonly Transaction[]): Map<string, number> {
-  const best = new Map<string, { date: string; price: number }>();
+  const best = new Map<string, { tradeDate: string; id: number; price: number }>();
   for (const r of rows) {
     const price = r.marketPrice;
     if (price == null || price <= 0) continue;
     const cur = best.get(r.ticker);
-    if (!cur || r.tradeDate > cur.date) best.set(r.ticker, { date: r.tradeDate, price });
+    if (!cur || isLaterRecordedPrice(r, cur))
+      best.set(r.ticker, { tradeDate: r.tradeDate, id: r.id, price });
   }
   const out = new Map<string, number>();
   for (const [ticker, v] of best) out.set(ticker, v.price);

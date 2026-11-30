@@ -64,8 +64,11 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   against it) and disappears from listings, search, and pricing. When a *different*
   fund takes a code, the new fund starts a clean price history under it, and a
   holding of the previous fund keeps its own last known price instead of picking
-  up the new fund's. It is no longer re-linked to the new fund or shown with its
-  name and fees.
+  up the new fund's, even when only its fund (not its class) was recorded. It is
+  no longer re-linked to the new fund or shown with its name and fees. While its
+  own price history is being fetched, it is valued at its last recorded price (the
+  one entered last when two share a day) in both the holdings list and the
+  portfolio figures.
 - **Dividends paid twice on one day are both counted.** A stock that pays a regular
   plus a supplemental dividend on the same ex-date, or a base plus a variable
   component, now stores both — previously the second one aborted the dividend
