@@ -687,7 +687,14 @@ describe("a moved series that already holds the new fund's prices", () => {
         .run();
       ctx()
         .marketDb.insert(fundQuotes)
-        .values({ ticker: codeKey, nav: 10, updatedAt: "2026-04-10", deepestRange: "max" })
+        .values({
+          ticker: codeKey,
+          nav: 10,
+          d1Pct: -20,
+          ytdPct: 5,
+          updatedAt: "2026-04-10",
+          deepestRange: "max",
+        })
         .run();
       seedCatalog("P-TERM2", "TERM-CODE", "Term Two Fund");
       ctx()
@@ -705,7 +712,7 @@ describe("a moved series that already holds the new fund's prices", () => {
       ["2026-03-01", 12],
       ["2026-03-20", 12.5],
     ]);
-    expect(quote()).toMatchObject({ nav: 12.5, deepestRange: null });
+    expect(quote()).toMatchObject({ nav: 12.5, deepestRange: null, d1Pct: null, ytdPct: null });
   });
 
   it("drops rows after the old fund's cancellation when that comes first", () => {

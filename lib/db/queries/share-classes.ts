@@ -89,7 +89,7 @@ function moveNavCacheToRetiredClass(
     .get();
   if (latest) {
     db.update(fundQuotes)
-      .set({ nav: latest.nav, deepestRange: null })
+      .set({ nav: latest.nav, d1Pct: null, ytdPct: null, y1Pct: null, deepestRange: null })
       .where(eq(fundQuotes.ticker, anchorKey))
       .run();
   } else {
