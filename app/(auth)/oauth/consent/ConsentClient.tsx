@@ -2,9 +2,20 @@
 
 import { useState } from "react";
 import { isLoopbackHost } from "@/lib/auth/oauth-continue";
-import { MCP_WRITE_SCOPE } from "@/lib/mcp/scopes";
+import { MCP_EDIT_SCOPE, MCP_WRITE_SCOPE } from "@/lib/mcp/scopes";
 import { BrandLockup, card, errBanner, footer, ghost, primary, shell } from "../../auth-card";
 import "@/components/landing.css";
+
+const tickBox = {
+  display: "flex",
+  gap: 10,
+  alignItems: "flex-start",
+  marginTop: 12,
+  padding: "10px 12px",
+  border: "1px solid var(--line)",
+  borderRadius: "var(--r-md)",
+  cursor: "pointer",
+} as const;
 
 interface Props {
   /** The name the app gives itself (self-asserted). */
@@ -30,10 +41,17 @@ export default function ConsentClient({
 }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Changing data is opt-in on this screen, even when the app asks for it.
+  // Changing data is opt-in on this screen, even when the app asks for it:
+  // adding is one tick, editing and deleting a second that needs the first.
   const asksWrite = scopes.some((s) => s.scope === MCP_WRITE_SCOPE);
+  const asksEdit = asksWrite && scopes.some((s) => s.scope === MCP_EDIT_SCOPE);
   const [allowWrite, setAllowWrite] = useState(false);
-  const granted = scopes.filter((s) => s.scope !== MCP_WRITE_SCOPE || allowWrite);
+  const [allowEdit, setAllowEdit] = useState(false);
+  const granted = scopes.filter(
+    (s) =>
+      (s.scope !== MCP_WRITE_SCOPE || allowWrite) &&
+      (s.scope !== MCP_EDIT_SCOPE || (asksEdit && allowWrite && allowEdit)),
+  );
 
   async function answer(accept: boolean) {
     setBusy(true);
@@ -47,8 +65,8 @@ export default function ConsentClient({
         body: JSON.stringify({
           accept,
           oauth_query: window.location.search.slice(1),
-          // The scopes the user agreed to: everything asked for, minus write
-          // unless they ticked it.
+          // The scopes the user agreed to: everything asked for, minus adding
+          // and editing unless they ticked them.
           ...(accept && granted.length ? { scope: granted.map((s) => s.scope).join(" ") } : {}),
         }),
       });
@@ -71,7 +89,9 @@ export default function ConsentClient({
   const label = appName ?? appHost ?? "An app";
   // A loopback redirect (Claude Code, Codex on this computer) says nothing useful.
   const showReturn = Boolean(returnHost) && !isLoopbackHost(returnHost);
-  const readScopes = scopes.filter((s) => s.scope !== MCP_WRITE_SCOPE);
+  const readScopes = scopes.filter(
+    (s) => s.scope !== MCP_WRITE_SCOPE && s.scope !== MCP_EDIT_SCOPE,
+  );
 
   async function notYou() {
     setBusy(true);
@@ -134,29 +154,46 @@ export default function ConsentClient({
               ))}
             </ul>
             {asksWrite && (
-              <label
-                style={{
-                  display: "flex",
-                  gap: 10,
-                  alignItems: "flex-start",
-                  marginTop: 12,
-                  padding: "10px 12px",
-                  border: "1px solid var(--line)",
-                  borderRadius: "var(--r-md)",
-                  cursor: "pointer",
-                }}
-              >
+              <label style={tickBox}>
                 <input
                   type="checkbox"
                   checked={allowWrite}
-                  onChange={(e) => setAllowWrite(e.target.checked)}
+                  onChange={(e) => {
+                    setAllowWrite(e.target.checked);
+                    if (!e.target.checked) setAllowEdit(false);
+                  }}
                   style={{ marginTop: 3 }}
                 />
                 <span style={text}>
                   <span style={{ display: "block", fontWeight: 500, color: "var(--ink)" }}>
-                    Also let it make changes
+                    Also let it add
                   </span>
-                  Add journal entries, plan lines and transactions. You can undo each one.
+                  New journal entries, plan lines and transactions. You can undo each one.
+                </span>
+              </label>
+            )}
+            {asksEdit && (
+              <label
+                style={{
+                  ...tickBox,
+                  marginTop: 8,
+                  cursor: allowWrite ? "pointer" : "default",
+                  opacity: allowWrite ? 1 : 0.55,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={allowEdit}
+                  disabled={!allowWrite}
+                  onChange={(e) => setAllowEdit(e.target.checked)}
+                  style={{ marginTop: 3 }}
+                />
+                <span style={text}>
+                  <span style={{ display: "block", fontWeight: 500, color: "var(--ink)" }}>
+                    Also let it edit and delete
+                  </span>
+                  Change or remove your journal entries, plan and transactions, including ones you
+                  entered. You can undo each one.
                 </span>
               </label>
             )}

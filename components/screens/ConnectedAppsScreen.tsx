@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useResource } from "@/lib/fetchers/swr";
-import { MCP_WRITE_SCOPE } from "@/lib/mcp/scopes";
+import { accessOf, type McpAccess } from "@/lib/mcp/scopes";
 
 export interface ConnectedApp {
   clientId: string;
@@ -27,6 +27,16 @@ export interface AppKey {
   expiresAt: string | null;
 }
 
+/** What a change did, shaped on the server (lib/mcp/changes.ts describeChange). */
+export interface AppChangeDetail {
+  action: "add" | "edit" | "delete";
+  items: {
+    label: string;
+    change?: "added" | "removed";
+    fields?: { name: string; before: string | null; after: string | null }[];
+  }[];
+}
+
 export interface AppChange {
   id: string;
   clientId: string;
@@ -34,6 +44,7 @@ export interface AppChange {
   summary: string;
   createdAt: string;
   undoneAt: string | null;
+  detail?: AppChangeDetail | null;
 }
 
 export interface ConnectedAppsData {
@@ -130,7 +141,69 @@ const note: React.CSSProperties = {
 
 const hint: React.CSSProperties = { fontSize: 12.5, color: "var(--muted)", lineHeight: 1.5 };
 
-/** One change by an app: summary, app and time, and Undo (or "reverted"). */
+const ACTION_TAG: Record<AppChangeDetail["action"], { label: string; className: string }> = {
+  add: { label: "added", className: "tag green" },
+  edit: { label: "edited", className: "tag amber" },
+  delete: { label: "deleted", className: "tag red" },
+};
+
+/** What a change did: each row or line, and for edits each field before → after. */
+function ChangeDetails({ detail }: { detail: AppChangeDetail }) {
+  return (
+    <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 8 }}>
+      {detail.items.map((item, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: a logged change's items never reorder
+        <div key={i} style={{ fontSize: 12, lineHeight: 1.45 }}>
+          {item.change ? (
+            <div style={{ color: item.change === "added" ? "var(--gain)" : "var(--loss)" }}>
+              <span style={{ fontFamily: "var(--font-mono)", marginRight: 6 }}>
+                {item.change === "added" ? "+" : "−"}
+              </span>
+              <span
+                style={{
+                  color: "var(--ink)",
+                  textDecoration: item.change === "removed" ? "line-through" : undefined,
+                }}
+              >
+                {item.label}
+              </span>
+            </div>
+          ) : (
+            <div style={{ color: "var(--ink)", fontWeight: 500 }}>{item.label}</div>
+          )}
+          {item.fields?.map((f) => (
+            <div
+              key={f.name}
+              style={{
+                display: "grid",
+                gridTemplateColumns: "minmax(84px, auto) 1fr",
+                gap: 8,
+                color: "var(--muted)",
+              }}
+            >
+              <span>{f.name}</span>
+              <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                {detail.action === "edit" ? (
+                  <>
+                    <span style={{ textDecoration: f.before ? "line-through" : undefined }}>
+                      {f.before ?? "empty"}
+                    </span>
+                    {" → "}
+                    <span style={{ color: "var(--ink)" }}>{f.after ?? "empty"}</span>
+                  </>
+                ) : (
+                  <span style={{ color: "var(--ink)" }}>{f.before}</span>
+                )}
+              </span>
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** One change by an app: summary, app and time, details on demand, and Undo (or "reverted"). */
 export function ChangeRow({
   change,
   busy,
@@ -143,51 +216,71 @@ export function ChangeRow({
   /** Under a day heading: show the time, not the date again. */
   timeOnly?: boolean;
 }) {
+  const [open, setOpen] = useState(false);
   const undone = Boolean(change.undoneAt);
+  const detail = change.detail ?? null;
+  const tag = detail ? ACTION_TAG[detail.action] : null;
   return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 10,
-        padding: "10px 14px",
-        borderTop: "1px solid var(--line-soft)",
-      }}
-    >
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div
-          style={{
-            fontSize: 13,
-            fontWeight: 500,
-            letterSpacing: "-0.01em",
-            color: undone ? "var(--muted)" : "var(--ink)",
-            lineHeight: 1.4,
-          }}
-        >
-          {change.summary}
+    <div style={{ padding: "10px 14px", borderTop: "1px solid var(--line-soft)" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div
+            style={{
+              fontSize: 13,
+              fontWeight: 500,
+              letterSpacing: "-0.01em",
+              color: undone ? "var(--muted)" : "var(--ink)",
+              lineHeight: 1.4,
+            }}
+          >
+            {change.summary}
+          </div>
+          <div style={{ marginTop: 3, fontSize: 11, color: "var(--muted)", lineHeight: 1.8 }}>
+            {tag && (
+              <span
+                className={tag.className}
+                style={{ marginRight: 6, padding: "1px 6px", verticalAlign: "1px" }}
+              >
+                {tag.label}
+              </span>
+            )}
+            {change.clientLabel} ·{" "}
+            {timeOnly
+              ? fmtTime(change.createdAt)
+              : `${fmtDate(change.createdAt)}, ${fmtTime(change.createdAt)}`}
+            {detail && detail.items.length > 0 && (
+              <>
+                {" · "}
+                <button
+                  type="button"
+                  className="btn link"
+                  style={{ fontSize: 11, padding: 0, height: "auto", display: "inline" }}
+                  aria-expanded={open}
+                  onClick={() => setOpen((v) => !v)}
+                >
+                  {open ? "Hide details" : "Details"}
+                </button>
+              </>
+            )}
+          </div>
         </div>
-        <div style={{ marginTop: 2, fontSize: 11, color: "var(--muted)" }}>
-          {change.clientLabel} ·{" "}
-          {timeOnly
-            ? fmtTime(change.createdAt)
-            : `${fmtDate(change.createdAt)}, ${fmtTime(change.createdAt)}`}
-        </div>
+        {undone ? (
+          <span className="tag" style={{ flexShrink: 0 }}>
+            reverted
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="btn link"
+            disabled={busy}
+            onClick={() => onUndo(change)}
+            aria-label={`Undo: ${change.summary}`}
+          >
+            Undo
+          </button>
+        )}
       </div>
-      {undone ? (
-        <span className="tag" style={{ flexShrink: 0 }}>
-          reverted
-        </span>
-      ) : (
-        <button
-          type="button"
-          className="btn link"
-          disabled={busy}
-          onClick={() => onUndo(change)}
-          aria-label={`Undo: ${change.summary}`}
-        >
-          Undo
-        </button>
-      )}
+      {open && detail && <ChangeDetails detail={detail} />}
     </div>
   );
 }
@@ -219,7 +312,7 @@ export function ConnectedAppsScreen({
   const [creating, setCreating] = useState(false);
   const [keyName, setKeyName] = useState("");
   const [expiryDays, setExpiryDays] = useState<number | null>(null);
-  const [keyWrite, setKeyWrite] = useState(false);
+  const [keyAccess, setKeyAccess] = useState<McpAccess>("read");
   const [newKey, setNewKey] = useState<string | null>(null);
   const [keyClient, setKeyClient] = useState<KeyClient>("any");
   const [confirm, setConfirm] = useState<{
@@ -296,7 +389,7 @@ export function ConnectedAppsScreen({
         body: JSON.stringify({
           name: keyName.trim(),
           expiresInDays: expiryDays,
-          access: keyWrite ? "write" : "read",
+          access: keyAccess,
         }),
       });
       setNewKey(typeof body.key === "string" ? body.key : null);
@@ -304,7 +397,7 @@ export function ConnectedAppsScreen({
       setCreating(false);
       setKeyName("");
       setExpiryDays(null);
-      setKeyWrite(false);
+      setKeyAccess("read");
       await mutate();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't create the key.");
@@ -373,7 +466,7 @@ export function ConnectedAppsScreen({
                   first={i === 0}
                   title={label}
                   sub={`${app.host ? `${app.host} · ` : ""}since ${fmtDate(app.connectedAt)}`}
-                  canChange={app.scopes.includes(MCP_WRITE_SCOPE)}
+                  access={accessOf(app.scopes)}
                   action="Disconnect"
                   busy={busy}
                   onAction={() =>
@@ -498,13 +591,14 @@ export function ConnectedAppsScreen({
                 aria-label="Key name"
               />
               <select
-                value={keyWrite ? "write" : "read"}
-                onChange={(e) => setKeyWrite(e.target.value === "write")}
+                value={keyAccess}
+                onChange={(e) => setKeyAccess(e.target.value as McpAccess)}
                 className="sheet-input"
                 aria-label="Key access"
               >
                 <option value="read">Can read</option>
-                <option value="write">Can read and make changes</option>
+                <option value="add">Can read and add</option>
+                <option value="edit">Can read, add, edit and delete</option>
               </select>
               <select
                 value={expiryDays ?? ""}
@@ -622,7 +716,7 @@ export function ConnectedAppsScreen({
               first={i === 0 && !creating && !newKey}
               title={key.name}
               sub={`${key.start}… · used ${key.lastUsedAt ? fmtDate(key.lastUsedAt) : "never"}${key.expiresAt ? ` · expires ${fmtDate(key.expiresAt)}` : ""}`}
-              canChange={key.scopes.includes(MCP_WRITE_SCOPE)}
+              access={accessOf(key.scopes)}
               action="Revoke"
               busy={busy}
               onAction={() =>
@@ -694,12 +788,18 @@ export function ConnectedAppsScreen({
   );
 }
 
+const ACCESS_TAG: Record<McpAccess, { label: string; className: string }> = {
+  read: { label: "read only", className: "tag" },
+  add: { label: "can add", className: "tag amber" },
+  edit: { label: "can edit and delete", className: "tag red" },
+};
+
 /** One thing with access: initials, name, detail, access tag, and its action. */
 function AccessRow({
   first,
   title,
   sub,
-  canChange,
+  access,
   action,
   busy,
   onAction,
@@ -707,7 +807,7 @@ function AccessRow({
   first: boolean;
   title: string;
   sub: string;
-  canChange: boolean;
+  access: McpAccess;
   action: string;
   busy: boolean;
   onAction: () => void;
@@ -756,8 +856,8 @@ function AccessRow({
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {title}
           </span>
-          <span className={canChange ? "tag amber" : "tag"} style={{ flexShrink: 0 }}>
-            {canChange ? "can change" : "read only"}
+          <span className={ACCESS_TAG[access].className} style={{ flexShrink: 0 }}>
+            {ACCESS_TAG[access].label}
           </span>
         </div>
         <div
