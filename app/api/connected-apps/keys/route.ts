@@ -15,8 +15,15 @@ const MAX_LIVE_KEYS = 20;
 const createBody = z.object({
   name: z.string().trim().min(1).max(APP_KEY_NAME_MAX),
   expiresInDays: z.number().int().min(1).max(3650).nullish(),
-  /** "write" also lets the key change data (each change can be undone). */
-  access: z.enum(["read", "write"]).default("read"),
+  /**
+   * "add" also lets the key add data; "edit" also lets it edit and delete
+   * existing data (each change can be undone). "write" is the older name of
+   * "add", kept for a page loaded before the rename.
+   */
+  access: z
+    .enum(["read", "add", "edit", "write"])
+    .default("read")
+    .transform((a) => (a === "write" ? "add" : a)),
 });
 
 export async function POST(req: Request) {
@@ -45,7 +52,7 @@ export async function POST(req: Request) {
       userId,
       name: parsed.data.name,
       expiresAt: days ? new Date(Date.now() + days * 86_400_000) : null,
-      write: parsed.data.access === "write",
+      access: parsed.data.access,
     });
     return NextResponse.json({ key, summary }, { status: 201 });
   });

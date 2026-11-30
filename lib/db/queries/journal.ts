@@ -110,3 +110,32 @@ export function deleteJournalEntry(id: number): void {
     .where(and(eq(journalEntries.id, id), ownedBy(journalEntries.userId)))
     .run();
 }
+
+/**
+ * Put entries back exactly as a snapshot recorded them (undo of an edit or a
+ * delete): existing ones are overwritten column for column, missing ones are
+ * re-inserted under their original id. Only the caller's own entries: each
+ * snapshot must carry the current owner's id; returns false (writing nothing)
+ * otherwise.
+ */
+export function restoreJournalEntries(rows: JournalEntry[]): boolean {
+  if (rows.length === 0) return true;
+  const owner = ownerId();
+  if (owner === null || !rows.every((r) => r.userId === owner)) return false;
+  const db = getDb();
+  return db.transaction((tx) => {
+    for (const row of rows) {
+      const { id, ...rest } = row;
+      const exists = tx
+        .select({ userId: journalEntries.userId })
+        .from(journalEntries)
+        .where(eq(journalEntries.id, id))
+        .get();
+      if (!exists) tx.insert(journalEntries).values(row).run();
+      else if (exists.userId === owner)
+        tx.update(journalEntries).set(rest).where(eq(journalEntries.id, id)).run();
+      else throw new Error("restoreJournalEntries: id belongs to another user");
+    }
+    return true;
+  });
+}

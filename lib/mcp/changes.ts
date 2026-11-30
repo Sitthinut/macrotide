@@ -3,24 +3,49 @@ import "server-only";
 // through MCP is recorded with what's needed to undo it, and the user can undo
 // any change from Account → Connected apps.
 //
-// Undo is exact or refused. Each change keeps a snapshot of what it wrote; if
-// the user (or another change) has altered that since, undo refuses rather than
-// overwrite their later edit. Undo runs in the user's owner DB context, so the
-// queries' per-user scoping still applies.
+// Undo is exact or refused. Each change keeps a snapshot of what it wrote (an
+// add), of each row before and after (an edit), or of each row it removed (a
+// delete), plus any holdings metadata row an edit or delete made disappear. If the user (or another change) has altered that since, undo
+// refuses rather than overwrite their later edit. Undo runs in the user's owner
+// DB context, so the queries' per-user scoping still applies.
+//
+// The log is also the meter for each app's change budget (lib/mcp/limits.ts):
+// rows are counted per user and app over a rolling window.
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
 import { getAppDb } from "@/lib/db/context";
 import { listBuckets } from "@/lib/db/queries/buckets";
-import { deleteJournalEntry, getJournalEntry, type JournalEntry } from "@/lib/db/queries/journal";
+import type { HoldingRow } from "@/lib/db/queries/holdings";
+import {
+  deleteJournalEntry,
+  getJournalEntry,
+  type JournalEntry,
+  restoreJournalEntries,
+} from "@/lib/db/queries/journal";
 import { getPlan, upsertPlan } from "@/lib/db/queries/plan";
 import {
+  holdingRowsForBuckets,
+  restoreHoldingRows,
+  syncedBrokerForTicker,
+} from "@/lib/db/queries/project-holdings";
+import {
   deleteTransactionBatch,
+  getOwnedTransactions,
   listTransactionsByBucket,
+  restoreTransactions,
   type Transaction,
 } from "@/lib/db/queries/transactions";
 import { mcpChange } from "@/lib/db/schema";
+import { tickerKey } from "@/lib/market/sources";
+import {
+  type AnchorRow,
+  describeAnchorProblems,
+  newAnchorProblems,
+} from "@/lib/portfolio/anchor-integrity";
+import { TXN_KIND_LABEL } from "@/lib/portfolio/txn-display";
+import { MCP_LIMITS } from "./limits";
 
-/** The fields of a transaction an undo compares before deleting it. */
+/** The fields of a transaction an add's undo compares before deleting it. */
 const TXN_SNAPSHOT_FIELDS = [
   "id",
   "bucketId",
@@ -50,10 +75,46 @@ const JOURNAL_SNAPSHOT_FIELDS = [
 ] as const;
 type JournalSnapshot = Pick<JournalEntry, (typeof JOURNAL_SNAPSHOT_FIELDS)[number]>;
 
+/**
+ * What an undo needs. Adds keep what they wrote; edits keep every column of
+ * each row before and after; deletes keep every column of each removed row, so
+ * undo puts it back exactly, under its original id.
+ */
 export type UndoSpec =
   | { kind: "journal"; entry: JournalSnapshot }
+  | { kind: "journal_edit"; before: JournalEntry; after: JournalEntry }
+  | { kind: "journal_delete"; entries: JournalEntry[] }
   | { kind: "plan"; before: string; after: string }
-  | { kind: "transactions"; bucketId: string; importBatchId: string; rows: TxnSnapshot[] };
+  | { kind: "transactions"; bucketId: string; importBatchId: string; rows: TxnSnapshot[] }
+  | {
+      kind: "transactions_edit";
+      rows: { before: Transaction; after: Transaction }[];
+      /** Holdings metadata rows the edit's rebuild dropped, to put back on undo. */
+      holdings?: HoldingRow[];
+    }
+  | { kind: "transactions_delete"; rows: Transaction[]; holdings?: HoldingRow[] };
+
+/** One field's change, as the user sees it. */
+export interface ChangeField {
+  name: string;
+  before: string | null;
+  after: string | null;
+}
+
+/** One affected row, plan line or entry, as the user sees it. */
+export interface ChangeItem {
+  label: string;
+  /** For plan lines: whether the line was added or removed. */
+  change?: "added" | "removed";
+  /** For edits: the fields that changed. For deletes: what the row held. */
+  fields?: ChangeField[];
+}
+
+/** What a change did, for the Changes by apps screen. */
+export interface ChangeDetail {
+  action: "add" | "edit" | "delete";
+  items: ChangeItem[];
+}
 
 export interface ChangeSummary {
   id: string;
@@ -63,6 +124,7 @@ export interface ChangeSummary {
   summary: string;
   createdAt: Date;
   undoneAt: Date | null;
+  detail: ChangeDetail | null;
 }
 
 export type UndoResult =
@@ -83,8 +145,27 @@ export function transactionSnapshots(rows: Transaction[]): TxnSnapshot[] {
   return rows.map((r) => pick(r, TXN_SNAPSHOT_FIELDS));
 }
 
+/** JSON with object keys sorted and undefined dropped, so equal values compare equal. */
+export function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : 1));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
 function same(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return stableJson(a) === stableJson(b);
+}
+
+/** Two snapshots of one ledger row match, ignoring the update timestamp. */
+function sameTxn(a: Transaction, b: Transaction): boolean {
+  const { updatedAt: _a, ...ra } = a;
+  const { updatedAt: _b, ...rb } = b;
+  return same(ra, rb);
 }
 
 /** Record a change. Call inside the same DB transaction as the write. */
@@ -96,12 +177,21 @@ export function recordChange(input: {
   summary: string;
   undo: UndoSpec;
   requestHash?: string | null;
+  deletedRows?: number;
+  editedRows?: number;
 }): string {
   pruneOldChanges();
   const id = randomUUID();
   getAppDb()
     .insert(mcpChange)
-    .values({ id, ...input, createdAt: new Date(), undoneAt: null })
+    .values({
+      id,
+      ...input,
+      deletedRows: input.deletedRows ?? 0,
+      editedRows: input.editedRows ?? 0,
+      createdAt: new Date(),
+      undoneAt: null,
+    })
     .run();
   return id;
 }
@@ -137,6 +227,123 @@ export function findRecentDuplicate(
       .get() ?? null
   );
 }
+
+// ── Budgets ──────────────────────────────────────────────────────────────
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** A spent budget: why, and when enough of it frees up. */
+export interface BudgetRefusal {
+  message: string;
+  resetsAt: Date;
+}
+
+function untilText(at: Date, now: number): string {
+  const minutes = Math.max(1, Math.ceil((at.getTime() - now) / 60_000));
+  const span =
+    minutes < 90 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  return `${at.toISOString().slice(0, 16).replace("T", " ")} UTC (in ${span})`;
+}
+
+/** Rows a change is about to delete or overwrite, for the row budgets. */
+export interface ChangeCost {
+  deleting?: number;
+  editing?: number;
+}
+
+/**
+ * Refusal when `adding` more rows to what this app already spent in the last
+ * day (oldest first) would pass `cap`, with when enough frees up; else null.
+ */
+function rowBudget(
+  rows: { createdAt: Date; n: number }[],
+  adding: number,
+  cap: number,
+  verb: { past: string; present: string },
+  now: number,
+): BudgetRefusal | null {
+  if (adding <= 0) return null;
+  let spent = rows.reduce((n, r) => n + r.n, 0);
+  if (spent + adding <= cap) return null;
+  const used = spent;
+  let resetsAt = new Date(now + DAY_MS);
+  for (const r of rows) {
+    spent -= r.n;
+    if (spent + adding <= cap) {
+      resetsAt = new Date(r.createdAt.getTime() + DAY_MS);
+      break;
+    }
+  }
+  return {
+    resetsAt,
+    message: `This app has ${verb.past} ${used} row${used === 1 ? "" : "s"} in the last 24 hours; ${verb.present} ${adding} more would pass its limit of ${cap} a day, so nothing was changed. Enough frees up at ${untilText(resetsAt, now)}.`,
+  };
+}
+
+/**
+ * Whether `clientId` may make one more change for `userId` that deletes or
+ * overwrites the rows in `cost`. Counts this app's logged changes (undone ones
+ * included) over a rolling hour and day. Null when allowed. Call inside the
+ * write's DB transaction so two concurrent calls can't both take the last slot.
+ */
+export function checkBudget(
+  userId: string,
+  clientId: string,
+  cost: ChangeCost = {},
+  now = Date.now(),
+): BudgetRefusal | null {
+  const rows = getAppDb()
+    .select({
+      createdAt: mcpChange.createdAt,
+      deletedRows: mcpChange.deletedRows,
+      editedRows: mcpChange.editedRows,
+    })
+    .from(mcpChange)
+    .where(
+      and(
+        eq(mcpChange.userId, userId),
+        eq(mcpChange.clientId, clientId),
+        gt(mcpChange.createdAt, new Date(now - DAY_MS)),
+      ),
+    )
+    .orderBy(asc(mcpChange.createdAt))
+    .all();
+  const hour = rows.filter((r) => r.createdAt.getTime() > now - HOUR_MS);
+  const { changesPerHour, changesPerDay, deletedRowsPerDay, editedRowsPerDay } = MCP_LIMITS;
+  if (hour.length >= changesPerHour) {
+    const resetsAt = new Date(hour[hour.length - changesPerHour].createdAt.getTime() + HOUR_MS);
+    return {
+      resetsAt,
+      message: `This app has reached its limit of ${changesPerHour} changes an hour, so nothing was changed. It can make the next change at ${untilText(resetsAt, now)}.`,
+    };
+  }
+  if (rows.length >= changesPerDay) {
+    const resetsAt = new Date(rows[rows.length - changesPerDay].createdAt.getTime() + DAY_MS);
+    return {
+      resetsAt,
+      message: `This app has reached its limit of ${changesPerDay} changes a day, so nothing was changed. It can make the next change at ${untilText(resetsAt, now)}.`,
+    };
+  }
+  return (
+    rowBudget(
+      rows.map((r) => ({ createdAt: r.createdAt, n: r.deletedRows })),
+      cost.deleting ?? 0,
+      deletedRowsPerDay,
+      { past: "deleted", present: "deleting" },
+      now,
+    ) ??
+    rowBudget(
+      rows.map((r) => ({ createdAt: r.createdAt, n: r.editedRows })),
+      cost.editing ?? 0,
+      editedRowsPerDay,
+      { past: "edited", present: "editing" },
+      now,
+    )
+  );
+}
+
+// ── Retention and listing ───────────────────────────────────────────────
 
 /** How long changes stay listed (and undoable) before they're deleted. */
 export const CHANGE_RETENTION_DAYS = 180;
@@ -189,13 +396,18 @@ export function listChanges(
       summary: mcpChange.summary,
       createdAt: mcpChange.createdAt,
       undoneAt: mcpChange.undoneAt,
+      undo: mcpChange.undo,
     })
     .from(mcpChange)
     .where(and(...where))
     .orderBy(desc(mcpChange.createdAt), desc(mcpChange.id))
     .limit(limit + 1)
     .all()
-    .map((r) => ({ ...r, undoneAt: r.undoneAt ?? null }));
+    .map(({ undo, ...r }) => ({
+      ...r,
+      undoneAt: r.undoneAt ?? null,
+      detail: safeDescribe(undo),
+    }));
   const changes = rows.slice(0, limit);
   const last = changes[changes.length - 1];
   return {
@@ -219,43 +431,340 @@ export function listChangeClients(userId: string): { clientId: string; clientLab
     .all();
 }
 
+// ── Details for the Changes by apps screen ──────────────────────────────
+
+function fmtNum(n: number | null | undefined, digits = 4): string | null {
+  if (n === null || n === undefined) return null;
+  return n.toLocaleString("en-US", { maximumFractionDigits: digits });
+}
+
+function kindLabel(kind: string): string {
+  const label = (TXN_KIND_LABEL as Record<string, string>)[kind] ?? kind;
+  return kind === "opening" ? "Starting balance" : label;
+}
+
+/** "EXAMPLE-FUND-A · Buy · 2026-01-02" */
+export function txnLabel(row: Pick<Transaction, "ticker" | "kind" | "tradeDate">): string {
+  return `${row.ticker} · ${kindLabel(row.kind)} · ${row.tradeDate}`;
+}
+
+type TxnFieldRow = Pick<
+  Transaction,
+  "tradeDate" | "kind" | "ticker" | "units" | "amount" | "value" | "pricePerUnit" | "fee" | "note"
+>;
+
+const TXN_FIELDS: { name: string; get: (r: TxnFieldRow) => string | null }[] = [
+  { name: "Date", get: (r) => r.tradeDate },
+  { name: "Type", get: (r) => kindLabel(r.kind) },
+  { name: "Ticker", get: (r) => r.ticker },
+  { name: "Units", get: (r) => fmtNum(r.units) },
+  // The stored amount is signed by kind; people read the magnitude.
+  { name: "Amount (฿)", get: (r) => fmtNum(Math.abs(r.amount), 2) },
+  { name: "Value (฿)", get: (r) => fmtNum(r.value, 2) },
+  { name: "Price per unit", get: (r) => fmtNum(r.pricePerUnit) },
+  { name: "Fee (฿)", get: (r) => fmtNum(r.fee, 2) },
+  { name: "Note", get: (r) => r.note || null },
+];
+
+function txnValues(row: TxnFieldRow): ChangeField[] {
+  return TXN_FIELDS.filter((f) => !["Date", "Type", "Ticker"].includes(f.name))
+    .map((f) => ({ name: f.name, before: f.get(row), after: null }))
+    .filter((f) => f.before !== null && f.before !== "0");
+}
+
+function txnDiff(before: TxnFieldRow, after: TxnFieldRow): ChangeField[] {
+  return TXN_FIELDS.map((f) => ({
+    name: f.name,
+    before: f.get(before),
+    after: f.get(after),
+  })).filter((f) => f.before !== f.after);
+}
+
+function excerpt(text: string | null | undefined, max = 80): string | null {
+  if (!text) return null;
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+function journalLabel(e: Pick<JournalEntry, "kind" | "title" | "body">): string {
+  return `${e.kind[0].toUpperCase()}${e.kind.slice(1)}: ${e.title || excerpt(e.body, 60) || "(empty)"}`;
+}
+
+const JOURNAL_FIELDS: {
+  name: string;
+  get: (e: Pick<JournalEntry, "kind" | "title" | "body" | "url" | "tags">) => string | null;
+}[] = [
+  { name: "Kind", get: (e) => e.kind },
+  { name: "Title", get: (e) => e.title || null },
+  { name: "Text", get: (e) => excerpt(e.body, 160) },
+  { name: "Link", get: (e) => e.url || null },
+  { name: "Tags", get: (e) => (e.tags?.length ? e.tags.join(", ") : null) },
+];
+
+/** A plan line as people read it: a heading named as a section, a list item without its bullet. */
+function planLineLabel(line: string): string {
+  const heading = line.match(/^#{1,6}\s+(.+?)\s*$/);
+  if (heading) return `${heading[1]} (section)`;
+  return line.replace(/^\s*[-*]\s+/, "").trim();
+}
+
+/** Lines in `a` not matched in `b`, counting repeats, ignoring blank lines. */
+function linesMissing(a: string, b: string): string[] {
+  const pool = new Map<string, number>();
+  for (const l of b.split("\n")) if (l.trim()) pool.set(l, (pool.get(l) ?? 0) + 1);
+  const out: string[] = [];
+  for (const l of a.split("\n")) {
+    if (!l.trim()) continue;
+    const n = pool.get(l) ?? 0;
+    if (n > 0) pool.set(l, n - 1);
+    else out.push(l);
+  }
+  return out;
+}
+
+/** describeChange, or null when a logged spec isn't the shape it expects. */
+function safeDescribe(undo: unknown): ChangeDetail | null {
+  try {
+    return undo && typeof undo === "object" ? describeChange(undo as UndoSpec) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What a logged change did, in the user's terms. Null for an unknown shape. */
+export function describeChange(spec: UndoSpec): ChangeDetail | null {
+  switch (spec.kind) {
+    case "journal":
+      return { action: "add", items: [{ label: journalLabel(spec.entry) }] };
+    case "journal_edit":
+      return {
+        action: "edit",
+        items: [
+          {
+            label: journalLabel(spec.before),
+            fields: JOURNAL_FIELDS.map((f) => ({
+              name: f.name,
+              before: f.get(spec.before),
+              after: f.get(spec.after),
+            })).filter((f) => f.before !== f.after),
+          },
+        ],
+      };
+    case "journal_delete":
+      return {
+        action: "delete",
+        items: spec.entries.map((e) => ({
+          label: journalLabel(e),
+          fields: JOURNAL_FIELDS.slice(1)
+            .map((f) => ({ name: f.name, before: f.get(e), after: null }))
+            .filter((f) => f.before !== null),
+        })),
+      };
+    case "plan": {
+      const removed = linesMissing(spec.before, spec.after);
+      const added = linesMissing(spec.after, spec.before);
+      const action = added.length === 0 ? "delete" : removed.length === 0 ? "add" : "edit";
+      return {
+        action,
+        items: [
+          ...removed.map((l) => ({ label: planLineLabel(l), change: "removed" as const })),
+          ...added.map((l) => ({ label: planLineLabel(l), change: "added" as const })),
+        ],
+      };
+    }
+    case "transactions":
+      return { action: "add", items: spec.rows.map((r) => ({ label: txnLabel(r) })) };
+    case "transactions_edit":
+      return {
+        action: "edit",
+        items: spec.rows.map(({ before, after }) => ({
+          label: txnLabel(before),
+          fields: txnDiff(before, after),
+        })),
+      };
+    case "transactions_delete":
+      return {
+        action: "delete",
+        items: spec.rows.map((r) => ({ label: txnLabel(r), fields: txnValues(r) })),
+      };
+    default:
+      return null;
+  }
+}
+
+// ── Undo ────────────────────────────────────────────────────────────────
+
 const CHANGED_SINCE: Record<UndoSpec["kind"], string> = {
   journal: "That journal entry was edited or removed since, so it wasn't undone.",
+  journal_edit: "That journal entry was edited or removed since, so it wasn't undone.",
+  journal_delete: "Those journal entries can't be put back as they were, so nothing was undone.",
   plan: "Your plan changed since this edit. Undo the later changes first, or edit the plan yourself.",
   transactions:
     "Some of those transactions were edited or removed since, so nothing was undone. Edit them in History instead.",
+  transactions_edit:
+    "Some of those transactions were edited or removed since, so nothing was undone. Edit them in History instead.",
+  transactions_delete:
+    "Those transactions can't be put back as they were, so nothing was undone. Add them again in History instead.",
 };
 
-/** Reverse one change, if what it wrote is still exactly as it left it. */
-function reverse(spec: UndoSpec): boolean {
+/**
+ * Refusal text when changing a portfolio's ledger from `before` to `after`
+ * would break its balance rows (see anchor-integrity), or null.
+ */
+function anchorRefusal(before: AnchorRow[], after: AnchorRow[]): string | null {
+  const problems = newAnchorProblems(before, after);
+  if (problems.length === 0) return null;
+  return `Undoing this would break your balances: ${describeAnchorProblems(problems)}. Nothing was undone. Change the later balance in History first.`;
+}
+
+/** Group rows by bucket. */
+function byBucket<T extends { bucketId: string }>(rows: T[]): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const r of rows) out.set(r.bucketId, [...(out.get(r.bucketId) ?? []), r]);
+  return out;
+}
+
+/**
+ * Refusal when putting `rows` back would add a manual row for a ticker a
+ * broker connection now syncs into that portfolio (it would count twice).
+ */
+function brokerRefusal(rows: Transaction[]): string | null {
+  for (const r of rows) {
+    const broker = syncedBrokerForTicker(r.bucketId, r.ticker);
+    if (broker) {
+      return `A broker connection (${broker}) now keeps ${r.ticker} up to date in that portfolio, so putting the earlier row back would count it twice. Nothing was undone.`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Put ledger rows back, then the holding details the change made disappear.
+ * A holding's details return only where the restore's rebuild just created a
+ * default row; one that already existed (the user added the fund again and set
+ * its details since) is left as it is.
+ */
+function restoreLedger(
+  rows: Transaction[],
+  holdings: HoldingRow[],
+  owned: string[],
+  refusal: string,
+): true | string {
+  const bucketIds = [...new Set(rows.map((r) => r.bucketId))];
+  const existing = new Set(holdingRowsForBuckets(bucketIds).map((h) => h.id));
+  if (!restoreTransactions(rows, owned)) return refusal;
+  return restoreHoldingRows(holdings, owned, existing) || refusal;
+}
+
+/** Reverse one change if what it wrote is still exactly as it left it: true, or why not. */
+function reverse(spec: UndoSpec): true | string {
   switch (spec.kind) {
     case "journal": {
       const current = getJournalEntry(spec.entry.id);
-      if (!current || !same(journalSnapshot(current), spec.entry)) return false;
+      if (!current || !same(journalSnapshot(current), spec.entry)) return CHANGED_SINCE.journal;
       deleteJournalEntry(spec.entry.id);
       return true;
     }
+    case "journal_edit": {
+      const current = getJournalEntry(spec.after.id);
+      if (!current || !same(current, spec.after)) return CHANGED_SINCE.journal_edit;
+      return restoreJournalEntries([spec.before]) || CHANGED_SINCE.journal_edit;
+    }
+    case "journal_delete": {
+      if (spec.entries.some((e) => getJournalEntry(e.id))) return CHANGED_SINCE.journal_delete;
+      return restoreJournalEntries(spec.entries) || CHANGED_SINCE.journal_delete;
+    }
     case "plan": {
       const current = getPlan();
-      if ((current?.markdown ?? "") !== spec.after) return false;
+      if ((current?.markdown ?? "") !== spec.after) return CHANGED_SINCE.plan;
       upsertPlan({ markdown: spec.before, selectedModelId: current?.selectedModelId ?? null });
       return true;
     }
     case "transactions": {
       const owned = listBuckets().map((b) => b.id);
-      if (!owned.includes(spec.bucketId)) return false;
-      const byId = new Map(listTransactionsByBucket(spec.bucketId).map((t) => [t.id, t]));
-      const batch = [...byId.values()].filter((t) => t.importBatchId === spec.importBatchId);
-      if (batch.length !== spec.rows.length) return false;
+      if (!owned.includes(spec.bucketId)) return CHANGED_SINCE.transactions;
+      const ledger = listTransactionsByBucket(spec.bucketId);
+      const byId = new Map(ledger.map((t) => [t.id, t]));
+      const batch = ledger.filter((t) => t.importBatchId === spec.importBatchId);
+      if (batch.length !== spec.rows.length) return CHANGED_SINCE.transactions;
       for (const snap of spec.rows) {
         const current = byId.get(snap.id);
-        if (!current || !same(pick(current, TXN_SNAPSHOT_FIELDS), snap)) return false;
+        if (!current || !same(pick(current, TXN_SNAPSHOT_FIELDS), snap)) {
+          return CHANGED_SINCE.transactions;
+        }
       }
+      // Removing an app's starting balance after the user added a later
+      // balance for the same fund would leave that later one with no start.
+      const refusal = anchorRefusal(
+        ledger,
+        ledger.filter((t) => t.importBatchId !== spec.importBatchId),
+      );
+      if (refusal) return refusal;
       deleteTransactionBatch(spec.importBatchId, [spec.bucketId]);
       return true;
     }
+    case "transactions_edit": {
+      const owned = listBuckets().map((b) => b.id);
+      const current = new Map(
+        getOwnedTransactions(
+          spec.rows.map((r) => r.after.id),
+          owned,
+        ).map((t) => [t.id, t]),
+      );
+      for (const { after } of spec.rows) {
+        const now = current.get(after.id);
+        if (!now || !sameTxn(now, after)) return CHANGED_SINCE.transactions_edit;
+      }
+      const befores = new Map(spec.rows.map((r) => [r.before.id, r.before]));
+      for (const bucketId of byBucket(spec.rows.map((r) => r.after)).keys()) {
+        const ledger = listTransactionsByBucket(bucketId);
+        const refusal = anchorRefusal(
+          ledger,
+          ledger.map((t) => befores.get(t.id) ?? t),
+        );
+        if (refusal) return refusal;
+      }
+      const afters = new Map(spec.rows.map((r) => [r.after.id, r.after]));
+      const synced = brokerRefusal(
+        spec.rows
+          .map((r) => r.before)
+          .filter((b) => tickerKey(b.ticker) !== tickerKey(afters.get(b.id)?.ticker ?? "")),
+      );
+      if (synced) return synced;
+      return restoreLedger(
+        spec.rows.map((r) => r.before),
+        spec.holdings ?? [],
+        owned,
+        CHANGED_SINCE.transactions_edit,
+      );
+    }
+    case "transactions_delete": {
+      const owned = listBuckets().map((b) => b.id);
+      if (!spec.rows.every((r) => owned.includes(r.bucketId))) {
+        return CHANGED_SINCE.transactions_delete;
+      }
+      for (const [bucketId, rows] of byBucket(spec.rows)) {
+        const ledger = listTransactionsByBucket(bucketId);
+        const ids = new Set(ledger.map((t) => t.id));
+        if (rows.some((r) => ids.has(r.id))) return CHANGED_SINCE.transactions_delete;
+        const refusal = anchorRefusal(ledger, [...ledger, ...rows]);
+        if (refusal) return refusal;
+      }
+      const synced = brokerRefusal(spec.rows);
+      if (synced) return synced;
+      return restoreLedger(
+        spec.rows,
+        spec.holdings ?? [],
+        owned,
+        CHANGED_SINCE.transactions_delete,
+      );
+    }
+    default:
+      return "This change can't be undone.";
   }
 }
+
+class UndoRefused extends Error {}
 
 /**
  * Undo `changeId` for `userId`. Runs in the caller's DB context (the user's
@@ -274,11 +783,17 @@ export function undoChange(userId: string, changeId: string): UndoResult {
     return { ok: false, error: "already_undone", message: "This change was already undone." };
   }
   const spec = row.undo as UndoSpec;
-  const done = db.transaction(() => {
-    if (!reverse(spec)) return false;
-    db.update(mcpChange).set({ undoneAt: new Date() }).where(eq(mcpChange.id, row.id)).run();
-    return true;
-  });
-  if (!done) return { ok: false, error: "changed_since", message: CHANGED_SINCE[spec.kind] };
+  try {
+    db.transaction(() => {
+      const result = reverse(spec);
+      // A refusal can come after part of the reversal was written (a holding
+      // that can't be restored after its rows were): throwing rolls it all back.
+      if (result !== true) throw new UndoRefused(result);
+      db.update(mcpChange).set({ undoneAt: new Date() }).where(eq(mcpChange.id, row.id)).run();
+    });
+  } catch (e) {
+    if (e instanceof UndoRefused) return { ok: false, error: "changed_since", message: e.message };
+    throw e;
+  }
   return { ok: true };
 }

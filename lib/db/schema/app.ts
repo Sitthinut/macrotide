@@ -923,6 +923,16 @@ export const mcpChange = sqliteTable(
      * retrying after a timeout, or the model calling again) isn't applied twice.
      */
     requestHash: text("request_hash"),
+    /**
+     * Rows this change removed (transactions, journal entries, plan lines), so
+     * the per-app delete budget counts rows, not calls. 0 for adds and edits.
+     */
+    deletedRows: integer("deleted_rows").notNull().default(0),
+    /**
+     * Rows this change overwrote (transactions, journal entries, plan lines),
+     * for the per-app edit budget. 0 for adds and deletes.
+     */
+    editedRows: integer("edited_rows").notNull().default(0),
   },
   (t) => [index("mcp_change_user_created_idx").on(t.userId, t.createdAt)],
 );

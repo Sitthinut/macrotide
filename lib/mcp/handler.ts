@@ -26,7 +26,7 @@ import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import type { DbContext } from "@/lib/db/context";
 import { APP_KEY_PREFIX, resolveAppKey } from "./app-keys";
 import { hostOf, liveGrant, pruneSpentOAuthTokens } from "./connected-apps";
-import { MCP_PATH, MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./scopes";
+import { MCP_EDIT_SCOPE, MCP_PATH, MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./scopes";
 import { buildMcpServer, type McpPrincipal } from "./server";
 
 /** Calls per minute per user, across all of their clients and keys. */
@@ -141,8 +141,8 @@ function oauthGate(req: Request): Promise<Response> {
       resource: mcpResource(),
       requiredScopes: [MCP_READ_SCOPE],
       // Clients request the challenged scopes; the consent screen lets the user
-      // turn write off before granting.
-      challengeScopes: [MCP_READ_SCOPE, MCP_WRITE_SCOPE],
+      // turn adding, and editing and deleting, off before granting.
+      challengeScopes: [MCP_READ_SCOPE, MCP_WRITE_SCOPE, MCP_EDIT_SCOPE],
     },
   );
   return oauthGateFn(req);

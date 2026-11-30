@@ -17,11 +17,17 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { createAdvisorTools } from "@/lib/advisor/tools";
 import { type DbContext, runWithDbContext } from "@/lib/db/context";
+import { listBuckets } from "@/lib/db/queries/buckets";
 import { JOURNAL_KINDS, type JournalKind, listJournalEntries } from "@/lib/db/queries/journal";
 import { getPlan } from "@/lib/db/queries/plan";
+import { listTransactionsForBuckets } from "@/lib/db/queries/transactions";
+import { tickerKey } from "@/lib/market/sources";
 import { parsePlan } from "@/lib/portfolio/plan-parser";
-import { MCP_WRITE_SCOPE } from "./scopes";
-import { registerWriteTools } from "./write-tools";
+import { LEDGER_KINDS } from "@/lib/portfolio/txn-import";
+import { registerEditTools } from "./edit-tools";
+import { MCP_LIMITS } from "./limits";
+import { accessOf } from "./scopes";
+import { registerWriteTools, resolvePortfolio } from "./write-tools";
 
 /** Who is calling and what they may do, resolved by the MCP route's auth gate. */
 export interface McpPrincipal {
@@ -39,6 +45,8 @@ export const MAX_RESULT_CHARS = 90_000;
 
 const JOURNAL_PAGE_DEFAULT = 20;
 const JOURNAL_PAGE_MAX = 50;
+const LEDGER_PAGE_DEFAULT = 50;
+const LEDGER_PAGE_MAX = 200;
 
 export const MCP_INSTRUCTIONS = [
   "macrotide holds this user's investment portfolios (Thai mutual funds, ETFs, stocks), their written investing plan and their journal.",
@@ -53,9 +61,18 @@ const READ_ONLY_NOTE = "This connection can read only; it cannot change anything
 
 const WRITE_NOTE = [
   "This connection can also add journal entries (add_journal_entry), add lines to the plan (add_to_plan) and record ledger events (record_transactions).",
-  "Changes apply immediately and are additive. Each is recorded, and the user can undo it in Account → Connected apps.",
+  "Changes apply immediately. Each is recorded, and the user can undo it in Account → Connected apps.",
   "Write only what the user asked for or stated; read first so nothing is recorded twice.",
 ].join("\n");
+
+const EDIT_NOTE = [
+  "It can also edit and delete existing data by id: edit_transactions and delete_transactions (ids from read_transactions), edit_journal_entry and delete_journal_entries (ids from read_journal), edit_plan and remove_from_plan (text as read_plan shows it).",
+  `Edit or delete only what the user asked to change. Deletes name specific rows, at most ${MCP_LIMITS.maxDeleteRowsPerCall} per call; there is no delete-all.`,
+  `Each app may make ${MCP_LIMITS.changesPerHour} changes an hour and ${MCP_LIMITS.changesPerDay} a day, and delete ${MCP_LIMITS.deletedRowsPerDay} rows and edit ${MCP_LIMITS.editedRowsPerDay} rows a day; a refusal says when the limit frees up.`,
+].join("\n");
+
+const ADD_ONLY_NOTE =
+  "It can't edit or delete existing data; if the user asks for that, tell them to reconnect this app with editing allowed, or to make the change in macrotide.";
 
 const detailSchema = z
   .enum(["summary", "full"])
@@ -254,10 +271,15 @@ export function buildMcpServer(principal: McpPrincipal, ctx: DbContext): McpServ
   if (!ctx.userId || ctx.userId !== principal.userId || ctx.isDemo) {
     throw new Error("MCP server needs a signed-in user's owner context");
   }
+  const access = accessOf(principal.scopes);
   const server = new McpServer(
     { name: "macrotide", title: "macrotide", version: "1.0.0" },
     {
-      instructions: `${MCP_INSTRUCTIONS}\n${principal.scopes.has(MCP_WRITE_SCOPE) ? WRITE_NOTE : READ_ONLY_NOTE}`,
+      instructions: `${MCP_INSTRUCTIONS}\n${
+        access === "read"
+          ? READ_ONLY_NOTE
+          : `${WRITE_NOTE}\n${access === "edit" ? EDIT_NOTE : ADD_ONLY_NOTE}`
+      }`,
     },
   );
   const inCtx = <T>(fn: () => T | Promise<T>) => runWithDbContext(ctx, fn) as Promise<T>;
@@ -380,7 +402,7 @@ export function buildMcpServer(principal: McpPrincipal, ctx: DbContext): McpServ
               ? "No matching journal entries."
               : `Showing entries ${offset + 1}-${nextOffset} of ${matching.length}.`;
           const lines = entries.map((e) => {
-            const head = `- [${e.kind}] ${String(e.createdAt).slice(0, 10)}${e.title ? ` ${e.title}` : ""}${e.tags.length ? ` (tags: ${e.tags.join(", ")})` : ""}`;
+            const head = `- #${e.id} [${e.kind}] ${String(e.createdAt).slice(0, 10)}${e.title ? ` ${e.title}` : ""}${e.tags.length ? ` (tags: ${e.tags.join(", ")})` : ""}`;
             return `${head}\n  ${(e.body ?? "").replace(/\n/g, "\n  ")}${e.url ? `\n  ${e.url}` : ""}`;
           });
           const next = nextCursor
@@ -400,14 +422,158 @@ export function buildMcpServer(principal: McpPrincipal, ctx: DbContext): McpServ
     },
   );
 
-  if (principal.scopes.has(MCP_WRITE_SCOPE)) {
-    registerWriteTools(server, {
-      userId: principal.userId,
-      clientId: principal.clientId,
-      clientLabel: principal.clientLabel,
-      inCtx,
-    });
-  }
+  registerReadTransactions(server, inCtx, access === "edit");
+
+  const writeCtx = {
+    userId: principal.userId,
+    clientId: principal.clientId,
+    clientLabel: principal.clientLabel,
+    inCtx,
+  };
+  if (access !== "read") registerWriteTools(server, writeCtx);
+  if (access === "edit") registerEditTools(server, writeCtx);
 
   return server;
+}
+
+function fmtBaht(n: number): string {
+  return `฿${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+}
+
+/** read_transactions: ledger rows with the ids the edit and delete tools take. */
+function registerReadTransactions(
+  server: McpServer,
+  inCtx: <T>(fn: () => T | Promise<T>) => Promise<T>,
+  canEdit: boolean,
+): void {
+  server.registerTool(
+    "read_transactions",
+    {
+      title: "Read transactions",
+      description:
+        "List the ledger events behind the user's portfolios (trades, balances, cash events), " +
+        "newest first, each with its id. Filter by portfolio, ticker, kind or a date range. " +
+        "Returns one page at a time with the total count; pass `cursor` from the previous page " +
+        "to continue. Use read_portfolio for positions and totals; this is the raw ledger.",
+      inputSchema: z.object({
+        portfolio: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("One portfolio's name (e.g. 'Tax') or id. Omit for all."),
+        ticker: z.string().trim().min(1).optional().describe("Only this ticker."),
+        kind: z.enum(LEDGER_KINDS).optional().describe("Only this kind."),
+        since: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD.")
+          .optional()
+          .describe("Only events on or after this date (YYYY-MM-DD)."),
+        until: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD.")
+          .optional()
+          .describe("Only events on or before this date (YYYY-MM-DD)."),
+        limit: z
+          .number()
+          .int()
+          .positive()
+          .max(LEDGER_PAGE_MAX)
+          .optional()
+          .describe(`Rows per page (default ${LEDGER_PAGE_DEFAULT}, max ${LEDGER_PAGE_MAX}).`),
+        cursor: z
+          .string()
+          .optional()
+          .describe("The `nextCursor` from the previous page. Omit for the first page."),
+        detail: detailSchema,
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async ({ portfolio, ticker, kind, since, until, limit, cursor, detail }) => {
+      try {
+        const offset = decodeCursor(cursor);
+        const size = limit ?? LEDGER_PAGE_DEFAULT;
+        return await inCtx(() => {
+          const buckets = listBuckets();
+          let scope = buckets;
+          if (portfolio) {
+            const one = resolvePortfolio(buckets, portfolio);
+            if (!one) {
+              const names = buckets.map((b) => `"${b.name}"`).join(", ") || "none yet";
+              throw new Error(
+                `No single portfolio matches "${portfolio}". The user's portfolios are: ${names}.`,
+              );
+            }
+            scope = [one];
+          }
+          const names = new Map(buckets.map((b) => [b.id, b.name]));
+          const want = ticker ? tickerKey(ticker) : null;
+          const matching = listTransactionsForBuckets(scope.map((b) => b.id))
+            .filter(
+              (t) =>
+                (!want || tickerKey(t.ticker) === want) &&
+                (!kind || t.kind === kind) &&
+                (!since || t.tradeDate >= since) &&
+                (!until || t.tradeDate <= until),
+            )
+            .sort((a, b) =>
+              a.tradeDate === b.tradeDate ? b.id - a.id : a.tradeDate < b.tradeDate ? 1 : -1,
+            );
+          const page = matching.slice(offset, offset + size);
+          const nextOffset = offset + page.length;
+          const nextCursor = nextOffset < matching.length ? encodeCursor(nextOffset) : null;
+          const rows = page.map((t) => ({
+            id: t.id,
+            portfolio: names.get(t.bucketId) ?? null,
+            tradeDate: t.tradeDate,
+            kind: t.kind,
+            ticker: t.ticker,
+            units: t.units,
+            amount: Math.abs(t.amount),
+            value: t.value,
+            pricePerUnit: t.pricePerUnit,
+            fee: t.fee,
+            currency: t.tradeCurrency,
+            note: t.note,
+            brokerSynced: t.externalId !== null,
+          }));
+          const header =
+            matching.length === 0
+              ? "No matching transactions."
+              : `Showing transactions ${offset + 1}-${nextOffset} of ${matching.length}, newest first.`;
+          const lines = rows.map((r) => {
+            const parts = [
+              `#${r.id} ${r.tradeDate} ${r.kind} ${r.ticker}`,
+              r.amount ? fmtBaht(r.amount) : null,
+              r.units != null ? `${r.units} units` : null,
+              r.value != null ? `value ${fmtBaht(r.value)}` : null,
+              r.fee ? `fee ${fmtBaht(r.fee)}` : null,
+              r.currency !== "THB" ? `(${r.currency} row)` : null,
+              scope.length > 1 ? `in "${r.portfolio}"` : null,
+              r.brokerSynced ? "[broker-synced]" : null,
+              r.note ? `note: ${r.note}` : null,
+            ];
+            return `- ${parts.filter(Boolean).join(" · ")}`;
+          });
+          const next = [
+            ...(nextCursor
+              ? [`read_transactions with cursor="${nextCursor}" for the next page`]
+              : []),
+            ...(canEdit && rows.length > 0
+              ? ["edit_transactions or delete_transactions with these ids to fix a row"]
+              : []),
+          ];
+          return render(
+            { total: matching.length, offset, transactions: rows, nextCursor },
+            detail,
+            [header, ...lines].join("\n"),
+            next,
+            "Lower `limit` or filter by portfolio, ticker, kind or dates.",
+          );
+        });
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
+  );
 }
