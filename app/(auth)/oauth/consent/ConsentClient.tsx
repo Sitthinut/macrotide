@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { MCP_WRITE_SCOPE } from "@/lib/mcp/scopes";
 import {
   BrandLockup,
   card,
@@ -21,8 +22,8 @@ interface Props {
   appHost: string | null;
   /** Where the browser goes after the answer. */
   returnHost: string | null;
-  /** Plain-language descriptions of what the app asks for. */
-  scopes: string[];
+  /** What the app asks for, with plain-language descriptions. */
+  scopes: { scope: string; label: string }[];
   userName: string;
   /** False when the request names no registered app. */
   known: boolean;
@@ -38,6 +39,10 @@ export default function ConsentClient({
 }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Changing data is opt-in on this screen, even when the app asks for it.
+  const asksWrite = scopes.some((s) => s.scope === MCP_WRITE_SCOPE);
+  const [allowWrite, setAllowWrite] = useState(false);
+  const granted = scopes.filter((s) => s.scope !== MCP_WRITE_SCOPE || allowWrite);
 
   async function answer(accept: boolean) {
     setBusy(true);
@@ -48,7 +53,13 @@ export default function ConsentClient({
         headers: { "content-type": "application/json" },
         // The signed authorization request this page was opened with; the
         // server verifies its signature before acting on it.
-        body: JSON.stringify({ accept, oauth_query: window.location.search.slice(1) }),
+        body: JSON.stringify({
+          accept,
+          oauth_query: window.location.search.slice(1),
+          // The scopes the user agreed to: everything asked for, minus write
+          // unless they ticked it.
+          ...(accept && granted.length ? { scope: granted.map((s) => s.scope).join(" ") } : {}),
+        }),
       });
       const data = (await res.json().catch(() => null)) as {
         url?: string;
@@ -84,10 +95,36 @@ export default function ConsentClient({
               <strong>{label}</strong> wants to:
             </div>
             <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
-              {(scopes.length ? scopes : ["Read your Macrotide data"]).map((s) => (
-                <li key={s}>{s}</li>
-              ))}
+              {scopes.length === 0 && <li>Read your Macrotide data</li>}
+              {scopes
+                .filter((s) => s.scope !== MCP_WRITE_SCOPE)
+                .map((s) => (
+                  <li key={s.scope}>{s.label}</li>
+                ))}
             </ul>
+            {asksWrite && (
+              <label
+                style={{
+                  display: "flex",
+                  gap: 8,
+                  alignItems: "flex-start",
+                  marginTop: 10,
+                  cursor: "pointer",
+                  color: "var(--ink)",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={allowWrite}
+                  onChange={(e) => setAllowWrite(e.target.checked)}
+                  style={{ marginTop: 3 }}
+                />
+                <span>
+                  Also allow changes: add journal entries, add to your plan and record transactions.
+                  Each change can be undone in Account → Connected apps.
+                </span>
+              </label>
+            )}
             <div style={{ marginTop: 10 }}>Signed in as {userName}.</div>
             {returnHost && <div>You'll return to {returnHost} afterwards.</div>}
           </div>
@@ -98,7 +135,9 @@ export default function ConsentClient({
           type="button"
           style={primary}
           onClick={() => answer(true)}
-          disabled={busy || !known}
+          // Nothing left to grant (the app asked only to make changes and the
+          // box is unticked): an empty scope would mean "everything asked for".
+          disabled={busy || !known || (scopes.length > 0 && granted.length === 0)}
         >
           {busy ? "Connecting…" : "Allow"}
         </button>

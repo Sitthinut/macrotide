@@ -48,7 +48,7 @@ export default async function ConsentPage({
   const scopes = requested
     .filter((s) => SCOPE_LABELS[s])
     .sort((a, b) => Number(a === "offline_access") - Number(b === "offline_access"))
-    .map((s) => SCOPE_LABELS[s]);
+    .map((scope) => ({ scope, label: SCOPE_LABELS[scope] }));
 
   return (
     <ConsentClient

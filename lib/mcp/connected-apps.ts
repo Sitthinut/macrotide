@@ -97,11 +97,14 @@ export function revokeConnectedApp(userId: string, clientId: string): boolean {
 }
 
 /**
- * The scopes the user currently grants `clientId`, or null when there is no
- * live grant or the user no longer exists. The MCP route calls this on every
- * OAuth request.
+ * The scopes the user currently grants `clientId` (and the client's name), or
+ * null when there is no live grant or the user no longer exists. The MCP route
+ * calls this on every OAuth request.
  */
-export function liveGrantScopes(userId: string, clientId: string): Set<string> | null {
+export function liveGrant(
+  userId: string,
+  clientId: string,
+): { scopes: Set<string>; clientName: string | null } | null {
   const owner = appDb
     .select({ id: userTable.id })
     .from(userTable)
@@ -109,7 +112,7 @@ export function liveGrantScopes(userId: string, clientId: string): Set<string> |
     .get();
   if (!owner) return null;
   const client = appDb
-    .select({ disabled: oauthClient.disabled })
+    .select({ disabled: oauthClient.disabled, name: oauthClient.name })
     .from(oauthClient)
     .where(eq(oauthClient.clientId, clientId))
     .get();
@@ -120,7 +123,7 @@ export function liveGrantScopes(userId: string, clientId: string): Set<string> |
     .where(and(eq(oauthConsent.userId, userId), eq(oauthConsent.clientId, clientId)))
     .get();
   if (!consent) return null;
-  return new Set(parseStoredArray(consent.scopes));
+  return { scopes: new Set(parseStoredArray(consent.scopes)), clientName: client.name ?? null };
 }
 
 /** How long past its expiry a token row is kept before it's deleted. */

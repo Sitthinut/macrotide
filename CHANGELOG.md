@@ -20,6 +20,12 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   after you sign in and approve them on a consent screen. Each app sees only
   your data. Account → Connected apps lists what's connected, disconnects an app
   at once, and creates app keys for apps that can't sign in through a browser.
+- **Connected apps can add to your data, and you can undo it.** If you tick
+  "Also allow changes" when connecting (or create a key that can change data),
+  an app can add journal entries, plan lines and transactions. Every change is
+  listed under Account → Connected apps with an Undo button, which leaves alone
+  anything you've edited since. An app that repeats the same change by mistake
+  within a few minutes doesn't add it twice.
 - **Broker sync has size limits and saves all or nothing.** One sync can
   include up to 50 broker accounts, and each user can link up to 100 (accounts
   already linked keep syncing). The login label, account and fund names, order

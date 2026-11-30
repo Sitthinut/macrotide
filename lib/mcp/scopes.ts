@@ -5,12 +5,17 @@
 /** Read the user's portfolio, performance, plan and journal, and search funds. */
 export const MCP_READ_SCOPE = "macrotide:read";
 
+/** Add journal entries, add to the plan and record transactions; each change can be undone. */
+export const MCP_WRITE_SCOPE = "macrotide:write";
+
 /** Scopes macrotide's authorization server advertises and clients may request. */
-export const MCP_SCOPES = ["offline_access", MCP_READ_SCOPE] as const;
+export const MCP_SCOPES = ["offline_access", MCP_READ_SCOPE, MCP_WRITE_SCOPE] as const;
 
 /** Plain-language description of each scope for the consent screen and Settings. */
 export const SCOPE_LABELS: Record<string, string> = {
   [MCP_READ_SCOPE]: "Read your portfolios, performance, plan and journal, and search funds",
+  [MCP_WRITE_SCOPE]:
+    "Add journal entries, add to your plan and record transactions (you can undo each change in Account → Connected apps)",
   offline_access: "Stay connected without asking you to sign in again",
 };
 

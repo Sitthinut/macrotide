@@ -1,6 +1,6 @@
 # MCP server
 
-Macrotide serves its data to a user's own agents over the
+Macrotide serves its data to a user's own agents, and lets them add to it, over the
 [Model Context Protocol](https://modelcontextprotocol.io). A user adds the
 endpoint to an MCP client (Claude, Claude Code, Codex, or any client that
 supports remote MCP servers with OAuth), signs in with their own account, and
@@ -50,8 +50,11 @@ Macrotide is its own OAuth 2.1 authorization server (better-auth's `jwt` and
   apps; the rest of the app runs normally.
 - **Grants:** authorization code with PKCE (S256), and refresh token. No
   client-credentials grant: every token acts for a user who signed in.
-- **Scopes:** `macrotide:read` (the tools below) and `offline_access` (a refresh
-  token). No `openid`: macrotide is not an identity provider.
+- **Scopes:** `macrotide:read` (the read tools), `macrotide:write` (the write
+  tools) and `offline_access` (a refresh token). No `openid`: macrotide is not an
+  identity provider. The 401 challenge names read and write, so clients ask for
+  both; the consent screen grants write only if the user ticks "Also allow
+  changes".
 - **Sign-in:** the authorize endpoint sends a signed-out user to `/login`, which
   shows a "connect an app" variant and, after sign-in (passkey, Google, or a new
   account), resumes the authorization ([`lib/auth/oauth-continue.ts`](../../lib/auth/oauth-continue.ts)).
@@ -92,7 +95,8 @@ For clients with no browser to sign in (a server-side agent, a scheduled job). A
 user creates one in **Account → Connected apps** with a name and an optional
 expiry (30 days, 90 days, 1 year, or none). The key (`mtk_` + 43 characters) is
 shown once; only its SHA-256 is stored, with its first characters for display.
-A key carries `macrotide:read`. Revoking it takes effect on its next request.
+A key carries `macrotide:read`, plus `macrotide:write` when created as "Can read
+and change". Revoking it takes effect on its next request.
 Limit: 20 live keys per user.
 
 ### Housekeeping
@@ -105,7 +109,8 @@ it expires, so presenting it again still revokes the grant's whole family.
 
 ## Tools
 
-All tools are read-only (`readOnlyHint: true`) and run on the caller's data.
+All tools run on the caller's data only. The read tools are marked
+`readOnlyHint: true`.
 
 | Tool | Returns |
 |---|---|
@@ -120,6 +125,45 @@ All tools are read-only (`readOnlyHint: true`) and run on the caller's data.
 These are the in-app Advisor's tools ([`lib/advisor/tools.ts`](../../lib/advisor/tools.ts)),
 adapted in [`lib/mcp/server.ts`](../../lib/mcp/server.ts), so an agent sees the
 same figures the Advisor does. `read_journal` is MCP-native so it can page.
+
+### Write tools
+
+Listed only for a connection granted `macrotide:write`. Changes apply at once,
+with no approval step, and every tool is additive: nothing edits or deletes
+existing data.
+
+| Tool | Does |
+|---|---|
+| `add_journal_entry` | Adds a note, decision, question or reading entry (source `connected_app`) |
+| `add_to_plan` | Adds one line to a plan section, creating the section if it's missing |
+| `record_transactions` | Records up to 200 ledger events (trades, balances, cash) in one portfolio, named or by id, as one batch, through the same path as `POST /api/transactions` ([`recordTransactions`](../../lib/portfolio/record-transactions.ts)) |
+
+Writes are limited to 30 successful writes a minute per user
+(`MCP_WRITE_RATE_LIMIT`). A portfolio name resolves only among the caller's own
+portfolios; an unknown one returns an error listing theirs.
+`record_transactions` refuses a ticker that a broker connection already syncs
+into that portfolio (the same guard as the holding-proposal path), since it
+would count the position twice.
+
+A repeated identical call (same app, tool and arguments within 10 minutes, the
+first change not undone) is treated as a retry: it returns the first change's
+result with `duplicate: true` and writes nothing. For a batch the user really
+made twice, `record_transactions` takes `allowDuplicate: true`. Plan sections
+and lines must be single lines. Errors return the input problem (an unknown
+portfolio, a synced ticker, a schema violation); anything unexpected returns a
+generic "nothing was saved" message and is logged server-side.
+
+### Change log and undo
+
+Each write and its `mcp_change` row are saved in one DB transaction
+([`lib/mcp/changes.ts`](../../lib/mcp/changes.ts)): which app, which tool, a
+plain summary, and what's needed to reverse it. Account → Connected apps lists
+the latest 200 with **Undo**; changes older than 180 days are deleted. Undo is exact or refused: it deletes the journal
+entry, restores the plan's previous text or deletes the transaction batch only
+if what the change wrote is still exactly as it left it. If the user (or a
+later change) edited it since (for a journal entry, pinning or archiving it
+counts), undo answers 409 `changed_since` and changes nothing; plan changes
+therefore undo newest first.
 
 ### Result conventions
 
@@ -137,4 +181,5 @@ same figures the Advisor does. `read_journal` is MCP-native so it can page.
   to ask for less (Claude's apps accept about 150,000 characters, Claude Code
   about 25,000 tokens).
 - **Server instructions** (sent on connect) describe the data, units (baht, ISO
-  dates), where to start, and that the connection is read-only.
+  dates), where to start, and whether the connection can change anything (and
+  that each change can be undone).

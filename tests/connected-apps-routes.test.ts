@@ -2,6 +2,7 @@
 // see and revoke only their own apps and keys.
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as undo } from "@/app/api/connected-apps/changes/[id]/undo/route";
 import { DELETE as deleteKey } from "@/app/api/connected-apps/keys/[id]/route";
 import { POST as createKey } from "@/app/api/connected-apps/keys/route";
 import { DELETE as disconnect, GET as list } from "@/app/api/connected-apps/route";
@@ -98,6 +99,13 @@ describe("who may use the routes", () => {
     expect((await createKey(json({ name: "x" }))).status).toBe(403);
     expect(
       (
+        await undo(new Request("http://localhost", { method: "POST" }), {
+          params: Promise.resolve({ id: "c1" }),
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
         await disconnect(
           new Request("http://localhost", {
             method: "DELETE",
@@ -131,6 +139,16 @@ describe("connected apps", () => {
     actAs(bob);
     const body = (await (await list()).json()) as { apps: unknown[] };
     expect(body.apps).toHaveLength(1);
+  });
+});
+
+describe("undo route", () => {
+  it("answers 404 for a change that isn't the caller's", async () => {
+    actAs(alice);
+    const res = await undo(new Request("http://localhost", { method: "POST" }), {
+      params: Promise.resolve({ id: "not-a-change" }),
+    });
+    expect(res.status).toBe(404);
   });
 });
 

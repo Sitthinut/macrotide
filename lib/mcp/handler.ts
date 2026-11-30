@@ -25,8 +25,8 @@ import { baseURL, mcpEnabled, mcpResource } from "@/lib/auth/base-url";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import type { DbContext } from "@/lib/db/context";
 import { APP_KEY_PREFIX, resolveAppKey } from "./app-keys";
-import { liveGrantScopes, pruneSpentOAuthTokens } from "./connected-apps";
-import { MCP_PATH, MCP_READ_SCOPE } from "./scopes";
+import { hostOf, liveGrant, pruneSpentOAuthTokens } from "./connected-apps";
+import { MCP_PATH, MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./scopes";
 import { buildMcpServer, type McpPrincipal } from "./server";
 
 /** Calls per minute per user, across all of their clients and keys. */
@@ -117,12 +117,13 @@ export function principalFromClaims(claims: Record<string, unknown>): McpPrincip
         ? claims.client_id
         : "";
   if (!userId || !clientId) return null;
-  const granted = liveGrantScopes(userId, clientId);
-  if (!granted) return null;
+  const grant = liveGrant(userId, clientId);
+  if (!grant) return null;
   const tokenScopes = typeof claims.scope === "string" ? claims.scope.split(" ") : [];
   // A token never carries more than the user currently grants.
-  const scopes = new Set(tokenScopes.filter((s) => granted.has(s)));
-  return { userId, clientId, scopes };
+  const scopes = new Set(tokenScopes.filter((s) => grant.scopes.has(s)));
+  const clientLabel = grant.clientName ?? hostOf(clientId) ?? clientId;
+  return { userId, clientId, clientLabel, scopes };
 }
 
 // Built on first use: requireMcpAuth validates the resource URL when created,
@@ -136,7 +137,13 @@ function oauthGate(req: Request): Promise<Response> {
       if (!principal) return invalidToken("This connection was revoked. Reconnect to continue.");
       return serveForPrincipal(req, principal);
     },
-    { resource: mcpResource(), requiredScopes: [MCP_READ_SCOPE] },
+    {
+      resource: mcpResource(),
+      requiredScopes: [MCP_READ_SCOPE],
+      // Clients request the challenged scopes; the consent screen lets the user
+      // turn write off before granting.
+      challengeScopes: [MCP_READ_SCOPE, MCP_WRITE_SCOPE],
+    },
   );
   return oauthGateFn(req);
 }
@@ -178,6 +185,7 @@ async function authenticateAndServe(req: Request): Promise<Response> {
     return serveForPrincipal(req, {
       userId: key.userId,
       clientId: `key:${key.keyId}`,
+      clientLabel: `App key: ${key.name}`,
       scopes: new Set(key.scopes),
     });
   }

@@ -1,0 +1,488 @@
+// MCP writes: only connections granted macrotide:write get the write tools;
+// each write lands in the caller's own data with a change-log row; undo is
+// exact or refused.
+import { randomUUID } from "node:crypto";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST } from "@/app/api/mcp/route";
+import { auth } from "@/lib/auth";
+import { mcpResource } from "@/lib/auth/base-url";
+import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
+import { type DbContext, runWithDbContext } from "@/lib/db/context";
+import { createBucket } from "@/lib/db/queries/buckets";
+import { getJournalEntry, updateJournalEntry } from "@/lib/db/queries/journal";
+import { getPlan, upsertPlan } from "@/lib/db/queries/plan";
+import {
+  insertTransactions,
+  listTransactionsByBucket,
+  updateTransaction,
+} from "@/lib/db/queries/transactions";
+import { oauthClient, oauthConsent, user as userTable } from "@/lib/db/schema";
+import { createAppKey } from "@/lib/mcp/app-keys";
+import { listChanges, undoChange } from "@/lib/mcp/changes";
+import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "@/lib/mcp/scopes";
+import { MCP_WRITE_RATE_LIMIT } from "@/lib/mcp/write-tools";
+
+const CLIENT_ID = "https://client.example/oauth/write-test.json";
+const WRITE_TOOLS = ["add_journal_entry", "add_to_plan", "record_transactions"];
+
+function ownerCtx(userId: string): DbContext {
+  return { appDb, appSqlite, marketDb, marketSqlite, isDemo: false, sessionId: "owner", userId };
+}
+const asUser = <T>(userId: string, fn: () => T) => runWithDbContext(ownerCtx(userId), fn) as T;
+
+function seedUser(label: string): string {
+  const id = `user-${label}-${randomUUID()}`;
+  const now = new Date();
+  appDb
+    .insert(userTable)
+    .values({
+      id,
+      name: label,
+      email: `${id}@example.invalid`,
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+  asUser(id, () => {
+    createBucket({
+      id: `bucket-${id}`,
+      name: `${label}-Portfolio`,
+      typeLabel: "Free",
+      icon: "○",
+      color: "#3b82f6",
+      brokerage: "EXAMPLE",
+    });
+    upsertPlan({ markdown: "## Principles\n- Stay the course\n" });
+  });
+  return id;
+}
+
+function grant(userId: string, scopes: string[]) {
+  const now = new Date();
+  appDb
+    .insert(oauthConsent)
+    .values({
+      id: randomUUID(),
+      clientId: CLIENT_ID,
+      userId,
+      scopes: JSON.stringify(scopes),
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+}
+
+async function accessToken(userId: string, scope: string): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const { token } = await auth.api.signJWT({
+    body: {
+      payload: {
+        sub: userId,
+        aud: mcpResource(),
+        azp: CLIENT_ID,
+        client_id: CLIENT_ID,
+        scope,
+        iss: (await auth.$context).baseURL,
+        iat: now,
+        exp: now + 600,
+      },
+    },
+  });
+  return token;
+}
+
+async function connect(bearer: string): Promise<Client> {
+  const transport = new StreamableHTTPClientTransport(new URL(mcpResource()), {
+    fetch: (url, init) => POST(new Request(url, init)),
+    requestInit: { headers: { authorization: `Bearer ${bearer}` } },
+  });
+  const client = new Client({ name: "write-test", version: "1.0.0" });
+  await client.connect(transport);
+  return client;
+}
+
+const text = (r: unknown) =>
+  ((r as { content?: { text?: string }[] }).content ?? []).map((c) => c.text ?? "").join("\n");
+const data = (r: unknown) =>
+  (r as { structuredContent?: Record<string, unknown> }).structuredContent ?? {};
+
+const READ_WRITE = `offline_access ${MCP_READ_SCOPE} ${MCP_WRITE_SCOPE}`;
+let alice: string;
+let bob: string;
+
+beforeAll(() => {
+  const now = new Date();
+  appDb
+    .insert(oauthClient)
+    .values({
+      id: randomUUID(),
+      clientId: CLIENT_ID,
+      redirectUris: "[]",
+      name: "Write Test App",
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoNothing()
+    .run();
+});
+
+beforeEach(() => {
+  (globalThis as { __macrotideRateBuckets?: Map<string, unknown> }).__macrotideRateBuckets?.clear();
+  alice = seedUser("Alice");
+  bob = seedUser("Bob");
+  grant(alice, ["offline_access", MCP_READ_SCOPE, MCP_WRITE_SCOPE]);
+  grant(bob, ["offline_access", MCP_READ_SCOPE, MCP_WRITE_SCOPE]);
+});
+
+describe("who gets the write tools", () => {
+  it("a read-only token sees no write tools", async () => {
+    const client = await connect(await accessToken(alice, `offline_access ${MCP_READ_SCOPE}`));
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    for (const w of WRITE_TOOLS) expect(names).not.toContain(w);
+    await client.close();
+  });
+
+  it("a write token sees them, marked as not read-only", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const tools = (await client.listTools()).tools;
+    for (const w of WRITE_TOOLS) {
+      const t = tools.find((x) => x.name === w);
+      expect(t, w).toBeDefined();
+      expect(t?.annotations?.readOnlyHint).toBe(false);
+    }
+    await client.close();
+  });
+
+  it("a write token is cut to read when the user granted read only", async () => {
+    const carol = seedUser("Carol");
+    grant(carol, ["offline_access", MCP_READ_SCOPE]);
+    const client = await connect(await accessToken(carol, READ_WRITE));
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names).not.toContain("add_journal_entry");
+    await client.close();
+  });
+
+  it("an app key gets write tools only when created with write access", async () => {
+    const readKey = createAppKey({ userId: alice, name: "read" }).key;
+    const writeKey = createAppKey({ userId: alice, name: "write", write: true }).key;
+    const r = await connect(readKey);
+    expect((await r.listTools()).tools.map((t) => t.name)).not.toContain("add_to_plan");
+    await r.close();
+    const w = await connect(writeKey);
+    expect((await w.listTools()).tools.map((t) => t.name)).toContain("add_to_plan");
+    await w.close();
+  });
+});
+
+describe("journal writes", () => {
+  it("adds to the caller's journal, logs it, and undoes it exactly once", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const res = await client.callTool({
+      name: "add_journal_entry",
+      arguments: { kind: "decision", title: "Rebalance", body: "Move 5% to bonds." },
+    });
+    expect(res.isError).toBeFalsy();
+    expect(text(res)).toContain("undo");
+    const { id, changeId } = data(res) as { id: number; changeId: string };
+    expect(asUser(alice, () => getJournalEntry(id))?.title).toBe("Rebalance");
+    expect(asUser(bob, () => getJournalEntry(id))).toBeUndefined();
+
+    const changes = asUser(alice, () => listChanges(alice));
+    expect(changes[0]).toMatchObject({
+      id: changeId,
+      clientLabel: "Write Test App",
+      tool: "add_journal_entry",
+    });
+    expect(asUser(bob, () => listChanges(bob))).toHaveLength(0);
+
+    expect(asUser(bob, () => undoChange(bob, changeId))).toMatchObject({
+      ok: false,
+      error: "not_found",
+    });
+    expect(asUser(alice, () => undoChange(alice, changeId))).toEqual({ ok: true });
+    expect(asUser(alice, () => getJournalEntry(id))).toBeUndefined();
+    expect(asUser(alice, () => undoChange(alice, changeId))).toMatchObject({
+      error: "already_undone",
+    });
+    await client.close();
+  });
+
+  it("refuses to undo an entry the user pinned since", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const res = await client.callTool({
+      name: "add_journal_entry",
+      arguments: { kind: "note", body: "keep" },
+    });
+    const { id, changeId } = data(res) as { id: number; changeId: string };
+    asUser(alice, () => updateJournalEntry(id, { pinned: true }));
+    expect(asUser(alice, () => undoChange(alice, changeId))).toMatchObject({
+      error: "changed_since",
+    });
+    expect(asUser(alice, () => getJournalEntry(id))).toBeDefined();
+    await client.close();
+  });
+
+  it("refuses to undo an entry the user edited since", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const res = await client.callTool({
+      name: "add_journal_entry",
+      arguments: { kind: "note", body: "draft" },
+    });
+    const { id, changeId } = data(res) as { id: number; changeId: string };
+    asUser(alice, () => updateJournalEntry(id, { body: "my own words" }));
+    expect(asUser(alice, () => undoChange(alice, changeId))).toMatchObject({
+      error: "changed_since",
+    });
+    expect(asUser(alice, () => getJournalEntry(id))?.body).toBe("my own words");
+    await client.close();
+  });
+});
+
+describe("plan writes", () => {
+  it("adds a line and undoes in reverse order only", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const first = data(
+      await client.callTool({
+        name: "add_to_plan",
+        arguments: { section: "Principles", line: "Fees under 0.5%" },
+      }),
+    ).changeId as string;
+    const second = data(
+      await client.callTool({
+        name: "add_to_plan",
+        arguments: { section: "Risk", line: "Max 10% in one fund" },
+      }),
+    ).changeId as string;
+    const plan = asUser(alice, () => getPlan()?.markdown ?? "");
+    expect(plan).toContain("- Fees under 0.5%");
+    expect(plan).toContain("## Risk\n- Max 10% in one fund");
+    expect(asUser(bob, () => getPlan()?.markdown)).not.toContain("Fees under");
+
+    expect(asUser(alice, () => undoChange(alice, first))).toMatchObject({ error: "changed_since" });
+    expect(asUser(alice, () => undoChange(alice, second))).toEqual({ ok: true });
+    expect(asUser(alice, () => undoChange(alice, first))).toEqual({ ok: true });
+    expect(asUser(alice, () => getPlan()?.markdown)).toBe("## Principles\n- Stay the course\n");
+    await client.close();
+  });
+});
+
+describe("transaction writes", () => {
+  const buy = {
+    tradeDate: "2026-11-02",
+    kind: "buy",
+    ticker: "EXAMPLE-FUND-A",
+    amount: 1000,
+    units: 10,
+  };
+
+  it("records a batch in the caller's portfolio and undoes the whole batch", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: {
+        portfolio: "Alice-Portfolio",
+        transactions: [buy, { ...buy, tradeDate: "2026-11-03" }],
+      },
+    });
+    expect(res.isError, text(res)).toBeFalsy();
+    const { changeId, count } = data(res) as { changeId: string; count: number };
+    expect(count).toBe(2);
+    const bucket = `bucket-${alice}`;
+    expect(asUser(alice, () => listTransactionsByBucket(bucket))).toHaveLength(2);
+    expect(asUser(alice, () => undoChange(alice, changeId))).toEqual({ ok: true });
+    expect(asUser(alice, () => listTransactionsByBucket(bucket))).toHaveLength(0);
+    await client.close();
+  });
+
+  it("can't write into another user's portfolio, and doesn't reveal theirs", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: { portfolio: `bucket-${bob}`, transactions: [buy] },
+    });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("Alice-Portfolio");
+    expect(text(res)).not.toContain("Bob-Portfolio");
+    expect(asUser(bob, () => listTransactionsByBucket(`bucket-${bob}`))).toHaveLength(0);
+    await client.close();
+  });
+
+  it("refuses tickers a broker connection already syncs into that portfolio", async () => {
+    const bucket = `bucket-${alice}`;
+    asUser(alice, () =>
+      insertTransactions([
+        {
+          bucketId: bucket,
+          ticker: "EXAMPLE-FUND-A",
+          kind: "buy",
+          tradeDate: "2026-10-01",
+          units: 5,
+          amount: -500,
+          source: "Example Broker",
+          externalId: `ext-${randomUUID()}`,
+          quoteSource: "market",
+          tradeCurrency: "THB",
+          fxToThb: 1,
+        },
+      ]),
+    );
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: { portfolio: "Alice", transactions: [buy] },
+    });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("Example Broker");
+    expect(asUser(alice, () => listTransactionsByBucket(bucket))).toHaveLength(1);
+    await client.close();
+  });
+
+  it("refuses to undo a batch after one of its rows was edited", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: { portfolio: "Alice", transactions: [buy] },
+    });
+    const { changeId, ids } = data(res) as { changeId: string; ids: number[] };
+    const bucket = `bucket-${alice}`;
+    asUser(alice, () => updateTransaction(ids[0], [bucket], { amount: -2000 }));
+    expect(asUser(alice, () => undoChange(alice, changeId))).toMatchObject({
+      error: "changed_since",
+    });
+    expect(asUser(alice, () => listTransactionsByBucket(bucket))).toHaveLength(1);
+    await client.close();
+  });
+});
+
+describe("write limits", () => {
+  it("doesn't count failed writes", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    for (let i = 0; i < MCP_WRITE_RATE_LIMIT.limit + 5; i++) {
+      await client.callTool({
+        name: "record_transactions",
+        arguments: {
+          portfolio: "no-such-portfolio",
+          transactions: [{ tradeDate: "2026-11-02", kind: "buy", ticker: "X", amount: 1 }],
+        },
+      });
+    }
+    const ok = await client.callTool({
+      name: "add_journal_entry",
+      arguments: { kind: "note", body: "still allowed" },
+    });
+    expect(ok.isError).toBeFalsy();
+    await client.close();
+  });
+
+  it("caps writes per user per minute", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    let last: unknown;
+    for (let i = 0; i <= MCP_WRITE_RATE_LIMIT.limit; i++) {
+      last = await client.callTool({
+        name: "add_journal_entry",
+        arguments: { kind: "note", body: `n${i}` },
+      });
+    }
+    expect((last as { isError?: boolean }).isError).toBe(true);
+    expect(text(last)).toContain("Write limit");
+    await client.close();
+  });
+});
+
+describe("retried writes", () => {
+  const buy = {
+    tradeDate: "2026-11-02",
+    kind: "buy",
+    ticker: "EXAMPLE-FUND-A",
+    amount: 1000,
+    units: 10,
+  };
+
+  it("returns the first result for an identical journal entry instead of adding it twice", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const args = { kind: "note", title: "Retry", body: "Only once, please." };
+    const first = await client.callTool({ name: "add_journal_entry", arguments: args });
+    const again = await client.callTool({ name: "add_journal_entry", arguments: { ...args } });
+    expect(again.isError).toBeFalsy();
+    expect(text(again)).toContain("Nothing was added again");
+    expect(data(again)).toEqual({ changeId: data(first).changeId, duplicate: true });
+    expect(asUser(alice, () => listChanges(alice, 10))).toHaveLength(1);
+    await client.close();
+  });
+
+  it("records an identical transaction batch twice only with allowDuplicate", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const args = { portfolio: "Alice-Portfolio", transactions: [buy] };
+    await client.callTool({ name: "record_transactions", arguments: args });
+    const retry = await client.callTool({ name: "record_transactions", arguments: args });
+    expect(text(retry)).toContain("allowDuplicate");
+    const bucket = `bucket-${alice}`;
+    expect(asUser(alice, () => listTransactionsByBucket(bucket))).toHaveLength(1);
+    const real = await client.callTool({
+      name: "record_transactions",
+      arguments: { ...args, allowDuplicate: true },
+    });
+    expect(real.isError, text(real)).toBeFalsy();
+    expect(asUser(alice, () => listTransactionsByBucket(bucket))).toHaveLength(2);
+    await client.close();
+  });
+
+  it("applies a repeat once the first change was undone", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const args = { section: "Principles", line: "Rebalance yearly" };
+    const first = await client.callTool({ name: "add_to_plan", arguments: args });
+    expect(asUser(alice, () => undoChange(alice, String(data(first).changeId)))).toEqual({
+      ok: true,
+    });
+    const again = await client.callTool({ name: "add_to_plan", arguments: args });
+    expect(data(again).duplicate).toBeUndefined();
+    expect(asUser(alice, () => getPlan()?.markdown)).toContain("Rebalance yearly");
+    await client.close();
+  });
+});
+
+describe("write input", () => {
+  it("refuses line breaks in a plan section or line", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    for (const args of [
+      { section: "Principles\n## Injected", line: "x" },
+      { section: "Principles", line: "first\r\n## Injected" },
+    ]) {
+      const res = await client.callTool({ name: "add_to_plan", arguments: args });
+      expect(res.isError).toBe(true);
+    }
+    expect(asUser(alice, () => getPlan()?.markdown)).not.toContain("Injected");
+    await client.close();
+  });
+
+  it("keeps known input problems and hides unexpected errors", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const known = await client.callTool({
+      name: "record_transactions",
+      arguments: {
+        portfolio: "no-such-portfolio",
+        transactions: [{ tradeDate: "2026-11-02", kind: "buy", ticker: "X", amount: 1 }],
+      },
+    });
+    expect(text(known)).toContain("No single portfolio matches");
+
+    // Break the change log so the write itself throws an internal error.
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    appSqlite.exec("ALTER TABLE mcp_change RENAME TO mcp_change_hidden");
+    try {
+      const res = await client.callTool({
+        name: "add_journal_entry",
+        arguments: { kind: "note", body: "will fail" },
+      });
+      expect(res.isError).toBe(true);
+      expect(text(res)).toContain("nothing was saved");
+      expect(text(res)).not.toMatch(/mcp_change|SQLITE|no such table/i);
+    } finally {
+      appSqlite.exec("ALTER TABLE mcp_change_hidden RENAME TO mcp_change");
+      error.mockRestore();
+    }
+    await client.close();
+  });
+});

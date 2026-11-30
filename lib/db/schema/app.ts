@@ -899,6 +899,34 @@ export const mcpAppKey = sqliteTable(
   (t) => [index("mcp_app_key_user_idx").on(t.userId)],
 );
 
+// Every change a connected app makes through MCP, with what's needed to undo
+// it. Shown in Account → Connected apps; `undoneAt` is set when the user undoes
+// one. `undo` is a tagged JSON payload (lib/mcp/changes.ts `UndoSpec`).
+export const mcpChange = sqliteTable(
+  "mcp_change",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** OAuth client id, or `key:<id>` for an app key. */
+    clientId: text("client_id").notNull(),
+    /** The app's name when the change was made (clients and keys can go away). */
+    clientLabel: text("client_label").notNull(),
+    tool: text("tool").notNull(),
+    summary: text("summary").notNull(),
+    undo: text("undo", { mode: "json" }).$type<unknown>().notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    undoneAt: integer("undone_at", { mode: "timestamp_ms" }),
+    /**
+     * SHA-256 of the tool and its arguments, so a retried call (a client
+     * retrying after a timeout, or the model calling again) isn't applied twice.
+     */
+    requestHash: text("request_hash"),
+  },
+  (t) => [index("mcp_change_user_created_idx").on(t.userId, t.createdAt)],
+);
+
 // ───────────────────────────────────────────────────────────────────────────
 // Multi-user: per-user token accounting + tier gating.
 // ───────────────────────────────────────────────────────────────────────────

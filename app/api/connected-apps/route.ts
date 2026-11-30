@@ -4,6 +4,7 @@ import { accountUser } from "@/lib/api/account-user";
 import { withDb } from "@/lib/api/with-db";
 import { mcpEnabled } from "@/lib/auth/base-url";
 import { listAppKeys } from "@/lib/mcp/app-keys";
+import { listChanges } from "@/lib/mcp/changes";
 import { listConnectedApps, revokeConnectedApp } from "@/lib/mcp/connected-apps";
 
 // Settings → Connected apps: the apps (MCP clients) a signed-in user has
@@ -17,7 +18,11 @@ export async function GET() {
     const userId = accountUser(ctx);
     if (typeof userId !== "string") return userId;
     if (!mcpEnabled()) return NextResponse.json({ error: "mcp_unavailable" }, { status: 404 });
-    return NextResponse.json({ apps: listConnectedApps(userId), keys: listAppKeys(userId) });
+    return NextResponse.json({
+      apps: listConnectedApps(userId),
+      keys: listAppKeys(userId),
+      changes: listChanges(userId),
+    });
   });
 }
 

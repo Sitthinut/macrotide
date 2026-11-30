@@ -179,8 +179,11 @@ grant to a client; the MCP route requires a live row on every request),
 are never stored) and `oauthClientAssertion`, with the plugins' model names.
 Array and JSON fields are stored as JSON text. `mcp_app_key` holds app keys:
 `user_id`, `name`, `key_hash` (SHA-256, unique), `start` (first characters for
-display), `scopes`, `created_at`, `last_used_at`, `expires_at`, `revoked_at`. See
-[mcp.md](./mcp.md).
+display), `scopes`, `created_at`, `last_used_at`, `expires_at`, `revoked_at`.
+`mcp_change` logs every change a connected app makes: `user_id`, `client_id`,
+`client_label`, `tool`, `summary`, `undo` (JSON: what's needed to reverse it),
+`created_at`, `undone_at`, `request_hash` (SHA-256 of the tool and its arguments,
+for spotting a retried call). See [mcp.md](./mcp.md).
 
 ### Multi-user metering
 

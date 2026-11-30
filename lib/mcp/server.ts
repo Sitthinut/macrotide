@@ -20,12 +20,16 @@ import { type DbContext, runWithDbContext } from "@/lib/db/context";
 import { JOURNAL_KINDS, type JournalKind, listJournalEntries } from "@/lib/db/queries/journal";
 import { getPlan } from "@/lib/db/queries/plan";
 import { parsePlan } from "@/lib/portfolio/plan-parser";
+import { MCP_WRITE_SCOPE } from "./scopes";
+import { registerWriteTools } from "./write-tools";
 
 /** Who is calling and what they may do, resolved by the MCP route's auth gate. */
 export interface McpPrincipal {
   userId: string;
   /** OAuth client id, or `key:<id>` for an app key. */
   clientId: string;
+  /** The app's name for the change log (client name, or "App key: <name>"). */
+  clientLabel: string;
   scopes: ReadonlySet<string>;
 }
 
@@ -43,7 +47,14 @@ export const MCP_INSTRUCTIONS = [
   "Figures are computed from the user's own ledger. Quote them; never estimate a number a tool did not return.",
   "Every tool takes detail='summary' (the default, compact text) or detail='full' (every field and id, as structured data).",
   "Lists say how many items exist and return a `cursor` for the next page.",
-  "This connection can read only; it cannot change anything.",
+].join("\n");
+
+const READ_ONLY_NOTE = "This connection can read only; it cannot change anything.";
+
+const WRITE_NOTE = [
+  "This connection can also add journal entries (add_journal_entry), add lines to the plan (add_to_plan) and record ledger events (record_transactions).",
+  "Changes apply immediately and are additive. Each is recorded, and the user can undo it in Account → Connected apps.",
+  "Write only what the user asked for or stated; read first so nothing is recorded twice.",
 ].join("\n");
 
 const detailSchema = z
@@ -245,7 +256,9 @@ export function buildMcpServer(principal: McpPrincipal, ctx: DbContext): McpServ
   }
   const server = new McpServer(
     { name: "macrotide", title: "macrotide", version: "1.0.0" },
-    { instructions: MCP_INSTRUCTIONS },
+    {
+      instructions: `${MCP_INSTRUCTIONS}\n${principal.scopes.has(MCP_WRITE_SCOPE) ? WRITE_NOTE : READ_ONLY_NOTE}`,
+    },
   );
   const inCtx = <T>(fn: () => T | Promise<T>) => runWithDbContext(ctx, fn) as Promise<T>;
   const advisor = createAdvisorTools({ userId: principal.userId }) as unknown as Record<
@@ -386,6 +399,15 @@ export function buildMcpServer(principal: McpPrincipal, ctx: DbContext): McpServ
       }
     },
   );
+
+  if (principal.scopes.has(MCP_WRITE_SCOPE)) {
+    registerWriteTools(server, {
+      userId: principal.userId,
+      clientId: principal.clientId,
+      clientLabel: principal.clientLabel,
+      inCtx,
+    });
+  }
 
   return server;
 }

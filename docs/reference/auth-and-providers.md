@@ -94,7 +94,9 @@ client-admin endpoints refuse every caller (`clientPrivileges`), and the JWT
 plugin's session-to-token `/api/auth/token` is disabled. These plugins load only
 when `PUBLIC_APP_URL` is HTTPS (or localhost); otherwise connected apps are off. Access tokens
 live 15 minutes; refresh tokens 30 days from last use, rotating. Apps that can't
-sign in through a browser use app keys instead. No new env vars: the resource and
+sign in through a browser use app keys instead. Scopes: `macrotide:read`, and
+`macrotide:write` only when the user ticks "Also allow changes" on the consent
+screen (or creates a key that can change data). No new env vars: the resource and
 issuer derive from `PUBLIC_APP_URL`. Full detail: [mcp.md](./mcp.md).
 
 ## AI provider — OpenRouter

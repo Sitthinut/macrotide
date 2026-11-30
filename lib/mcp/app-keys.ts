@@ -9,7 +9,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { appDb } from "@/lib/db/client";
 import { mcpAppKey, user as userTable } from "@/lib/db/schema";
-import { MCP_READ_SCOPE } from "./scopes";
+import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./scopes";
 
 /** Every app key starts with this, so the MCP route can tell keys from OAuth tokens. */
 export const APP_KEY_PREFIX = "mtk_";
@@ -31,6 +31,7 @@ export interface AppKeySummary {
 
 export interface ResolvedAppKey {
   keyId: string;
+  name: string;
   userId: string;
   scopes: string[];
 }
@@ -44,10 +45,13 @@ function hashKey(key: string): string {
  * and its summary. `expiresAt` is optional; a key without one lasts until it
  * is revoked.
  */
-export function createAppKey(input: { userId: string; name: string; expiresAt?: Date | null }): {
-  key: string;
-  summary: AppKeySummary;
-} {
+export function createAppKey(input: {
+  userId: string;
+  name: string;
+  expiresAt?: Date | null;
+  /** Also allow changes (journal, plan, transactions), not just reads. */
+  write?: boolean;
+}): { key: string; summary: AppKeySummary } {
   const name = input.name.trim().slice(0, APP_KEY_NAME_MAX);
   if (!name) throw new Error("A key needs a name");
   const key = `${APP_KEY_PREFIX}${randomBytes(32).toString("base64url")}`;
@@ -57,7 +61,7 @@ export function createAppKey(input: { userId: string; name: string; expiresAt?: 
     name,
     keyHash: hashKey(key),
     start: key.slice(0, APP_KEY_PREFIX.length + 6),
-    scopes: [MCP_READ_SCOPE],
+    scopes: input.write ? [MCP_READ_SCOPE, MCP_WRITE_SCOPE] : [MCP_READ_SCOPE],
     createdAt: new Date(),
     lastUsedAt: null,
     expiresAt: input.expiresAt ?? null,
@@ -123,5 +127,5 @@ export function resolveAppKey(key: string, now = new Date()): ResolvedAppKey | n
   if (!row.lastUsedAt || now.getTime() - row.lastUsedAt.getTime() > LAST_USED_WRITE_INTERVAL_MS) {
     appDb.update(mcpAppKey).set({ lastUsedAt: now }).where(eq(mcpAppKey.id, row.id)).run();
   }
-  return { keyId: row.id, userId: row.userId, scopes: row.scopes };
+  return { keyId: row.id, name: row.name, userId: row.userId, scopes: row.scopes };
 }

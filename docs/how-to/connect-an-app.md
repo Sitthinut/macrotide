@@ -1,8 +1,9 @@
 # Connect an app to your account
 
 Let an app that supports MCP (Claude, Claude Code, Codex, and others) read your
-portfolio, performance, plan and journal. Each app signs in with your own
-account and can only read; you can disconnect it at any time. What the
+portfolio, performance, plan and journal, and, if you allow it, add journal
+entries, plan lines and transactions. Each app signs in with your own account;
+you can undo any change it makes and disconnect it at any time. What the
 connection exposes and how it's secured: [reference/mcp.md](../reference/mcp.md).
 
 Your connector address is `<your Macrotide address>/api/mcp`. **Account →
@@ -14,7 +15,8 @@ Connected apps** shows it with a Copy button.
 2. Paste the connector address. Leave the OAuth client fields empty; Claude
    identifies itself with its published client identity.
 3. Click **Connect**. Macrotide opens: sign in if asked, check that the consent
-   screen names the app you just connected, and click **Allow**.
+   screen names the app you just connected, tick **Also allow changes** if you
+   want it to add to your data, and click **Allow**.
 
 ## Claude Code
 
@@ -39,13 +41,23 @@ codex mcp login macrotide
 For a server-side agent or a scheduled job:
 
 1. In **Account → Connected apps**, click **Create key**, name it after the app,
-   and pick an expiry.
+   and pick an expiry and whether it can change data.
 2. Copy the key (it starts with `mtk_`). It's shown once.
 3. Configure the app to send it as a header on every request to the connector
    address: `Authorization: Bearer <key>`.
 
 Treat the key like a password: anyone holding it can read your data until you
 revoke it.
+
+## Undo a change
+
+Every change an app makes is listed under **Account → Connected apps → Changes
+by apps**. Click **Undo** to reverse one. If you've edited what it added since,
+Undo leaves it alone and says so; edit it yourself instead. Plan lines undo
+newest first.
+
+To switch an app between reading only and making changes, disconnect it and
+connect it again.
 
 ## Disconnect
 
