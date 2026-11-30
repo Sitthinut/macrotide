@@ -55,7 +55,8 @@ function repointNavCache(db: ReturnType<typeof getMarketDb>, oldTicker: string, 
  * the code before this sync, a refresh of the code in between fetched the new
  * fund. Those can only be dated on or after the new fund's inception, and the old
  * fund has none after its cancellation, so rows from the earlier of those two
- * dates are dropped. The anchor's quote is then reset to its latest remaining row
+ * dates are dropped, but never from a date at or before the old series' first row
+ * (see `handoverCutoff`), so at least the old fund's own early prices survive. The anchor's quote is then reset to its latest remaining row
  * and marked not fully fetched, so the next read fetches the old fund's full
  * history by proj_id (see `getCachedSeries`) and restores any of its own prices in
  * the dropped window. With neither date known nothing is dropped, and that full
@@ -75,7 +76,7 @@ function moveNavCacheToRetiredClass(
   db.run(sql`UPDATE OR REPLACE ${fundQuotes} SET ticker = ${anchorKey} WHERE ticker = ${key}`);
   db.run(sql`UPDATE OR REPLACE ${navHistory} SET ticker = ${anchorKey} WHERE ticker = ${key}`);
 
-  const cutoff = handoverCutoff(db, retired.projId, claimantProjId);
+  const cutoff = handoverCutoff(db, anchorKey, retired.projId, claimantProjId);
   if (cutoff) {
     db.delete(navHistory)
       .where(and(eq(navHistory.ticker, anchorKey), gte(navHistory.date, cutoff)))
@@ -87,41 +88,63 @@ function moveNavCacheToRetiredClass(
     .where(eq(navHistory.ticker, anchorKey))
     .orderBy(desc(navHistory.date))
     .get();
-  if (latest) {
-    db.update(fundQuotes)
-      .set({ nav: latest.nav, d1Pct: null, ytdPct: null, y1Pct: null, deepestRange: null })
-      .where(eq(fundQuotes.ticker, anchorKey))
-      .run();
-  } else {
-    db.delete(fundQuotes).where(eq(fundQuotes.ticker, anchorKey)).run();
-  }
+  // Anchor the quote to the last surviving row; with no history behind it, keep
+  // the moved quote's NAV (the old fund's only known price) rather than lose it.
+  db.update(fundQuotes)
+    .set({
+      ...(latest ? { nav: latest.nav } : {}),
+      d1Pct: null,
+      ytdPct: null,
+      y1Pct: null,
+      deepestRange: null,
+    })
+    .where(eq(fundQuotes.ticker, anchorKey))
+    .run();
 }
 
 /**
  * The first date a moved series may hold the claiming fund's prices rather than
  * the retired one's: the claimant's inception, or the day after the retired
- * fund's cancellation, whichever is earlier. Null when the catalog knows neither.
+ * fund's cancellation, whichever is earlier. A candidate only counts when it falls
+ * AFTER the moved series' first row and after the retired fund's own inception:
+ * an older fund taking the code, or a re-registration that keeps the original
+ * inception date, has an `init_date` before the old series even starts, and
+ * cutting there would delete prices the retired fund plainly owns. Null when no
+ * candidate is safe (or the catalog knows neither date): nothing is dropped.
  */
 function handoverCutoff(
   db: ReturnType<typeof getMarketDb>,
+  anchorKey: string,
   retiredProjId: string,
   claimantProjId: string,
 ): string | null {
-  const dateOf = (projId: string) =>
+  const datesOf = (projId: string) =>
     db
       .select({ initDate: fundCatalog.initDate, cancelDate: fundCatalog.cancelDate })
       .from(fundCatalog)
       .where(eq(fundCatalog.projId, projId))
       .get();
+  const firstRow = db
+    .select({ date: navHistory.date })
+    .from(navHistory)
+    .where(eq(navHistory.ticker, anchorKey))
+    .orderBy(navHistory.date)
+    .get()?.date;
+  if (!firstRow) return null;
+  const retired = datesOf(retiredProjId);
+  const retiredStart = retired?.initDate?.slice(0, 10);
+  const safe = (d: string) => d > firstRow && (!retiredStart || d > retiredStart);
+
   const candidates: string[] = [];
-  const claimantStart = dateOf(claimantProjId)?.initDate?.slice(0, 10);
-  if (claimantStart) candidates.push(claimantStart);
-  const retiredEnd = dateOf(retiredProjId)?.cancelDate?.slice(0, 10);
+  const claimantStart = datesOf(claimantProjId)?.initDate?.slice(0, 10);
+  if (claimantStart && safe(claimantStart)) candidates.push(claimantStart);
+  const retiredEnd = retired?.cancelDate?.slice(0, 10);
   if (retiredEnd) {
     const next = new Date(`${retiredEnd}T00:00:00Z`);
     if (!Number.isNaN(next.getTime())) {
       next.setUTCDate(next.getUTCDate() + 1);
-      candidates.push(next.toISOString().slice(0, 10));
+      const dayAfter = next.toISOString().slice(0, 10);
+      if (safe(dayAfter)) candidates.push(dayAfter);
     }
   }
   return candidates.length > 0 ? candidates.sort()[0] : null;

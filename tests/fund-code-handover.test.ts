@@ -666,12 +666,16 @@ describe("a moved series that already holds the new fund's prices", () => {
       ctx().marketDb.select().from(fundQuotes).where(eq(fundQuotes.ticker, anchorKey)).get(),
     );
 
-  function seedMixed(catalog: { claimantInit?: string; retiredCancel?: string }) {
+  function seedMixed(catalog: {
+    claimantInit?: string;
+    retiredCancel?: string;
+    retiredInit?: string;
+  }) {
     run(() => {
       seedCatalog("P-TERM1", "TERM-CODE", "Term One Fund", "inactive");
       ctx()
         .marketDb.update(fundCatalog)
-        .set({ cancelDate: catalog.retiredCancel ?? null })
+        .set({ cancelDate: catalog.retiredCancel ?? null, initDate: catalog.retiredInit ?? null })
         .where(eq(fundCatalog.projId, "P-TERM1"))
         .run();
       upsertShareClasses([{ projId: "P-TERM1", className: "main", ticker: "TERM-CODE" }]);
@@ -719,6 +723,39 @@ describe("a moved series that already holds the new fund's prices", () => {
     seedMixed({ claimantInit: "2026-04-05", retiredCancel: "2026-03-10" });
     expect(navRows()).toEqual([["2026-03-01", 12]]);
     expect(quote()).toMatchObject({ nav: 12 });
+  });
+
+  it("keeps every row when an older fund takes the code (its inception predates the series)", () => {
+    seedMixed({ claimantInit: "2001-05-01" });
+    expect(navRows()).toHaveLength(3);
+    expect(quote()).toMatchObject({ nav: 10, deepestRange: null });
+  });
+
+  it("keeps every row for a re-registration that keeps the original inception date", () => {
+    seedMixed({ retiredInit: "2015-01-01", claimantInit: "2015-01-01" });
+    expect(navRows()).toHaveLength(3);
+  });
+
+  it("still cuts at the old fund's cancellation when the claimant's inception is unusable", () => {
+    seedMixed({ claimantInit: "2001-05-01", retiredCancel: "2026-03-25" });
+    expect(navRows()).toEqual([
+      ["2026-03-01", 12],
+      ["2026-03-20", 12.5],
+    ]);
+  });
+
+  it("keeps a moved quote that has no history behind it", () => {
+    run(() => {
+      seedCatalog("P-TERM1", "TERM-CODE", "Term One Fund", "inactive");
+      upsertShareClasses([{ projId: "P-TERM1", className: "main", ticker: "TERM-CODE" }]);
+      ctx()
+        .marketDb.insert(fundQuotes)
+        .values({ ticker: codeKey, nav: 9, updatedAt: "2026-04-10", deepestRange: "6mo" })
+        .run();
+      seedCatalog("P-TERM2", "TERM-CODE", "Term Two Fund");
+      upsertShareClasses([{ projId: "P-TERM2", className: "main", ticker: "TERM-CODE" }]);
+    });
+    expect(quote()).toMatchObject({ nav: 9, deepestRange: null });
   });
 
   it("with neither date known, keeps the whole moved series (and still re-arms a refetch)", () => {

@@ -19,6 +19,8 @@ import { parseRetiredClassTicker, quoteCacheKey } from "./sources";
 // alone. See docs/reference/auth-and-providers.md § Cache freshness.
 const CACHE_TTL_MS = 24 * 60 * 60_000; // 24h; one window for series + quote
 const FAIL_BACKOFF_MS = 3 * 60_000; // after an upstream error, don't refetch this key for 3 min
+// A retired class with nothing cached and nothing upstream: retry rarely, not per page load.
+const RETIRED_FAIL_BACKOFF_MS = 7 * 24 * 60 * 60_000;
 
 // Negative cache: last upstream-failure time per (source:ticker) key. Stops a
 // 429'd symbol from being re-hit on every page load — that hammer-loop is what
@@ -104,7 +106,7 @@ export async function getCachedSeries(
   // publishes no new NAV, so its history is final: fetch it once in full whatever
   // range was asked (a short daily refresh would find nothing and never refill a
   // missing series), then always serve the cache.
-  const retired = parseRetiredClassTicker(ticker) !== null;
+  const retired = source === "thai_mutual_fund" && parseRetiredClassTicker(ticker) !== null;
   const fetchRange: SeriesRange = retired ? "max" : range;
   if (retired && cachedQuote && rangeCovers(cachedQuote.deepestRange, "max")) {
     return readCached(db, key, ticker, range, cachedQuote);
@@ -127,7 +129,8 @@ export async function getCachedSeries(
   // Skip the live call if this key failed within the backoff window — serve
   // stale if we have it, otherwise surface the outage.
   const lastFail = recentFailures.get(key);
-  const backingOff = lastFail !== undefined && Date.now() - lastFail < FAIL_BACKOFF_MS;
+  const backoffMs = retired ? RETIRED_FAIL_BACKOFF_MS : FAIL_BACKOFF_MS;
+  const backingOff = lastFail !== undefined && Date.now() - lastFail < backoffMs;
 
   if (!backingOff) {
     // Try each matching provider in preference order — keyed source first,
@@ -162,6 +165,12 @@ export async function getCachedSeries(
     // Every provider failed. Back off this key, then serve the last good values
     // rather than blanking the symbol; only surface the error on a cold cache.
     recentFailures.set(key, Date.now());
+    // A retired class's full history is all there will ever be: once a full fetch
+    // has come back empty, record it as attempted so no later read (a page load,
+    // the nightly warm) asks the SEC for 20 years of nothing again.
+    if (retired && cachedQuote) {
+      db.update(fundQuotes).set({ deepestRange: "max" }).where(eq(fundQuotes.ticker, key)).run();
+    }
     if (!cachedQuote) throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
   }
 

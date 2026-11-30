@@ -131,5 +131,5 @@ written. (New decisions live in the [Picks table](./README.md#picks), not here.)
   than being dropped, so the previous fund's holders keep their last known NAV and
   the new fund still starts a clean series under the code. Moved rows dated from
   the new fund's inception (or after the old fund's cancellation) are dropped as
-  possibly the new fund's, and the retired class is refetched once in full by
-  `proj_id`.
+  possibly the new fund's, never from a date at or before the old series' start,
+  and the retired class is refetched once in full by `proj_id`.

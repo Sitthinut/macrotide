@@ -10,11 +10,14 @@ import { quoteCacheKey, retiredClassTicker } from "./sources";
 // served from the cache without another upstream call. Synthetic ids only.
 
 const calls: SeriesRange[] = [];
+// Tickers the stub has nothing for (a fund the SEC no longer serves).
+const unavailable = new Set<string>();
 const provider: Provider = {
   id: "stub",
   matches: () => true,
   fetchSeries: async (ticker, range) => {
     calls.push(range);
+    if (unavailable.has(ticker)) throw new Error(`No NAV data returned for ${ticker}`);
     return {
       quote: { ticker, name: ticker, currency: "THB", price: 12, previousClose: 11, asOfUnix: 0 },
       series: [
@@ -65,5 +68,63 @@ describe("getCachedSeries for a retired class", () => {
     await run(() => getCachedSeries("thai_mutual_fund", "LIVE-CODE", "1mo"));
     await run(() => getCachedSeries("thai_mutual_fund", "LIVE-CODE", "1mo", "1d", true));
     expect(calls).toEqual(["1mo", "1mo"]);
+  });
+});
+
+describe("getCachedSeries for a retired class the SEC has nothing for", () => {
+  it("records the empty full fetch and stops asking when something is cached", async () => {
+    const ticker = retiredClassTicker("P-GONE", "main");
+    unavailable.add(ticker);
+    run(() =>
+      ctx.marketDb
+        .insert(fundQuotes)
+        .values({
+          ticker: quoteCacheKey("thai_mutual_fund", ticker),
+          nav: 9,
+          updatedAt: "2026-01-01",
+          deepestRange: "6mo",
+        })
+        .run(),
+    );
+    const out = await run(() => getCachedSeries("thai_mutual_fund", ticker, "6mo"));
+    expect(out.quote?.price).toBe(9); // stale value served, not an error
+    const depth = run(
+      () =>
+        ctx.marketDb
+          .select()
+          .from(fundQuotes)
+          .all()
+          .find((q) => q.ticker === quoteCacheKey("thai_mutual_fund", ticker))?.deepestRange,
+    );
+    expect(depth).toBe("max");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 8 * 24 * 60 * 60_000); // past every backoff
+      await run(() => getCachedSeries("thai_mutual_fund", ticker, "6mo"));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(calls).toEqual(["max"]);
+  });
+
+  it("backs off for days, not minutes, when nothing is cached", async () => {
+    const ticker = retiredClassTicker("P-NEVER", "main");
+    unavailable.add(ticker);
+    await expect(run(() => getCachedSeries("thai_mutual_fund", ticker, "6mo"))).rejects.toThrow();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 60 * 60_000); // an hour later: still backing off
+      await expect(run(() => getCachedSeries("thai_mutual_fund", ticker, "6mo"))).rejects.toThrow(
+        /backing off/,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(calls).toEqual(["max"]);
+  });
+
+  it("freezes only Thai fund tickers, not an @-prefixed symbol of another source", async () => {
+    await run(() => getCachedSeries("market", "@SOMETHING/X", "1mo"));
+    expect(calls).toEqual(["1mo"]);
   });
 });

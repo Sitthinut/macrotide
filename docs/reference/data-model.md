@@ -117,12 +117,14 @@ and fetched under the anchor-scoped ticker instead (`navTickerFor`, used by ever
 valuation read: the holdings view, analytics, the fold's derived units, the value
 series and the quote refresh); the Thai SEC provider fetches that ticker by
 `proj_id` and class directly. A retired class publishes no new NAV, so its
-series is fetched once in full (whatever range is asked) and then served from
-the cache; the NAV pre-warm counts a retired class it can't fetch separately,
-not as a failure. Rows moved at a handover that may already be the new fund's
-(dated from the new fund's inception, or after the old fund's cancellation) are
-dropped, and the next read refetches the old fund's history in full by
-`proj_id`. Until it has a NAV, such a holding is valued at its last recorded
+series is fetched once in full (whatever range is asked; an empty answer counts
+as that one attempt) and then served from the cache; the NAV pre-warm counts a
+retired class it can't fetch separately, not as a failure. Rows moved at a
+handover that may already be the new fund's (dated from the new fund's
+inception, or after the old fund's cancellation) are dropped, but never from a
+date at or before the old series' first row or the old fund's own inception (an
+older claimant or a re-registration keeping its inception date drops nothing),
+and the next read refetches the old fund's history in full by `proj_id`. Until it has a NAV, such a holding is valued at its last recorded
 price, then its average cost (listed in the analytics' `estimatedPrices`); with
 neither it counts as unpriced, like any other holding.
 
