@@ -80,8 +80,7 @@ describe("parseJudge", () => {
   });
 
   it("tolerates prose/code-fences around the JSON", () => {
-    const json =
-      "```json\n" + JSON.stringify(fullScores({ helpful: 2 })) + "\n```\nThat's my verdict.";
+    const json = `\`\`\`json\n${JSON.stringify(fullScores({ helpful: 2 }))}\n\`\`\`\nThat's my verdict.`;
     const parsed = parseJudge(json);
     expect(parsed?.helpful.score).toBe(2);
   });
@@ -101,13 +100,12 @@ describe("parseJudge", () => {
   });
 
   it("parses JSON wrapped in a ```json code fence (kimi/minimax style)", () => {
-    const fenced = "```json\n" + JSON.stringify(fullScores({ grounded: 4 })) + "\n```";
+    const fenced = `\`\`\`json\n${JSON.stringify(fullScores({ grounded: 4 }))}\n\`\`\``;
     expect(parseJudge(fenced)?.grounded.score).toBe(4);
   });
 
   it("skips prose-with-braces before the real object", () => {
-    const noisy =
-      "Here is my assessment {see below}:\n\n" + JSON.stringify(fullScores({ helpful: 3 }));
+    const noisy = `Here is my assessment {see below}:\n\n${JSON.stringify(fullScores({ helpful: 3 }))}`;
     expect(parseJudge(noisy)?.helpful.score).toBe(3);
   });
 
