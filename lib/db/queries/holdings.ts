@@ -5,7 +5,7 @@ import type { ProjectedPosition } from "@/lib/portfolio/project-positions";
 import { getDb } from "../context";
 import { buckets, holdings, transactions } from "../schema";
 import { listBrokerConnections } from "./broker-connections";
-import { resolveCatalogSymbol } from "./funds";
+import { navTickerFor } from "./funds";
 import { enrichHoldingsWithCatalog } from "./holding-enrichment";
 import { projectBucketPositions } from "./project-holdings";
 import { ownedBy } from "./scope";
@@ -46,6 +46,13 @@ export type Holding = HoldingRow & {
    * See {@link syncedBrokerForBuckets}.
    */
   syncedBroker?: string | null;
+  /**
+   * The ticker this holding's NAV is cached under when it is neither the shown
+   * ticker nor the fund's current code: the anchor-scoped ticker of a class whose
+   * code a DIFFERENT fund took (see `navTickerFor`). Overlaid by
+   * enrichHoldingsWithCatalog; absent otherwise. Internal, never displayed.
+   */
+  navTicker?: string;
 };
 
 /**
@@ -139,9 +146,10 @@ export function listHeldQuoteRefs(): { source: string; ticker: string }[] {
   const seen = new Set<string>();
   const out: { source: string; ticker: string }[] = [];
   for (const r of rows) {
-    // Refresh/look up NAV under the fund's CURRENT code (#235): a renamed fund's
-    // stored ticker is the old code, but the catalog + cache live under the new one.
-    const ticker = resolveCatalogSymbol(r)?.currentTicker ?? r.ticker;
+    // Refresh/look up NAV where it is cached: a renamed fund's stored ticker
+    // is the old code but its cache lives under the new one, and a class whose code
+    // a different fund took is priced under its own anchor-scoped ticker.
+    const ticker = navTickerFor({ ...r, quoteSource: r.source });
     const key = `${r.source}:${ticker}`;
     if (seen.has(key)) continue;
     seen.add(key);

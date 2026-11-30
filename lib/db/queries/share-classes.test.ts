@@ -8,14 +8,15 @@
 //
 //   1. The incoming class takes the code; the previous holder is RETIRED (ticker
 //      NULL) rather than deleted — its row stays as a holdings anchor.
-//   2. A cross-FUND handover purges the cached NAV, so the new fund never inherits
-//      the previous fund's price history.
+//   2. A cross-FUND handover moves the cached NAV to the retired class's own
+//      anchor-scoped key, so the new fund never inherits the previous fund's
+//      price history and the previous fund's holders keep it.
 //   3. A handover between two classes of the SAME fund keeps the cache — the
 //      series still belongs to that fund.
 //   4. Retired classes disappear from the live reads.
 
 import { describe, expect, it } from "vitest";
-import { quoteCacheKey } from "@/lib/market/sources";
+import { quoteCacheKey, retiredClassTicker } from "@/lib/market/sources";
 import { makeTestDbContext } from "@/tests/db-helpers";
 import { type DbContext, runWithDbContext } from "../context";
 import { fundCatalog, fundShareClasses, navHistory } from "../schema";
@@ -59,14 +60,20 @@ describe("upsertShareClasses — a code changing hands", () => {
     });
   });
 
-  it("purges the cached NAV when a DIFFERENT fund takes the code", () => {
+  it("moves the cached NAV to the retired class when a DIFFERENT fund takes the code", () => {
     inCtx((ctx) => {
       upsertShareClasses([{ projId: "OLD", className: "main", ticker: "RECYCLED" }]);
       expect(navRows(ctx)).toHaveLength(1);
 
       upsertShareClasses([{ projId: "NEW", className: "main", ticker: "RECYCLED" }]);
-      // Keeping it would draw the matured fund's price history on the new fund.
-      expect(navRows(ctx)).toHaveLength(0);
+      // Keeping it under the code would draw the matured fund's price history on
+      // the new fund; the matured fund's own key keeps it for its holders.
+      expect(navRows(ctx)).toEqual([
+        expect.objectContaining({
+          ticker: quoteCacheKey("thai_mutual_fund", retiredClassTicker("OLD", "main")),
+          nav: 10,
+        }),
+      ]);
     });
   });
 

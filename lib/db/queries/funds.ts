@@ -32,7 +32,12 @@ import {
   retailTier,
 } from "../../market/retail-tier";
 import { compareClassesForList } from "../../market/share-class-select";
-import { type QuoteSource, quoteCacheKey, tickerKey } from "../../market/sources";
+import {
+  type QuoteSource,
+  quoteCacheKey,
+  retiredClassTicker,
+  tickerKey,
+} from "../../market/sources";
 import { searchFundIds, searchFundIdsScored } from "../../search/fund-index";
 import { getMarketDb } from "../context";
 import {
@@ -1103,6 +1108,36 @@ export function resolveCatalogSymbol(input: {
   }
   const byTicker = resolveShareClassByTicker(input.ticker);
   return byTicker && (!anchoredTo || byTicker.projId === anchoredTo) ? byTicker : null;
+}
+
+/**
+ * The ticker a held instrument's NAV is cached and fetched under: the fund's
+ * CURRENT code when it resolves (a renamed fund's NAV moved to its new code), the
+ * retired class's anchor-scoped ticker when its code was taken by a DIFFERENT fund
+ * (the old series was moved there, see `upsertShareClasses`), else the held ticker
+ * itself (custom assets, US holdings, anything off-catalog). Every valuation read
+ * builds its cache key from this, so a holding is never priced as another fund.
+ */
+export function navTickerFor(input: {
+  ticker: string;
+  quoteSource?: string | null;
+  catalogProjId?: string | null;
+  catalogClassName?: string | null;
+  catalogIsin?: string | null;
+}): string {
+  const sym = resolveCatalogSymbol(input);
+  if (sym) return sym.currentTicker;
+  const { catalogProjId: projId, catalogClassName: className } = input;
+  const thai = (input.quoteSource ?? "thai_mutual_fund") === "thai_mutual_fund";
+  if (thai && projId && className) {
+    const retired = getMarketDb()
+      .select({ ticker: fundShareClasses.ticker })
+      .from(fundShareClasses)
+      .where(and(eq(fundShareClasses.projId, projId), eq(fundShareClasses.className, className)))
+      .get();
+    if (retired && retired.ticker === null) return retiredClassTicker(projId, className);
+  }
+  return input.ticker;
 }
 
 /** Look up catalog rows for a set of fund symbols (e.g. the user's holdings). */

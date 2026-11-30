@@ -46,7 +46,11 @@ function holdingFromDb(h: DbHolding, quotes: Map<string, FundQuote>): Holding {
   // Prefer the source-namespaced lookup. Falls back to the bare ticker for
   // backward compatibility with cache entries written before quoteSource
   // existed.
-  const q = quotes.get(quoteCacheKey(h.quoteSource, h.ticker)) ?? quotes.get(h.ticker);
+  // A holding whose class gave up its code to a different fund prices under its
+  // own anchor-scoped NAV ticker, never the code (now the other fund's).
+  const q = h.navTicker
+    ? quotes.get(quoteCacheKey(h.quoteSource, h.navTicker))
+    : (quotes.get(quoteCacheKey(h.quoteSource, h.ticker)) ?? quotes.get(h.ticker));
   // Cash is priced at 1.0 in its own currency (no NAV). Like every other foreign
   // holding in this snapshot, its native value is summed without FX conversion —
   // the FX-aware figure is the All-chart series (getPortfolioSeries). THB cash,

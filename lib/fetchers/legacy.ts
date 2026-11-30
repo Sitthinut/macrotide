@@ -5,6 +5,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import type { FundQuote } from "@/lib/db/queries/quotes";
+import { quoteCacheKey } from "@/lib/market/sources";
 import {
   adaptAggregate,
   adaptJournal,
@@ -85,7 +86,8 @@ export function usePortfolioView(range: SeriesRange = "6mo") {
     const map = new Map(quotes.map((q) => [q.ticker, q]));
     for (const r of refreshed) {
       if (!r.ok || r.price == null) continue;
-      const key = `${r.source}:${r.ticker}`;
+      // The adapter looks quotes up by the canonical (upper-cased) cache key.
+      const key = quoteCacheKey(r.source, r.ticker);
       const prev = map.get(key);
       map.set(key, {
         ticker: key,

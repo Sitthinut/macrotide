@@ -4,7 +4,7 @@ import { cleanUsSecurityName } from "../../market/us-security-name";
 import { translateThaiPolicy } from "../../portfolio/holding-taxonomy";
 import { getMarketDb } from "../context";
 import { fundCatalog, fundShareClasses } from "../schema";
-import { resolveCatalogSymbol } from "./funds";
+import { navTickerFor, resolveCatalogSymbol } from "./funds";
 import type { Holding } from "./holdings";
 import { resolveUsHolding } from "./us-securities";
 
@@ -174,8 +174,12 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
     }
     // An anchored holding that no longer resolves has lost its code to a DIFFERENT
     // fund (see resolveCatalogSymbol); a ticker lookup would dress it in that fund's
-    // name, fees and risk, so it keeps its own stored metadata instead.
-    if (!sym && h.catalogProjId) return h;
+    // name, fees and risk, so it keeps its own stored metadata instead, and prices
+    // under its retired class's own NAV key rather than the code's.
+    if (!sym && h.catalogProjId) {
+      const navTicker = navTickerFor(h);
+      return navTicker !== h.ticker ? ({ ...h, navTicker } as T) : h;
+    }
     const lookupTicker = sym?.currentTicker ?? h.ticker;
     const meta = metadata.get(lookupTicker.trim().toUpperCase());
     if (!meta) return h;

@@ -1,10 +1,11 @@
 import "server-only";
+import { navTickerKey, navTickersForBuckets } from "@/lib/db/queries/nav-tickers";
 import { listFundQuotes } from "@/lib/db/queries/quotes";
 import { foldableEvents } from "@/lib/db/queries/resolve-derived-units";
 import type { Transaction } from "@/lib/db/queries/transactions";
 import { inferHoldingCurrency } from "@/lib/market/currency";
 import { buildFxConverter } from "@/lib/market/fx";
-import { quoteCacheKey } from "@/lib/market/sources";
+import { parseRetiredClassTicker, quoteCacheKey } from "@/lib/market/sources";
 import { type ContributionSummary, summarizeContributions } from "./contributions";
 import {
   type BasisPoint,
@@ -147,9 +148,17 @@ export async function computeTransactionAnalytics(
     marketValue = 0;
     ({ irr, irrUnavailable } = solveIrr(txns, null, opts.asOf, cashFlows));
   } else {
-    const cacheKeys = held.map((p) =>
-      quoteCacheKey(sourceByTicker.get(p.ticker) ?? "market", p.ticker),
-    );
+    // Where each held ticker's NAV is cached (a renamed fund's current code, or a
+    // retired class's anchor-scoped ticker after a different fund took its code).
+    const navTickers = navTickersForBuckets(rows.map((r) => r.bucketId));
+    const navTickerOf = new Map<string, string>();
+    for (const r of rows) {
+      const nav = navTickers.get(navTickerKey(r.bucketId, r.ticker));
+      if (nav && !navTickerOf.has(r.ticker)) navTickerOf.set(r.ticker, nav);
+    }
+    const navKeyOf = (source: string, ticker: string) =>
+      quoteCacheKey(source, navTickerOf.get(ticker) ?? ticker);
+    const cacheKeys = held.map((p) => navKeyOf(sourceByTicker.get(p.ticker) ?? "market", p.ticker));
     const navByKey = new Map<string, number>();
     for (const q of listFundQuotes(cacheKeys)) {
       if (q.nav > 0) navByKey.set(q.ticker, q.nav);
@@ -174,12 +183,23 @@ export async function computeTransactionAnalytics(
       const source = sourceByTicker.get(p.ticker) ?? "market";
       // Cash is priced at 1.0 in its currency; manual uses the latest recorded
       // price; everything else uses the cached NAV.
-      const nav =
+      let nav =
         source === "cash"
           ? 1
           : source === "manual"
             ? manualPrice.get(p.ticker)
-            : navByKey.get(quoteCacheKey(source, p.ticker));
+            : navByKey.get(navKeyOf(source, p.ticker));
+      // A class whose code a different fund took keeps its own NAV under its anchor
+      // key, but until that series is (re)fetched it may have none. It must not
+      // hold the whole portfolio hostage: value it at its last recorded price, then
+      // its average cost, and leave it out of the total only when neither exists.
+      const retired = parseRetiredClassTicker(navTickerOf.get(p.ticker) ?? "") !== null;
+      if (nav === undefined && retired) {
+        nav =
+          manualPrice.get(p.ticker) ??
+          (p.costBasis != null && p.units > 0 ? p.costBasis / p.units : undefined);
+        if (nav === undefined) continue;
+      }
       const rate = fx.rateOn(currencyFor(source, p.ticker), opts.asOf);
       if (nav === undefined || rate === null) {
         unpriced.push(p.ticker);

@@ -105,12 +105,20 @@ previous holder is still there; when a new class claims its code, that row is
 a holdings anchor. NULL is why the column is nullable and why the `UNIQUE` index
 still holds (SQLite permits many NULLs). Every read filters retired rows out, so
 they are not listable, searchable, or priceable. A **cross-fund** handover also
-drops the cached NAV under that code, so the new fund never inherits the previous
-fund's price history; a handover between two classes of the *same* fund keeps it.
+moves the cached NAV under that code to the retired class's own anchor-scoped
+ticker (`@<proj_id>/<class_name>`, `retiredClassTicker`), so the new fund starts
+a clean series under the code and never inherits the previous fund's price
+history; a handover between two classes of the *same* fund keeps it in place.
 A holding anchored to a retired row follows its code to the new owner only when
 that owner is the same fund (same `proj_id`). A holding never resolves to a
 different fund: not when it is re-anchored or rebuilt, not for the NAV pre-warm,
-and not for its catalog name and facts (`resolveCatalogSymbol`).
+and not for its catalog name and facts (`resolveCatalogSymbol`). Its NAV is read
+and fetched under the anchor-scoped ticker instead (`navTickerFor`, used by every
+valuation read: the holdings view, analytics, the fold's derived units, the value
+series and the quote refresh); the Thai SEC provider fetches that ticker by
+`proj_id` and class directly, so the series refills even where it was never
+cached. Until it has a NAV, such a holding is valued at its last recorded price,
+then its average cost, and never leaves the portfolio unpriced.
 
 Rows are populated by the same SEC general-info/profiles enumeration that builds
 the catalog, de-duped per class — **no extra API calls**. Queries live in

@@ -71,3 +71,26 @@ export function quoteCacheKey(source: string, ticker: string): string {
 export function tickerKey(ticker: string): string {
   return ticker.trim().toUpperCase();
 }
+
+/**
+ * The NAV address of a Thai share class that gave up its code to a DIFFERENT fund
+ * (a matured fixed-term fund's code recycled for the next term, a re-registration
+ * under a new proj_id). The code's cache key now belongs to the new fund, so the
+ * retired class's price series lives under this anchor-scoped ticker instead, and
+ * the Thai SEC provider fetches it by `proj_id` + class directly. Never shown to
+ * the user, and it can't collide with a real fund code (none starts with "@").
+ */
+export function retiredClassTicker(projId: string, className: string): string {
+  return `@${projId}/${className}`;
+}
+
+/** The `(projId, className)` a {@link retiredClassTicker} addresses, or null. */
+export function parseRetiredClassTicker(
+  ticker: string,
+): { projId: string; className: string } | null {
+  const t = ticker.trim();
+  if (!t.startsWith("@")) return null;
+  const slash = t.indexOf("/");
+  if (slash <= 1 || slash === t.length - 1) return null;
+  return { projId: t.slice(1, slash), className: t.slice(slash + 1) };
+}

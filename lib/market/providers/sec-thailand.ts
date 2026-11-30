@@ -34,6 +34,7 @@
 // Default/max page_size = 100; empty next_cursor signals last page.
 
 import type { SecFundFeeItem } from "../fund-fees";
+import { parseRetiredClassTicker } from "../sources";
 import { providerFetch } from "./http";
 import {
   type Provider,
@@ -232,6 +233,19 @@ async function resolveSymbol(code: string): Promise<ResolvedFund> {
   const cached = symbolCache.get(upper);
   if (cached && Date.now() - cached.cachedAt < SYMBOL_CACHE_TTL_MS) {
     return cached;
+  }
+
+  // A retired class's anchor-scoped ticker already names its proj_id + class: no
+  // lookup by code (the code now belongs to a different fund).
+  const retired = parseRetiredClassTicker(code);
+  if (retired) {
+    const isMain = retired.className.toLowerCase() === "main";
+    return {
+      projId: retired.projId,
+      name: code.trim(),
+      fundClassName: isMain ? "main" : retired.className,
+      cachedAt: Date.now(),
+    };
   }
 
   const key = apiKey();
