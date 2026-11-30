@@ -107,6 +107,10 @@ still holds (SQLite permits many NULLs). Every read filters retired rows out, so
 they are not listable, searchable, or priceable. A **cross-fund** handover also
 drops the cached NAV under that code, so the new fund never inherits the previous
 fund's price history; a handover between two classes of the *same* fund keeps it.
+A holding anchored to a retired row follows its code to the new owner only when
+that owner is the same fund (same `proj_id`). A holding never resolves to a
+different fund: not when it is re-anchored or rebuilt, not for the NAV pre-warm,
+and not for its catalog name and facts (`resolveCatalogSymbol`).
 
 Rows are populated by the same SEC general-info/profiles enumeration that builds
 the catalog, de-duped per class — **no extra API calls**. Queries live in

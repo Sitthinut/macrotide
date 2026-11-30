@@ -172,6 +172,10 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
         ...tickerOverlay,
       } as T;
     }
+    // An anchored holding that no longer resolves has lost its code to a DIFFERENT
+    // fund (see resolveCatalogSymbol); a ticker lookup would dress it in that fund's
+    // name, fees and risk, so it keeps its own stored metadata instead.
+    if (!sym && h.catalogProjId) return h;
     const lookupTicker = sym?.currentTicker ?? h.ticker;
     const meta = metadata.get(lookupTicker.trim().toUpperCase());
     if (!meta) return h;

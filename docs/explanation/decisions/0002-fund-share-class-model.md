@@ -124,3 +124,6 @@ written. (New decisions live in the [Picks table](./README.md#picks), not here.)
   holdings anchor while the live class owns the code. `ticker` is still globally
   UNIQUE among the classes that hold one, and still the `holdings.ticker` / NAV
   cache-key id — the rest of C is unchanged.
+  A holding anchored to a retired row follows the code only to a class of the
+  same `proj_id`; a different fund that takes the code is never treated as the
+  holding's fund.

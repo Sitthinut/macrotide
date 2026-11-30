@@ -1003,16 +1003,29 @@ export function resolveShareClassByAnchor(projId: string, className: string): Ca
     .get();
   const sym = toSymbol(sc);
   if (sym) return sym;
-  // A single-class fund exposes the parent abbr as the holdable ticker.
+  // A single-class fund exposes the parent abbr as the holdable ticker — unless a
+  // different fund's class now claims that code (a recycled fixed-term code, a
+  // re-registration): its NAV cache is the other fund's prices, not this one's.
   if (className === "main") {
     const cat = db
       .select({ abbr: fundCatalog.abbrName })
       .from(fundCatalog)
       .where(eq(fundCatalog.projId, projId))
       .get();
-    if (cat?.abbr) return { projId, className, currentTicker: cat.abbr, isin: null };
+    if (cat?.abbr && !claimedByOtherFund(cat.abbr, projId))
+      return { projId, className, currentTicker: cat.abbr, isin: null };
   }
   return null;
+}
+
+/** True when a live share class of a fund OTHER than `projId` claims `ticker`. */
+function claimedByOtherFund(ticker: string, projId: string): boolean {
+  const owner = getMarketDb()
+    .select({ projId: fundShareClasses.projId })
+    .from(fundShareClasses)
+    .where(sql`upper(${fundShareClasses.ticker}) = ${tickerKey(ticker)}`)
+    .get();
+  return owner !== undefined && owner.projId !== projId;
 }
 
 /** Resolve a held ticker to its catalog share class (share-class match first, then
@@ -1045,6 +1058,13 @@ export function resolveShareClassByTicker(ticker: string): CatalogSymbol | null 
  * even the class_name still resolves wherever an ISIN was captured. Falls back to a
  * ticker match for holdings created before the anchor was bound. Returns null for a
  * custom / cash holding (no catalog link).
+ *
+ * A holding anchored to a proj_id never resolves to a DIFFERENT fund. When its
+ * class has given up its code, the code's new owner is a successor only if it
+ * shares the proj_id (a single-class fund going multi-class); a different fund
+ * holding the code (a matured fixed-term fund's code recycled for the next term,
+ * a fund re-registered under a new proj_id) is a stranger, so this returns null
+ * rather than price, name, or re-anchor the holding as that fund.
  */
 export function resolveCatalogSymbol(input: {
   ticker: string;
@@ -1053,44 +1073,36 @@ export function resolveCatalogSymbol(input: {
   catalogIsin?: string | null;
 }): CatalogSymbol | null {
   const db = getMarketDb();
+  const anchoredTo = input.catalogProjId || null;
   if (input.catalogIsin) {
     // An ISIN can match >1 row: a renamed class leaves a lingering stale row (the
     // refresh never deletes), and the SEC feed has a couple of duplicate ISINs (one
-    // cross-fund). When the stored anchor also carries a proj_id, prefer the row
-    // that matches it — proj_id is stable, so this lands on the right fund even for
-    // a cross-fund ISIN collision.
-    if (input.catalogProjId) {
-      const exact = db
-        .select(SHARE_CLASS_COLS)
-        .from(fundShareClasses)
-        .where(
-          and(
-            eq(fundShareClasses.isinCode, input.catalogIsin),
-            eq(fundShareClasses.projId, input.catalogProjId),
-          ),
-        )
-        .orderBy(desc(fundShareClasses.updatedAt), sql`rowid desc`)
-        .get();
-      const bySameFund = toSymbol(exact);
-      if (bySameFund) return bySameFund;
-    }
-    // Otherwise pick the most-recently-updated row sharing the ISIN (the nightly
-    // refresh keeps the LIVE class fresh; rowid breaks an exact-timestamp tie toward
-    // the newer row) so we always land on the current class.
+    // cross-fund). When the stored anchor also carries a proj_id, only rows of that
+    // fund count — proj_id is stable, so this lands on the right fund even for a
+    // cross-fund ISIN collision. Otherwise pick the most-recently-updated live row
+    // sharing the ISIN (the nightly refresh keeps the LIVE class fresh; rowid breaks
+    // an exact-timestamp tie toward the newer row) so we land on the current class.
     const r = db
       .select(SHARE_CLASS_COLS)
       .from(fundShareClasses)
-      .where(eq(fundShareClasses.isinCode, input.catalogIsin))
+      .where(
+        and(
+          eq(fundShareClasses.isinCode, input.catalogIsin),
+          isNotNull(fundShareClasses.ticker),
+          anchoredTo ? eq(fundShareClasses.projId, anchoredTo) : undefined,
+        ),
+      )
       .orderBy(desc(fundShareClasses.updatedAt), sql`rowid desc`)
       .get();
     const byIsin = toSymbol(r);
     if (byIsin) return byIsin;
   }
-  if (input.catalogProjId && input.catalogClassName) {
-    const byAnchor = resolveShareClassByAnchor(input.catalogProjId, input.catalogClassName);
+  if (anchoredTo && input.catalogClassName) {
+    const byAnchor = resolveShareClassByAnchor(anchoredTo, input.catalogClassName);
     if (byAnchor) return byAnchor;
   }
-  return resolveShareClassByTicker(input.ticker);
+  const byTicker = resolveShareClassByTicker(input.ticker);
+  return byTicker && (!anchoredTo || byTicker.projId === anchoredTo) ? byTicker : null;
 }
 
 /** Look up catalog rows for a set of fund symbols (e.g. the user's holdings). */
