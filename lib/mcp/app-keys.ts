@@ -9,7 +9,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { appDb } from "@/lib/db/client";
 import { mcpAppKey, user as userTable } from "@/lib/db/schema";
-import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./scopes";
+import { type McpAccess, scopesFor } from "./scopes";
 
 /** Every API key starts with this, so the MCP route can tell keys from OAuth tokens. */
 export const APP_KEY_PREFIX = "mtk_";
@@ -49,7 +49,12 @@ export function createAppKey(input: {
   userId: string;
   name: string;
   expiresAt?: Date | null;
-  /** Also allow changes (journal, plan, transactions), not just reads. */
+  /**
+   * What the key may do: "read" (the default), "add" (also add journal
+   * entries, plan lines and transactions) or "edit" (also edit and delete
+   * existing ones). `write: true` is the older spelling of "add".
+   */
+  access?: McpAccess;
   write?: boolean;
 }): { key: string; summary: AppKeySummary } {
   const name = input.name.trim().slice(0, APP_KEY_NAME_MAX);
@@ -61,7 +66,7 @@ export function createAppKey(input: {
     name,
     keyHash: hashKey(key),
     start: key.slice(0, APP_KEY_PREFIX.length + 6),
-    scopes: input.write ? [MCP_READ_SCOPE, MCP_WRITE_SCOPE] : [MCP_READ_SCOPE],
+    scopes: scopesFor(input.access ?? (input.write ? "add" : "read")),
     createdAt: new Date(),
     lastUsedAt: null,
     expiresAt: input.expiresAt ?? null,

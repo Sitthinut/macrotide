@@ -666,3 +666,44 @@ export function openingFromHolding(
     importBatchId,
   };
 }
+
+/** The holdings metadata rows of these (caller-owned) buckets, as stored. */
+export function holdingRowsForBuckets(bucketIds: string[]): HoldingRow[] {
+  if (bucketIds.length === 0) return [];
+  return getDb().select().from(holdings).where(inArray(holdings.bucketId, bucketIds)).all();
+}
+
+/**
+ * Put holdings metadata rows back exactly as a snapshot recorded them, after a
+ * ledger restore (undo) rebuilt the projection: a rebuild recreates a dropped
+ * ticker's row with defaults, losing what the user had set (asset class,
+ * region, fee, names, catalog link). A snapshot replaces only a row the
+ * rebuild just made: if its bucket and ticker already had a row in `keepIds`
+ * (one that existed before the restore, which the user may have edited since),
+ * that row stays and the snapshot is skipped. Only rows in caller-owned
+ * buckets; returns false (writing nothing) otherwise.
+ */
+export function restoreHoldingRows(
+  rows: HoldingRow[],
+  ownedBucketIds: string[],
+  keepIds: ReadonlySet<number>,
+): boolean {
+  if (rows.length === 0) return true;
+  if (!rows.every((r) => ownedBucketIds.includes(r.bucketId))) return false;
+  const db = getDb();
+  db.transaction((tx) => {
+    for (const row of rows) {
+      const current = tx
+        .select({ id: holdings.id, ticker: holdings.ticker })
+        .from(holdings)
+        .where(eq(holdings.bucketId, row.bucketId))
+        .all()
+        .filter((h) => tickerKey(h.ticker) === tickerKey(row.ticker));
+      if (current.some((h) => keepIds.has(h.id))) continue;
+      for (const h of current) tx.delete(holdings).where(eq(holdings.id, h.id)).run();
+      // Ids are AUTOINCREMENT and never reused, so the snapshot's id is free.
+      tx.insert(holdings).values(row).run();
+    }
+  });
+  return true;
+}

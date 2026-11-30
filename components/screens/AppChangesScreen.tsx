@@ -155,8 +155,8 @@ export function AppChangesScreen({ onBack }: { onBack: () => void }) {
       {!loading && changes.length === 0 && !error && (
         <div className="section" style={{ marginTop: 6 }}>
           <div className="card" style={{ fontSize: 12.5, color: "var(--muted)", lineHeight: 1.5 }}>
-            No changes yet. When an app you allowed to make changes adds a journal entry, a plan
-            line or transactions, it shows up here, and you can undo it.
+            No changes yet. When an app you allowed to make changes adds, edits or deletes a journal
+            entry, a plan line or transactions, it shows up here, and you can undo it.
           </div>
         </div>
       )}
@@ -201,7 +201,8 @@ export function AppChangesScreen({ onBack }: { onBack: () => void }) {
         <div
           style={{ fontSize: 11.5, color: "var(--muted)", padding: "0 4px 24px", lineHeight: 1.5 }}
         >
-          Changes are kept for 180 days. Undo leaves alone anything you've edited since.
+          Changes are kept for 180 days. Undo puts back exactly what an app changed or deleted, and
+          leaves alone anything you've edited since.
         </div>
       </div>
     </div>

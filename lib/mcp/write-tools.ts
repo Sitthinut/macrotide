@@ -4,13 +4,16 @@ import "server-only";
 // is written together with a change-log row in one DB transaction, so the user
 // can see and undo it from Account → Connected apps (lib/mcp/changes.ts).
 //
-// The tools are deliberately additive: a new journal entry, a new plan line, a
-// new batch of ledger events. Nothing here edits or deletes existing data, so
-// the worst a misled agent can do is add rows the user then undoes.
+// These tools are additive: a new journal entry, a new plan line, a new batch
+// of ledger events. Editing and deleting existing data needs the separate
+// `macrotide:edit` grant (lib/mcp/edit-tools.ts). Both share `makeWriter`, the
+// one path every change takes: retry detection, the app's change budget, the
+// per-user burst limit, then the write and its change-log row in one DB
+// transaction. Every number is in lib/mcp/limits.ts.
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { isRateLimited, type RateLimitConfig, rateLimit } from "@/lib/api/rate-limit";
+import { isRateLimited, rateLimit } from "@/lib/api/rate-limit";
 import { getAppDb } from "@/lib/db/context";
 import { type Bucket, listBuckets } from "@/lib/db/queries/buckets";
 import { createJournalEntry, JOURNAL_KINDS } from "@/lib/db/queries/journal";
@@ -20,21 +23,18 @@ import { persistPlanEdit } from "@/lib/portfolio/apply-plan-edit";
 import { recordTransactions, txnInput } from "@/lib/portfolio/record-transactions";
 import { LEDGER_KINDS } from "@/lib/portfolio/txn-import";
 import {
+  type BudgetRefusal,
+  checkBudget,
   findRecentDuplicate,
   journalSnapshot,
   recordChange,
+  stableJson,
   transactionSnapshots,
+  type UndoSpec,
 } from "./changes";
+import { MCP_LIMITS, MCP_WRITE_RATE_LIMIT } from "./limits";
 
-/** Writes per minute per user, on top of the endpoint's overall limit. */
-export const MCP_WRITE_RATE_LIMIT: RateLimitConfig = {
-  scope: "mcp-write",
-  limit: 30,
-  windowMs: 60_000,
-};
-
-/** Most transactions one `record_transactions` call may add. */
-export const MAX_TRANSACTIONS_PER_CALL = 200;
+export { MCP_WRITE_RATE_LIMIT };
 
 export interface WriteContext {
   userId: string;
@@ -44,7 +44,7 @@ export interface WriteContext {
   inCtx: <T>(fn: () => T | Promise<T>) => Promise<T>;
 }
 
-type ToolResult = {
+export type ToolResult = {
   content: { type: "text"; text: string }[];
   structuredContent?: Record<string, unknown>;
   isError?: boolean;
@@ -52,34 +52,47 @@ type ToolResult = {
 
 const UNDO_NOTE = "The user can undo this in Account → Connected apps.";
 
-function ok(text: string, data: Record<string, unknown>): ToolResult {
+export function ok(text: string, data: Record<string, unknown>): ToolResult {
   return {
     content: [{ type: "text", text: `${text}\n${UNDO_NOTE}` }],
     structuredContent: data,
   };
 }
 
-function fail(message: string): ToolResult {
-  return { isError: true, content: [{ type: "text", text: message }] };
+function fail(message: string, data?: Record<string, unknown>): ToolResult {
+  return {
+    isError: true,
+    content: [{ type: "text", text: message }],
+    ...(data ? { structuredContent: data } : {}),
+  };
 }
 
 /** A problem with the caller's input, safe and useful to show the model. */
 export class ToolInputError extends Error {}
 
+/** The app's change budget is spent; says when it frees up. */
+export class BudgetError extends ToolInputError {
+  constructor(readonly refusal: BudgetRefusal) {
+    super(refusal.message);
+  }
+}
+
+/** What a write's body gets from `makeWriter`. */
+export interface WriteStep {
+  /**
+   * Declare that this change deletes `rows` rows. Checks the app's delete
+   * budget first and throws a BudgetError (nothing written) when it's spent.
+   * Call before changing anything.
+   */
+  deleting(rows: number): void;
+  /** Like `deleting`, for rows (or text) the change overwrites; checks the edit budget. */
+  editing(rows: number): void;
+  /** Log the change with its undo spec; returns the change id. */
+  log(summary: string, undo: UndoSpec): string;
+}
+
 const GENERIC_FAILURE =
   "Couldn't save this change, so nothing was saved. Try once more; if it fails again, tell the user.";
-
-/** JSON with object keys sorted, so equal arguments hash the same. */
-function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : 1));
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
 
 /** Identifies a call by its tool and arguments, for retry detection. */
 export function requestHashOf(tool: string, args: unknown): string {
@@ -88,7 +101,7 @@ export function requestHashOf(tool: string, args: unknown): string {
     .digest("hex");
 }
 
-const ONE_LINE = /^[^\r\n]+$/;
+export const ONE_LINE = /^[^\r\n]+$/;
 
 /** Resolve a portfolio by id, exact name, then a unique partial name. */
 export function resolvePortfolio(buckets: Bucket[], ref: string): Bucket | null {
@@ -102,34 +115,68 @@ export function resolvePortfolio(buckets: Bucket[], ref: string): Bucket | null 
   return partial.length === 1 ? partial[0] : null;
 }
 
-/** Register the write tools on `server` for one request's caller. */
-export function registerWriteTools(server: McpServer, w: WriteContext): void {
-  /**
-   * Shared guard + transaction for every write. An identical call from the same
-   * app within a few minutes (a retry after a timeout, or the model calling
-   * again) returns the first result instead of applying twice, unless
-   * `allowDuplicate` says the repeat is real.
-   */
-  const write = async (
+const ADD_TOOLS = new Set(["add_journal_entry", "add_to_plan", "record_transactions"]);
+
+/**
+ * The shared guard and transaction for every change a connected app makes. An
+ * identical call from the same app within a few minutes (a retry after a
+ * timeout, or the model calling again) returns the first result instead of
+ * applying twice, unless `allowDuplicate` says the repeat is real.
+ */
+export function makeWriter(w: WriteContext) {
+  return async (
     tool: string,
     args: Record<string, unknown>,
-    fn: (requestHash: string) => ToolResult,
+    fn: (step: WriteStep) => ToolResult,
     allowDuplicate = false,
   ): Promise<ToolResult> => {
     try {
       const requestHash = requestHashOf(tool, args);
-      // The duplicate check and the write share one synchronous transaction, so
-      // two identical calls arriving together can't both pass the check.
+      // The duplicate check, the budget checks and the write share one
+      // synchronous transaction, so two calls arriving together can't both
+      // pass a check that only one of them should.
       const outcome = await w.inCtx(() =>
         getAppDb().transaction(() => {
           const earlier = allowDuplicate
             ? null
             : findRecentDuplicate(w.userId, w.clientId, requestHash);
           if (earlier) return { kind: "duplicate", earlier } as const;
-          // Only successful writes count, so an agent correcting a bad call
-          // isn't locked out by its own mistakes.
+          const spent = checkBudget(w.userId, w.clientId);
+          if (spent) throw new BudgetError(spent);
+          // The burst check and its count both happen here, inside the
+          // synchronous transaction, so concurrent calls can't all pass the
+          // last slot. Only successful writes count, so an agent correcting a
+          // bad call isn't locked out by its own mistakes.
           if (isRateLimited(w.userId, MCP_WRITE_RATE_LIMIT)) return { kind: "limited" } as const;
-          return { kind: "done", result: fn(requestHash) } as const;
+          let deletedRows = 0;
+          let editedRows = 0;
+          const step: WriteStep = {
+            deleting(rows) {
+              const refusal = checkBudget(w.userId, w.clientId, { deleting: rows });
+              if (refusal) throw new BudgetError(refusal);
+              deletedRows = rows;
+            },
+            editing(rows) {
+              const refusal = checkBudget(w.userId, w.clientId, { editing: rows });
+              if (refusal) throw new BudgetError(refusal);
+              editedRows = rows;
+            },
+            log: (summary, undo) =>
+              recordChange({
+                userId: w.userId,
+                clientId: w.clientId,
+                clientLabel: w.clientLabel,
+                tool,
+                summary,
+                undo,
+                requestHash,
+                deletedRows,
+                editedRows,
+              }),
+          };
+          const result = fn(step);
+          if (!result.isError) rateLimit(w.userId, MCP_WRITE_RATE_LIMIT);
+          return { kind: "done", result } as const;
         }),
       );
       if (outcome.kind === "duplicate") {
@@ -146,7 +193,7 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
           content: [
             {
               type: "text",
-              text: `Already done ${minutes} min ago: ${earlier.summary}. Nothing was added again.${again}`,
+              text: `Already done ${minutes} min ago: ${earlier.summary}. Nothing was ${ADD_TOOLS.has(tool) ? "added" : "changed"} again.${again}`,
             },
           ],
           structuredContent: { changeId: earlier.id, duplicate: true },
@@ -154,35 +201,28 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
       }
       if (outcome.kind === "limited") {
         return fail(
-          `Write limit reached (${MCP_WRITE_RATE_LIMIT.limit} a minute). Retry in a minute.`,
+          `Write limit reached (${MCP_WRITE_RATE_LIMIT.limit} a minute across all of this user's apps). Retry in a minute.`,
         );
       }
-      const { result } = outcome;
-      if (!result.isError) rateLimit(w.userId, MCP_WRITE_RATE_LIMIT);
-      return result;
+      return outcome.result;
     } catch (e) {
+      if (e instanceof BudgetError) {
+        return fail(e.message, {
+          error: "limit_reached",
+          resetsAt: e.refusal.resetsAt.toISOString(),
+        });
+      }
       if (e instanceof ToolInputError) return fail(e.message);
       // Anything else is ours, not the caller's: don't hand internals to the model.
       console.error(`[mcp] ${tool} failed:`, e);
       return fail(GENERIC_FAILURE);
     }
   };
+}
 
-  const log = (
-    tool: string,
-    summary: string,
-    undo: Parameters<typeof recordChange>[0]["undo"],
-    requestHash: string,
-  ) =>
-    recordChange({
-      userId: w.userId,
-      clientId: w.clientId,
-      clientLabel: w.clientLabel,
-      tool,
-      summary,
-      undo,
-      requestHash,
-    });
+/** Register the additive write tools on `server` for one request's caller. */
+export function registerWriteTools(server: McpServer, w: WriteContext): void {
+  const write = makeWriter(w);
 
   server.registerTool(
     "add_journal_entry",
@@ -206,7 +246,7 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     ({ kind, title, body, url, tags }) =>
-      write("add_journal_entry", { kind, title, body, url, tags }, (requestHash) => {
+      write("add_journal_entry", { kind, title, body, url, tags }, (step) => {
         const row = createJournalEntry({
           kind,
           title: title ?? null,
@@ -217,12 +257,7 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
           pinned: false,
         });
         const summary = `Added a ${kind} to the journal${title ? `: "${title}"` : ""}`;
-        const changeId = log(
-          "add_journal_entry",
-          summary,
-          { kind: "journal", entry: journalSnapshot(row) },
-          requestHash,
-        );
+        const changeId = step.log(summary, { kind: "journal", entry: journalSnapshot(row) });
         return ok(`${summary}.`, { id: row.id, changeId });
       }),
   );
@@ -255,12 +290,12 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     ({ section, line }) =>
-      write("add_to_plan", { section, line }, (requestHash) => {
+      write("add_to_plan", { section, line }, (step) => {
         const before = getPlan()?.markdown ?? "";
         const add = `- ${line.replace(/^[-*]\s*/, "")}`;
         const after = persistPlanEdit({ section, add, rm: null }).markdown;
         const summary = `Added to the plan's ${section} section: "${line}"`;
-        const changeId = log("add_to_plan", summary, { kind: "plan", before, after }, requestHash);
+        const changeId = step.log(summary, { kind: "plan", before, after });
         return ok(`${summary}.`, { section, changeId });
       }),
   );
@@ -284,7 +319,7 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
           .trim()
           .min(1)
           .describe("The portfolio's name (e.g. 'Tax') or id, as read_portfolio returns it."),
-        transactions: z.array(txnInput).min(1).max(MAX_TRANSACTIONS_PER_CALL),
+        transactions: z.array(txnInput).min(1).max(MCP_LIMITS.maxAddRowsPerCall),
         allowDuplicate: z
           .boolean()
           .optional()
@@ -298,7 +333,7 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
       write(
         "record_transactions",
         { portfolio, transactions },
-        (requestHash) => {
+        (step) => {
           const buckets = listBuckets();
           const bucket = resolvePortfolio(buckets, portfolio);
           if (!bucket) {
@@ -322,17 +357,12 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
           const { inserted, importBatchId } = recordTransactions(bucket.id, transactions);
           const tickers = [...new Set(inserted.map((t) => t.ticker))];
           const summary = `Recorded ${inserted.length} transaction${inserted.length === 1 ? "" : "s"} in "${bucket.name}" (${tickers.slice(0, 5).join(", ")}${tickers.length > 5 ? ", …" : ""})`;
-          const changeId = log(
-            "record_transactions",
-            summary,
-            {
-              kind: "transactions",
-              bucketId: bucket.id,
-              importBatchId,
-              rows: transactionSnapshots(inserted),
-            },
-            requestHash,
-          );
+          const changeId = step.log(summary, {
+            kind: "transactions",
+            bucketId: bucket.id,
+            importBatchId,
+            rows: transactionSnapshots(inserted),
+          });
           return ok(`${summary}.`, {
             portfolio: bucket.name,
             count: inserted.length,

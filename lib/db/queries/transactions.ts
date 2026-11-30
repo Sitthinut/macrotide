@@ -256,3 +256,88 @@ export function deleteTransactionBatch(importBatchId: string, ownedBucketIds: st
   rebuildHoldingsForBuckets(affected.map((r) => r.bucketId));
   return res.changes;
 }
+
+/** The rows with these ids that sit in caller-owned buckets. */
+export function getOwnedTransactions(ids: number[], ownedBucketIds: string[]): Transaction[] {
+  if (ids.length === 0 || ownedBucketIds.length === 0) return [];
+  return getDb()
+    .select()
+    .from(transactions)
+    .where(and(inArray(transactions.id, ids), inArray(transactions.bucketId, ownedBucketIds)))
+    .all();
+}
+
+/**
+ * Apply several patches (gated by the caller-owned bucket set) in one DB
+ * transaction, then rebuild each affected bucket once. Returns the updated
+ * rows; a patch whose id isn't owned is skipped. Like updateTransaction, the
+ * caller derives a coherent signed `amount`.
+ */
+export function updateTransactions(
+  patches: {
+    id: number;
+    patch: Partial<Omit<TransactionInsert, "id" | "bucketId" | "createdAt">>;
+  }[],
+  ownedBucketIds: string[],
+): Transaction[] {
+  if (patches.length === 0 || ownedBucketIds.length === 0) return [];
+  const db = getDb();
+  const now = new Date().toISOString();
+  const updated = db.transaction((tx) =>
+    patches.flatMap(({ id, patch }) => {
+      const row = tx
+        .update(transactions)
+        .set({ ...patch, updatedAt: now })
+        .where(and(eq(transactions.id, id), inArray(transactions.bucketId, ownedBucketIds)))
+        .returning()
+        .get();
+      return row ? [row] : [];
+    }),
+  );
+  rebuildHoldingsForBuckets(updated.map((r) => r.bucketId));
+  return updated;
+}
+
+/** Delete these rows (gated by the caller-owned bucket set) and rebuild once. */
+export function deleteTransactionsByIds(ids: number[], ownedBucketIds: string[]): number {
+  if (ids.length === 0 || ownedBucketIds.length === 0) return 0;
+  const db = getDb();
+  const where = and(inArray(transactions.id, ids), inArray(transactions.bucketId, ownedBucketIds));
+  const affected = db
+    .selectDistinct({ bucketId: transactions.bucketId })
+    .from(transactions)
+    .where(where)
+    .all();
+  const res = db.delete(transactions).where(where).run();
+  rebuildHoldingsForBuckets(affected.map((r) => r.bucketId));
+  return res.changes;
+}
+
+/**
+ * Put rows back exactly as a snapshot recorded them (undo of an edit or a
+ * delete): rows that still exist are overwritten column for column, missing
+ * ones are re-inserted under their original id. Every row's bucket must be in
+ * the caller-owned set; returns false (and writes nothing) otherwise.
+ */
+export function restoreTransactions(rows: Transaction[], ownedBucketIds: string[]): boolean {
+  if (rows.length === 0) return true;
+  if (!rows.every((r) => ownedBucketIds.includes(r.bucketId))) return false;
+  const db = getDb();
+  // Ids are AUTOINCREMENT and never reused, so an existing id is the same row.
+  db.transaction((tx) => {
+    for (const row of rows) {
+      const { id, ...rest } = row;
+      const exists = tx
+        .select({ bucketId: transactions.bucketId })
+        .from(transactions)
+        .where(eq(transactions.id, id))
+        .get();
+      if (!exists) tx.insert(transactions).values(row).run();
+      else if (ownedBucketIds.includes(exists.bucketId))
+        tx.update(transactions).set(rest).where(eq(transactions.id, id)).run();
+      else throw new Error("restoreTransactions: id belongs to a bucket the caller doesn't own");
+    }
+  });
+  rebuildHoldingsForBuckets(rows.map((r) => r.bucketId));
+  return true;
+}

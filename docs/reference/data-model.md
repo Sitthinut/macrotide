@@ -183,7 +183,9 @@ display), `scopes`, `created_at`, `last_used_at`, `expires_at`, `revoked_at`.
 `mcp_change` logs every change a connected app makes: `user_id`, `client_id`,
 `client_label`, `tool`, `summary`, `undo` (JSON: what's needed to reverse it),
 `created_at`, `undone_at`, `request_hash` (SHA-256 of the tool and its arguments,
-for spotting a retried call). See [mcp.md](./mcp.md).
+for spotting a retried call), `deleted_rows` and `edited_rows` (rows the change
+removed or overwrote, for the per-app delete and edit budgets). For an edit or delete, `undo` holds every column of each
+row as it was, so undo restores it exactly. See [mcp.md](./mcp.md).
 
 ### Multi-user metering
 

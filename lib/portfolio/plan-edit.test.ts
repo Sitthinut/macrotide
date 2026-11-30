@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { applyPlanEdit } from "./plan-edit";
+import {
+  applyPlanEdit,
+  PlanEditError,
+  planSectionLines,
+  removePlanLine,
+  removePlanSection,
+  replacePlanLine,
+} from "./plan-edit";
 
 describe("applyPlanEdit", () => {
   it("appends to an existing section", () => {
@@ -38,5 +45,37 @@ describe("applyPlanEdit", () => {
       rm: null,
     });
     expect(out).toContain("- Rebalance quarterly");
+  });
+});
+
+describe("line-level plan edits", () => {
+  const md =
+    "# My plan\n\n## Principles\n- Stay the course\n* Index funds only\n\n## Risk\n- Max 25% drawdown\n";
+
+  it("replaces a line, keeping its bullet", () => {
+    expect(replacePlanLine(md, "principles", "Index funds only", "- Mostly index")).toContain(
+      "* Mostly index\n",
+    );
+  });
+
+  it("removes a line and a section", () => {
+    expect(removePlanLine(md, "Principles", "- Stay the course")).not.toContain("Stay the course");
+    const out = removePlanSection(md, "Principles");
+    expect(out).toBe("# My plan\n\n## Risk\n- Max 25% drawdown\n");
+    expect(removePlanSection("## Only\n- one\n", "Only")).toBe("");
+  });
+
+  it("lists a section's lines", () => {
+    expect(planSectionLines(md, "Risk")).toEqual(["- Max 25% drawdown"]);
+  });
+
+  it("names what exists when a section or line is missing, and refuses ambiguity", () => {
+    expect(() => removePlanLine(md, "Nope", "x")).toThrow(/"Principles", "Risk"/);
+    expect(() => removePlanLine(md, "Risk", "x")).toThrow(/Max 25% drawdown/);
+    expect(() => removePlanLine("## A\n- x\n- x\n", "A", "x")).toThrow(PlanEditError);
+    // A subheading is structure, not a line.
+    expect(() => replacePlanLine("## A\n### Notes\n- x\n", "A", "### Notes", "y")).toThrow(
+      PlanEditError,
+    );
   });
 });

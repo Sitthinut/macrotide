@@ -376,18 +376,24 @@ describe("write limits", () => {
     await client.close();
   });
 
-  it("caps writes per user per minute", async () => {
-    const client = await connect(await accessToken(alice, READ_WRITE));
+  it("caps writes per user per minute, across all of their apps", async () => {
+    // The per-app hourly budget equals the burst limit, so spread the calls
+    // over two apps: the burst guard counts the user, not the app.
+    const viaToken = await connect(await accessToken(alice, READ_WRITE));
+    const viaKey = await connect(
+      createAppKey({ userId: alice, name: "second", access: "add" }).key,
+    );
     let last: unknown;
     for (let i = 0; i <= MCP_WRITE_RATE_LIMIT.limit; i++) {
-      last = await client.callTool({
+      last = await (i % 2 ? viaKey : viaToken).callTool({
         name: "add_journal_entry",
         arguments: { kind: "note", body: `n${i}` },
       });
     }
     expect((last as { isError?: boolean }).isError).toBe(true);
     expect(text(last)).toContain("Write limit");
-    await client.close();
+    await viaToken.close();
+    await viaKey.close();
   });
 });
 
