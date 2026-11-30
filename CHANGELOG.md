@@ -21,11 +21,23 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   your data. Account → Connected apps lists what's connected, disconnects an app
   at once, and creates API keys for apps that can't sign in through a browser.
 - **Connected apps can add to your data, and you can undo it.** If you tick
-  "Also let it make changes" when connecting (or create a key that can change data),
-  an app can add journal entries, plan lines and transactions. Every change is
-  listed under Account → Connected apps with an Undo button, which leaves alone
+  "Also let it add" when connecting (or create a key that can add), an app can
+  add journal entries, plan lines and transactions. Every change is listed
+  under Account → Connected apps with an Undo button, which leaves alone
   anything you've edited since. An app that repeats the same change by mistake
   within a few minutes doesn't add it twice.
+- **Connected apps can fix and remove your data too, if you allow it.** A
+  second tick, "Also let it edit and delete" (or a key that can read, add, edit
+  and delete), lets an app correct or delete transactions and journal entries,
+  including ones you entered, and change or remove plan lines. Apps connected
+  before keep only what you allowed then. Each edit or delete shows what
+  changed, before and after, and Undo puts back exactly what was there. Apps
+  name each row they delete, a few at a time, and each app has hourly and daily
+  limits on how much it can change, edit and delete. A change that would leave
+  a fund's later balance without its starting balance is refused. These limits
+  apply to apps already connected to add, too: an app can now record at most 50
+  transactions at a time (down from 200), and its changes count against the
+  same hourly and daily limits.
 - **Broker sync has size limits and saves all or nothing.** One sync can
   include up to 50 broker accounts, and each user can link up to 100 (accounts
   already linked keep syncing). The login label, account and fund names, order

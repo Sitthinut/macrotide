@@ -1,6 +1,6 @@
 # MCP server
 
-Macrotide serves its data to a user's own agents, and lets them add to it, over the
+Macrotide serves its data to a user's own agents, and lets them add to it and fix it, over the
 [Model Context Protocol](https://modelcontextprotocol.io). A user adds the
 endpoint to an MCP client (Claude, Claude Code, Codex, or any client that
 supports remote MCP servers with OAuth), signs in with their own account, and
@@ -50,11 +50,14 @@ Macrotide is its own OAuth 2.1 authorization server (better-auth's `jwt` and
   apps; the rest of the app runs normally.
 - **Grants:** authorization code with PKCE (S256), and refresh token. No
   client-credentials grant: every token acts for a user who signed in.
-- **Scopes:** `macrotide:read` (the read tools), `macrotide:write` (the write
-  tools) and `offline_access` (a refresh token). No `openid`: macrotide is not an
-  identity provider. The 401 challenge names read and write, so clients ask for
-  both; the consent screen grants write only if the user ticks "Also let it make
-  changes".
+- **Scopes:** `macrotide:read` (the read tools), `macrotide:write` (the add
+  tools), `macrotide:edit` (the edit and delete tools; counts only together with
+  write) and `offline_access` (a refresh token). No `openid`: macrotide is not an
+  identity provider. The 401 challenge names read, write and edit, so clients ask
+  for all three; the consent screen grants write only if the user ticks "Also let
+  it add", and edit only if they also tick "Also let it edit and delete". Edit is
+  its own scope so a connection or key granted before edit and delete existed
+  never gains them: the user reconnects (or makes a new key) and ticks the box.
 - **Sign-in:** the authorize endpoint sends a signed-out user to `/login`, which
   shows a "connect an app" variant and, after sign-in (passkey, Google, or a new
   account), resumes the authorization ([`lib/auth/oauth-continue.ts`](../../lib/auth/oauth-continue.ts)).
@@ -95,8 +98,10 @@ For clients with no browser to sign in (a server-side agent, a scheduled job). A
 user creates one in **Account → Connected apps** with a name and an optional
 expiry (30 days, 90 days, 1 year, or none). The key (`mtk_` + 43 characters) is
 shown once; only its SHA-256 is stored, with its first characters for display.
-A key carries `macrotide:read`, plus `macrotide:write` when created as "Can read
-and change". Revoking it takes effect on its next request.
+A key carries `macrotide:read`; "Can read and add" adds `macrotide:write`, and
+"Can read, add, edit and delete" adds `macrotide:edit` too. Connected apps tags
+each app and key "read only", "can add" or "can edit and delete". Revoking a key takes
+effect on its next request.
 Limit: 20 live keys per user.
 
 ### Housekeeping
@@ -117,29 +122,30 @@ All tools run on the caller's data only. The read tools are marked
 | `read_portfolio` | Whole-book readout (value, allocation, drift from target, blended fee, concentration, cash drag, realized gains, income, money-weighted return) plus a per-portfolio breakdown; `portfolio` focuses one, `ticker` adds one fund's figures |
 | `read_performance` | Value at the start and end of a `range`, total return, and the same-period SET and S&P 500 returns |
 | `read_plan` | The written plan (markdown) and its parsed sections |
-| `read_journal` | Journal entries, newest first (pinned lead), filtered by `kind`, `tag`, `since`; paged |
+| `read_journal` | Journal entries with their ids, newest first (pinned lead), filtered by `kind`, `tag`, `since`; paged |
+| `read_transactions` | Ledger events with their ids, newest first, filtered by `portfolio`, `ticker`, `kind`, `since`, `until`; paged (50 a page, up to 200); marks broker-synced rows |
 | `find_funds` | Thai fund share classes by tracked index, asset class, region, sector or free text, cheapest first |
 | `find_cheaper_alternatives` | Lower-fee funds with the same exposure as a given fund |
 | `find_us_securities` | US stocks and ETFs by symbol or name |
 
 These are the in-app Advisor's tools ([`lib/advisor/tools.ts`](../../lib/advisor/tools.ts)),
 adapted in [`lib/mcp/server.ts`](../../lib/mcp/server.ts), so an agent sees the
-same figures the Advisor does. `read_journal` is MCP-native so it can page.
+same figures the Advisor does. `read_journal` and `read_transactions` are
+MCP-native so they can page and return the ids the edit and delete tools take.
 
 ### Write tools
 
 Listed only for a connection granted `macrotide:write`. Changes apply at once,
-with no approval step, and every tool is additive: nothing edits or deletes
-existing data.
+with no approval step. These tools only add; editing and deleting need
+`macrotide:edit` (below).
 
 | Tool | Does |
 |---|---|
 | `add_journal_entry` | Adds a note, decision, question or reading entry (source `connected_app`) |
 | `add_to_plan` | Adds one line to a plan section, creating the section if it's missing |
-| `record_transactions` | Records up to 200 ledger events (trades, balances, cash) in one portfolio, named or by id, as one batch, through the same path as `POST /api/transactions` ([`recordTransactions`](../../lib/portfolio/record-transactions.ts)) |
+| `record_transactions` | Records up to 50 ledger events (trades, balances, cash) in one portfolio, named or by id, as one batch, through the same path as `POST /api/transactions` ([`recordTransactions`](../../lib/portfolio/record-transactions.ts)) |
 
-Writes are limited to 30 successful writes a minute per user
-(`MCP_WRITE_RATE_LIMIT`). A portfolio name resolves only among the caller's own
+A portfolio name resolves only among the caller's own
 portfolios; an unknown one returns an error listing theirs.
 `record_transactions` refuses a ticker that a broker connection already syncs
 into that portfolio (the same guard as the holding-proposal path), since it
@@ -153,20 +159,92 @@ and lines must be single lines. Errors return the input problem (an unknown
 portfolio, a synced ticker, a schema violation); anything unexpected returns a
 generic "nothing was saved" message and is logged server-side.
 
+### Edit and delete tools
+
+Listed only for a connection granted both `macrotide:write` and `macrotide:edit`
+([`lib/mcp/edit-tools.ts`](../../lib/mcp/edit-tools.ts)). They act on any of the
+caller's own rows, including ones the user entered by hand, and never on another
+user's: rows are looked up through the user-scoped queries, and an id that isn't
+the caller's is reported as not found.
+
+| Tool | Does |
+|---|---|
+| `edit_transactions` | Changes fields of up to 50 ledger events by id (date, kind, ticker, units, amount, value, price, fee, note); unnamed fields stay |
+| `delete_transactions` | Deletes up to 10 ledger events by id |
+| `edit_journal_entry` | Changes one entry's kind, title, text, link or tags |
+| `delete_journal_entries` | Deletes up to 10 entries by id |
+| `edit_plan` | Replaces one line of a plan section, named exactly as `read_plan` shows it |
+| `remove_from_plan` | Removes one line, or a whole section of at most 10 lines |
+
+- **No bulk deletes.** Every delete names its rows; there is no delete-all and no
+  delete by filter. A call over its row cap is refused whole.
+- **All or nothing.** If any named id is missing, or any edit is refused, the
+  call changes nothing.
+- **Broker-synced rows** (an `external_id`) can't be edited or deleted: the next
+  sync would put them back. An edit can't move a trade onto a ticker a broker
+  connection syncs into that portfolio.
+- **Ledger rules.** An edit follows the same facts-only rules as
+  `PATCH /api/transactions/[id]`: the amount is a positive magnitude signed by the
+  kind, `value` applies only to balances, and a trade keeps a baht amount or a
+  unit count. A kind changes only within its family (fund trades among
+  themselves, cash deposit and withdraw); a non-THB row's amounts are edited in
+  History, where the exchange rate lives. An `amount` on a kind that moves no
+  cash (a restatement, a cash balance, a split) is refused rather than dropped.
+  A cash event keeps its account. Moving a trade to another ticker clears its
+  stored fund name and routes its prices by the new ticker (a catalogued Thai
+  fund, else market).
+- **Balance rows.** A fund's first balance is its starting balance (`opening`,
+  which carries the money first put in); later ones are restatements
+  (`snapshot`). Balances keep their kind and ticker, and every edit, delete and
+  undo is checked ([`lib/portfolio/anchor-integrity.ts`](../../lib/portfolio/anchor-integrity.ts))
+  and refused if it would leave a restatement with no starting balance, make two
+  starting balances for one fund, or date the start after a restatement. Only
+  problems the change would create count, so a ledger that already has one
+  doesn't block unrelated changes.
+
+### Limits
+
+Every number lives in [`lib/mcp/limits.ts`](../../lib/mcp/limits.ts) (`MCP_LIMITS`
+and `MCP_WRITE_RATE_LIMIT`); raising one is a one-line change there.
+
+| Limit | Value | Counted |
+|---|---|---|
+| Changes per app | 30 an hour, 120 a day | Every call that changes something (add, edit or delete), per user and app |
+| Deleted rows per app | 50 a day | Rows removed (transactions, journal entries, plan lines), per user and app |
+| Edited rows per app | 200 a day | Rows overwritten (each transaction edited, each journal entry edited, each plan line replaced), per user and app |
+| Rows per call | 50 added or edited, 10 deleted; a removed plan section at most 10 lines | Per call |
+| Burst | 30 changes a minute | Per user, across all of their apps |
+
+An app is an OAuth client, or one API key (`key:<id>`). Budgets count the
+change log over a rolling hour or day, so a restart doesn't reset them and an
+undone change still counts; a refused or repeated call costs nothing. A refusal
+returns `isError` with `structuredContent: { error: "limit_reached", resetsAt }`
+and says when the limit frees up.
+
 ### Change log and undo
 
 Each write and its `mcp_change` row are saved in one DB transaction
 ([`lib/mcp/changes.ts`](../../lib/mcp/changes.ts)): which app, which tool, a
-plain summary, and what's needed to reverse it. Account → Connected apps shows
+plain summary, how many rows it deleted, and what's needed to reverse it: what
+an add wrote, every column of each row before and after an edit, or every
+column of each row a delete removed, plus any holding's details (asset class,
+fee, names, catalog link) that vanished because a fund was left with no rows. Account → Connected apps shows
 the latest three, and **View all** opens Changes by apps: every change from the
 last 180 days, grouped by day, filterable by app, 50 at a time with Load more,
-each with **Undo** (an undone change shows "reverted"). Changes older than 180
-days are deleted. Undo is exact or refused: it deletes the journal
-entry, restores the plan's previous text or deletes the transaction batch only
-if what the change wrote is still exactly as it left it. If the user (or a
-later change) edited it since (for a journal entry, pinning or archiving it
-counts), undo answers 409 `changed_since` and changes nothing; plan changes
-therefore undo newest first.
+each tagged added, edited or deleted, with **Details** (each row or plan line;
+for an edit, each changed field before → after) and **Undo** (an undone change
+shows "reverted"). Changes older than 180
+days are deleted. Undo is exact or refused: it deletes what an add wrote, writes an edited row
+back column for column, re-inserts a deleted row under its original id, or
+restores the plan's previous text, only if what the change left is still
+exactly as it left it. If the user (or a later change) edited it since (for a
+journal entry, pinning or archiving it counts), or the undo would break a
+fund's balance rows (for example removing an app's starting balance after the
+user added a later balance), or would put back a manual row for a ticker a
+broker connection now syncs, undo answers 409 `changed_since` with the reason
+and changes nothing; plan changes therefore undo newest first. A holding's
+details come back only where the fund had no row left; if the user added the
+fund again and set its details since, theirs stay.
 
 ### Result conventions
 
@@ -184,5 +262,5 @@ therefore undo newest first.
   to ask for less (Claude's apps accept about 150,000 characters, Claude Code
   about 25,000 tokens).
 - **Server instructions** (sent on connect) describe the data, units (baht, ISO
-  dates), where to start, and whether the connection can change anything (and
-  that each change can be undone).
+  dates), where to start, and whether the connection can add, edit or delete
+  (that each change can be undone, and the limits).

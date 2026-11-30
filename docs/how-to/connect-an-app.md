@@ -17,8 +17,11 @@ Connected apps** shows it with a Copy button, plus steps for each app under
    in. (Or in Claude, open **Settings → Connectors → Add custom connector** and
    paste the connector address; leave the OAuth client fields empty.)
 2. Click **Connect**. Macrotide opens: sign in if asked, check that the consent
-   screen names the app you just connected, tick **Also let it make changes** if
-   you want it to add to your data, and click **Allow**.
+   screen names the app you just connected, tick **Also let it add** if you want
+   it to add to your data (and then **Also let it edit and delete** if it may
+   also fix or remove what's there), and click **Allow**. An app connected
+   before edit and delete existed can only add: disconnect it and connect again
+   to tick the second box.
 
 ## Claude Code
 
@@ -43,7 +46,9 @@ codex mcp login macrotide
 For a server-side agent or a scheduled job:
 
 1. In **Account → Connected apps → API keys**, click **Create API key**, name it after the
-   app, and pick whether it can make changes and when it expires.
+   app, and pick what it can do (read; read and add; or read, add, edit and
+   delete) and when it expires. A key's access can't be changed later: create a
+   new one and revoke the old.
 2. Copy the key (it starts with `mtk_`). It's shown once, together with how to
    use it in your app.
 3. Configure the app to send it as a header on every request to the connector
