@@ -1,5 +1,6 @@
 import "server-only";
 import { and, eq } from "drizzle-orm";
+import { z } from "zod";
 import { getDb } from "../context";
 import { modelPortfolios } from "../schema";
 import { ownedBy, ownerId, pickEditable } from "./scope";
@@ -28,6 +29,38 @@ export const MODEL_PORTFOLIO_EDITABLE_FIELDS = [
 export type ModelPortfolioUpdate = Partial<
   Pick<ModelPortfolioInsert, (typeof MODEL_PORTFOLIO_EDITABLE_FIELDS)[number]>
 >;
+
+const shortText = (max: number) => z.string().trim().max(max);
+const listOfText = z.array(z.string().max(500)).max(50);
+
+/** One slice of a model's allocation (`ModelMixSlice`). */
+const allocationSlice = z.object({
+  label: z.string().trim().min(1).max(200),
+  pct: z.number().finite().min(0).max(100),
+  ticker: z.string().trim().max(64).optional(),
+  color: z.string().trim().max(64),
+});
+
+/**
+ * Request body for updating a model portfolio: any subset of the editable fields,
+ * each type-checked; unknown keys are dropped. `name` and `allocation` are NOT
+ * NULL columns, so they can be changed but not cleared.
+ */
+export const modelUpdateBody = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    tagline: shortText(500).nullable(),
+    blurb: z.string().max(5000).nullable(),
+    allocation: z.array(allocationSlice).min(1).max(100),
+    expectedReturn: z.number().finite().nullable(),
+    expectedVolatility: z.number().finite().nullable(),
+    ter: z.number().finite().nullable(),
+    horizon: shortText(200).nullable(),
+    risk: shortText(200).nullable(),
+    pros: listOfText.nullable(),
+    cons: listOfText.nullable(),
+  })
+  .partial();
 
 export function listModelPortfolios(): ModelPortfolio[] {
   return (

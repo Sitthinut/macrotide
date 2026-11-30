@@ -33,8 +33,10 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   saves nothing.
 - **Journal, portfolio and model edits change only their editable fields.** An
   update keeps the entry's owner, id and creation time whatever the request
-  carries, and saving a journal entry with an unknown kind or a malformed body
-  returns a clear validation error instead of a server error.
+  carries. Saving a journal entry with an unknown kind, or a journal entry or
+  model edit with a malformed body, returns a clear validation error instead of
+  a server error, and a model edit with a malformed allocation is refused rather
+  than stored.
 - **Removed an unused settings endpoint, and broker sync details are kept per
   account.** The generic key-value settings API is gone (nothing in the app used
   it). The broker login name shown in Settings and the broker's account order in

@@ -32,7 +32,7 @@ or rename a route.
 | `/api/journal` | GET, POST | List / create journal entries |
 | `/api/journal/[id]` | GET, PATCH, DELETE | Read / update / delete a journal entry |
 | `/api/models` | GET, POST | List / create model portfolios |
-| `/api/models/[id]` | GET, PATCH, DELETE | Read / update / delete a model portfolio |
+| `/api/models/[id]` | GET, PATCH, DELETE | Read / update / delete a model portfolio; PATCH accepts only the editable fields, type-checked (name, tagline, blurb, allocation slices, expected return and volatility, fee, horizon, risk, pros and cons): malformed JSON returns 400 `bad_request`, an invalid field 400 `validation_failed` |
 | `/api/analysis` | GET | Portfolio health / composite score |
 | `/api/analysis/look-through` | GET | Underlying-exposure look-through for the caller's holdings — aggregated across all buckets or scoped to one (`?bucket=<id>`); needs market.db (per-fund underlying data), so it is computed server-side and injected into the Portfolio health check for accurate diversification scoring |
 | `/api/portfolio/fee-creep` | GET | Identifies held funds that have a cheaper active peer with the same asset-class and region exposure; each finding includes the held fund's current TER, up to three cheaper alternatives sorted cheapest-first, and a deterministic suppression key; returns an empty array when no savings opportunities exist; archived/rejected findings are hidden via the resurface ratchet |
