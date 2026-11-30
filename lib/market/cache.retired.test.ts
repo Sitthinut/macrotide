@@ -10,14 +10,17 @@ import { quoteCacheKey, retiredClassTicker } from "./sources";
 // served from the cache without another upstream call. Synthetic ids only.
 
 const calls: SeriesRange[] = [];
-// Tickers the stub has nothing for (a fund the SEC no longer serves).
+// Tickers the stub has nothing for (a fund the SEC no longer serves), and tickers
+// whose fetch fails outright (an outage).
 const unavailable = new Set<string>();
+const failing = new Set<string>();
 const provider: Provider = {
   id: "stub",
   matches: () => true,
   fetchSeries: async (ticker, range) => {
     calls.push(range);
     if (unavailable.has(ticker)) throw new Error(`No NAV data returned for ${ticker}`);
+    if (failing.has(ticker)) throw new Error("HTTP 503 from the SEC API");
     return {
       quote: { ticker, name: ticker, currency: "THB", price: 12, previousClose: 11, asOfUnix: 0 },
       series: [
@@ -105,6 +108,28 @@ describe("getCachedSeries for a retired class the SEC has nothing for", () => {
       vi.useRealTimers();
     }
     expect(calls).toEqual(["max"]);
+  });
+
+  it("does not treat an outage as the one full attempt", async () => {
+    const ticker = retiredClassTicker("P-OUTAGE", "main");
+    const key = quoteCacheKey("thai_mutual_fund", ticker);
+    failing.add(ticker);
+    run(() =>
+      ctx.marketDb
+        .insert(fundQuotes)
+        .values({ ticker: key, nav: 9, updatedAt: "2026-01-01", deepestRange: "6mo" })
+        .run(),
+    );
+    await run(() => getCachedSeries("thai_mutual_fund", ticker, "6mo"));
+    const depth = run(
+      () =>
+        ctx.marketDb
+          .select()
+          .from(fundQuotes)
+          .all()
+          .find((q) => q.ticker === key)?.deepestRange,
+    );
+    expect(depth).toBe("6mo");
   });
 
   it("backs off for days, not minutes, when nothing is cached", async () => {

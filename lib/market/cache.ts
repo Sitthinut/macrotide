@@ -166,9 +166,10 @@ export async function getCachedSeries(
     // rather than blanking the symbol; only surface the error on a cold cache.
     recentFailures.set(key, Date.now());
     // A retired class's full history is all there will ever be: once a full fetch
-    // has come back empty, record it as attempted so no later read (a page load,
-    // the nightly warm) asks the SEC for 20 years of nothing again.
-    if (retired && cachedQuote) {
+    // has come back EMPTY, record it as attempted so no later read (a page load,
+    // the nightly warm) asks the SEC for 20 years of nothing again. An outage
+    // (timeout, HTTP error) is not an answer: it keeps the backoff and retries.
+    if (retired && cachedQuote && isNoDataError(lastErr)) {
       db.update(fundQuotes).set({ deepestRange: "max" }).where(eq(fundQuotes.ticker, key)).run();
     }
     if (!cachedQuote) throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
@@ -176,6 +177,11 @@ export async function getCachedSeries(
 
   if (cachedQuote) return readCached(db, key, ticker, range, cachedQuote);
   throw new Error(`No cached data for ${key}; upstream is backing off`);
+}
+
+/** The upstream answered, with nothing: a provider's empty-series result. */
+function isNoDataError(err: unknown): boolean {
+  return err instanceof Error && /\bno (nav )?data\b/i.test(err.message);
 }
 
 /** Read the cached series + quote for a key (used for fresh and stale serves). */
