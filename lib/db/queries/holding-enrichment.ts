@@ -1,9 +1,9 @@
 import "server-only";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { cleanUsSecurityName } from "../../market/us-security-name";
 import { translateThaiPolicy } from "../../portfolio/holding-taxonomy";
-import { getMarketDb } from "../context";
-import { fundCatalog, fundShareClasses } from "../schema";
+import { getDb, getMarketDb } from "../context";
+import { fundCatalog, fundShareClasses, transactions } from "../schema";
 import { navTickerFor, resolveCatalogSymbol } from "./funds";
 import type { Holding } from "./holdings";
 import { resolveUsHolding } from "./us-securities";
@@ -119,6 +119,23 @@ export function catalogMetadataForHoldings(tickers: string[]): Map<string, Catal
   return out;
 }
 
+/** The latest positive market price recorded in a holding's own ledger, if any. */
+function latestRecordedPrice(bucketId: string, ticker: string): number | null {
+  const row = getDb()
+    .select({ price: transactions.marketPrice })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.bucketId, bucketId),
+        sql`upper(${transactions.ticker}) = ${ticker.trim().toUpperCase()}`,
+        gt(transactions.marketPrice, 0),
+      ),
+    )
+    .orderBy(desc(transactions.tradeDate), desc(transactions.id))
+    .get();
+  return row?.price ?? null;
+}
+
 export function isCatalogHolding(ticker: string): boolean {
   return catalogMetadataForHoldings([ticker]).has(ticker.trim().toUpperCase());
 }
@@ -178,7 +195,11 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
     // under its retired class's own NAV key rather than the code's.
     if (!sym && h.catalogProjId) {
       const navTicker = navTickerFor(h);
-      return navTicker !== h.ticker ? ({ ...h, navTicker } as T) : h;
+      if (navTicker === h.ticker) return h;
+      // Until its own series is fetched, the holdings view values it like the
+      // analytics do: its last recorded price, else its average cost.
+      const recordedPrice = latestRecordedPrice(h.bucketId, h.ticker);
+      return { ...h, navTicker, ...(recordedPrice ? { recordedPrice } : {}) } as T;
     }
     const lookupTicker = sym?.currentTicker ?? h.ticker;
     const meta = metadata.get(lookupTicker.trim().toUpperCase());

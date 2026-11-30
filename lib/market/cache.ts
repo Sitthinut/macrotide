@@ -4,7 +4,7 @@ import { getMarketDb } from "@/lib/db/context";
 import { fundQuotes, navHistory } from "@/lib/db/schema";
 import { rangeStartDate, type SeriesInterval, type SeriesRange } from "./providers/types";
 import { resolveProviderChain } from "./registry";
-import { quoteCacheKey } from "./sources";
+import { parseRetiredClassTicker, quoteCacheKey } from "./sources";
 
 // Cache freshness. One TTL governs each cached entry — both the daily series and
 // the latest quote derived from it — so a quote refreshes at most once a day.
@@ -100,6 +100,16 @@ export async function getCachedSeries(
   const key = cacheKey(source, ticker);
   const cachedQuote = db.select().from(fundQuotes).where(eq(fundQuotes.ticker, key)).get();
 
+  // A retired class (its code taken by a different fund, see `retiredClassTicker`)
+  // publishes no new NAV, so its history is final: fetch it once in full whatever
+  // range was asked (a short daily refresh would find nothing and never refill a
+  // missing series), then always serve the cache.
+  const retired = parseRetiredClassTicker(ticker) !== null;
+  const fetchRange: SeriesRange = retired ? "max" : range;
+  if (retired && cachedQuote && rangeCovers(cachedQuote.deepestRange, "max")) {
+    return readCached(db, key, ticker, range, cachedQuote);
+  }
+
   // Serve from cache only when it's fresh AND already deep enough for this
   // request. A wider range than we've stored (e.g. "All" on a fund only ever
   // fetched at 6mo) falls through to a refetch even while the quote is fresh, so
@@ -107,6 +117,7 @@ export async function getCachedSeries(
   if (
     cachedQuote &&
     !force &&
+    !retired &&
     isFresh(cachedQuote.updatedAt, CACHE_TTL_MS) &&
     rangeCovers(cachedQuote.deepestRange, range)
   ) {
@@ -129,7 +140,7 @@ export async function getCachedSeries(
     let lastErr: unknown;
     for (const provider of chain) {
       try {
-        const fresh = await provider.fetchSeries(ticker, range, interval);
+        const fresh = await provider.fetchSeries(ticker, fetchRange, interval);
         if (fresh.series.length === 0) {
           lastErr = new Error(`${provider.id} returned no data for ${ticker}`);
           continue; // empty result — try the next provider
@@ -138,8 +149,12 @@ export async function getCachedSeries(
         // Record the deepest range we've fetched so a fresh-but-shallow cache
         // still deepens on a wider request; never shrink it (nightly 6mo
         // refreshes keep a prior "max" depth).
-        const deepest = widerRange(cachedQuote?.deepestRange, range);
-        return persistFresh(db, key, ticker, fresh, deepest);
+        const deepest = widerRange(cachedQuote?.deepestRange, fetchRange);
+        const persisted = persistFresh(db, key, ticker, fresh, deepest);
+        if (!retired) return persisted;
+        // The full fetch is deeper than the caller asked for: answer their range.
+        const row = db.select().from(fundQuotes).where(eq(fundQuotes.ticker, key)).get();
+        return row ? readCached(db, key, ticker, range, row) : persisted;
       } catch (err) {
         lastErr = err; // upstream failed — fall through to the next provider
       }

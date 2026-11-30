@@ -129,4 +129,7 @@ written. (New decisions live in the [Picks table](./README.md#picks), not here.)
   holding's fund. When a different fund takes a code, the cached NAV under it moves
   to the retired class's own anchor-scoped key (`@<proj_id>/<class_name>`) rather
   than being dropped, so the previous fund's holders keep their last known NAV and
-  the new fund still starts a clean series under the code.
+  the new fund still starts a clean series under the code. Moved rows dated from
+  the new fund's inception (or after the old fund's cancellation) are dropped as
+  possibly the new fund's, and the retired class is refetched once in full by
+  `proj_id`.

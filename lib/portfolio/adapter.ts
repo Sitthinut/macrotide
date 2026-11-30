@@ -22,6 +22,7 @@ import type {
   SeriesPoint,
   UserJournal,
 } from "@/lib/static/types";
+import { retiredFallbackPrice } from "./estimated-price";
 
 const DEFAULT_RISK: RiskBand = "balanced";
 const ASSET_CLASSES: AssetClass[] = ["equity", "bond", "mixed", "alternative", "cash"];
@@ -55,7 +56,14 @@ function holdingFromDb(h: DbHolding, quotes: Map<string, FundQuote>): Holding {
   // holding in this snapshot, its native value is summed without FX conversion —
   // the FX-aware figure is the All-chart series (getPortfolioSeries). THB cash,
   // the common case, is exact either way.
-  const nav = h.quoteSource === "cash" ? 1 : (q?.nav ?? h.avgCost ?? 0);
+  // A class whose code a different fund took and whose own NAV isn't cached yet
+  // takes the same stand-in as the analytics (last recorded price, then average
+  // cost); anything else without a quote keeps the average-cost fallback.
+  const standIn = h.navTicker
+    ? retiredFallbackPrice(h.recordedPrice, h.avgCost != null ? h.avgCost * h.units : null, h.units)
+        ?.price
+    : undefined;
+  const nav = h.quoteSource === "cash" ? 1 : (q?.nav ?? standIn ?? h.avgCost ?? 0);
   const value = h.units * nav;
   // Cost basis is unknown for an uncosted opening/snapshot (ADR 0004). Keep
   // `cost` at 0 then, but flag it so gain figures degrade rather than mislead.

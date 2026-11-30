@@ -53,6 +53,12 @@ export type Holding = HoldingRow & {
    * enrichHoldingsWithCatalog; absent otherwise. Internal, never displayed.
    */
   navTicker?: string;
+  /**
+   * The latest price recorded in this holding's own ledger, overlaid only with
+   * `navTicker`: the holdings view's first stand-in while that NAV isn't cached
+   * (see `retiredFallbackPrice`).
+   */
+  recordedPrice?: number;
 };
 
 /**

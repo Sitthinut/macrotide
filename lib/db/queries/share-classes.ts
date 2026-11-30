@@ -5,7 +5,7 @@
 // validates a typed ticker against them.
 
 import "server-only";
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { quoteCacheKey, retiredClassTicker, tickerKey } from "@/lib/market/sources";
 import { getDb, getMarketDb } from "../context";
 import { fundCatalog, fundQuotes, fundShareClasses, holdings, navHistory } from "../schema";
@@ -50,11 +50,22 @@ function repointNavCache(db: ReturnType<typeof getMarketDb>, oldTicker: string, 
  * previous fund's history; holdings of the previous fund keep their last known NAV
  * under the anchor key. market.db is regenerable, so OR REPLACE on a rare key
  * collision is safe.
+ *
+ * The moved series can already hold the new fund's prices: if the SEC reassigned
+ * the code before this sync, a refresh of the code in between fetched the new
+ * fund. Those can only be dated on or after the new fund's inception, and the old
+ * fund has none after its cancellation, so rows from the earlier of those two
+ * dates are dropped. The anchor's quote is then reset to its latest remaining row
+ * and marked not fully fetched, so the next read fetches the old fund's full
+ * history by proj_id (see `getCachedSeries`) and restores any of its own prices in
+ * the dropped window. With neither date known nothing is dropped, and that full
+ * refetch still overwrites every date the old fund has.
  */
 function moveNavCacheToRetiredClass(
   db: ReturnType<typeof getMarketDb>,
   ticker: string,
   retired: { projId: string; className: string },
+  claimantProjId: string,
 ) {
   const key = quoteCacheKey(THAI_SOURCE, ticker);
   const anchorKey = quoteCacheKey(
@@ -63,6 +74,57 @@ function moveNavCacheToRetiredClass(
   );
   db.run(sql`UPDATE OR REPLACE ${fundQuotes} SET ticker = ${anchorKey} WHERE ticker = ${key}`);
   db.run(sql`UPDATE OR REPLACE ${navHistory} SET ticker = ${anchorKey} WHERE ticker = ${key}`);
+
+  const cutoff = handoverCutoff(db, retired.projId, claimantProjId);
+  if (cutoff) {
+    db.delete(navHistory)
+      .where(and(eq(navHistory.ticker, anchorKey), gte(navHistory.date, cutoff)))
+      .run();
+  }
+  const latest = db
+    .select({ nav: navHistory.nav })
+    .from(navHistory)
+    .where(eq(navHistory.ticker, anchorKey))
+    .orderBy(desc(navHistory.date))
+    .get();
+  if (latest) {
+    db.update(fundQuotes)
+      .set({ nav: latest.nav, deepestRange: null })
+      .where(eq(fundQuotes.ticker, anchorKey))
+      .run();
+  } else {
+    db.delete(fundQuotes).where(eq(fundQuotes.ticker, anchorKey)).run();
+  }
+}
+
+/**
+ * The first date a moved series may hold the claiming fund's prices rather than
+ * the retired one's: the claimant's inception, or the day after the retired
+ * fund's cancellation, whichever is earlier. Null when the catalog knows neither.
+ */
+function handoverCutoff(
+  db: ReturnType<typeof getMarketDb>,
+  retiredProjId: string,
+  claimantProjId: string,
+): string | null {
+  const dateOf = (projId: string) =>
+    db
+      .select({ initDate: fundCatalog.initDate, cancelDate: fundCatalog.cancelDate })
+      .from(fundCatalog)
+      .where(eq(fundCatalog.projId, projId))
+      .get();
+  const candidates: string[] = [];
+  const claimantStart = dateOf(claimantProjId)?.initDate?.slice(0, 10);
+  if (claimantStart) candidates.push(claimantStart);
+  const retiredEnd = dateOf(retiredProjId)?.cancelDate?.slice(0, 10);
+  if (retiredEnd) {
+    const next = new Date(`${retiredEnd}T00:00:00Z`);
+    if (!Number.isNaN(next.getTime())) {
+      next.setUTCDate(next.getUTCDate() + 1);
+      candidates.push(next.toISOString().slice(0, 10));
+    }
+  }
+  return candidates.length > 0 ? candidates.sort()[0] : null;
 }
 
 /** Batch-upsert share classes, keyed on (projId, className). A ticker CHANGE for an
@@ -125,7 +187,8 @@ export function upsertShareClasses(rows: ShareClassInsert[]): void {
           // key and let the fetch refill the code for the new fund. (Same fund,
           // code moved between its own classes → the series still belongs to it;
           // keep it.)
-          if (heldBy.projId !== row.projId) moveNavCacheToRetiredClass(db, row.ticker, heldBy);
+          if (heldBy.projId !== row.projId)
+            moveNavCacheToRetiredClass(db, row.ticker, heldBy, row.projId);
         }
       }
 

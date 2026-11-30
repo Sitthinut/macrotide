@@ -13,7 +13,7 @@ import { navTickerFor, resolveCatalogSymbol } from "@/lib/db/queries/funds";
 import { listHeldQuoteKeys, listHeldQuoteRefs, listHoldings } from "@/lib/db/queries/holdings";
 import { createHoldingViaLedger, reconcileHoldingCatalog } from "@/lib/db/queries/project-holdings";
 import { listFundQuotes } from "@/lib/db/queries/quotes";
-import { getHoldingValueSeries } from "@/lib/db/queries/series";
+import { getHoldingValueSeries, getPortfolioSeries } from "@/lib/db/queries/series";
 import { listHeldShareClassTickers, upsertShareClasses } from "@/lib/db/queries/share-classes";
 import { insertTransactions, listTransactionsByBucket } from "@/lib/db/queries/transactions";
 import {
@@ -103,7 +103,13 @@ async function valuations(bucketId: string) {
   const analytics = await runWithDbContext(ctx(), () =>
     computeTransactionAnalytics(rows, { asOf: "2026-07-01" }),
   );
-  return { holdingValue, refs, marketValue: analytics.marketValue };
+  return {
+    holdingValue,
+    refs,
+    marketValue: analytics.marketValue,
+    estimated: analytics.estimatedPrices,
+    irrUnavailable: analytics.irrUnavailable,
+  };
 }
 
 function heldRow() {
@@ -375,6 +381,7 @@ describe("NAV after a code changes hands", () => {
     const v = await valuations("b1");
     expect(v.marketValue).toBe(110); // valued at cost, never the new fund's 50
     expect(v.holdingValue).toBe(110);
+    expect(v.estimated).toEqual([{ ticker: "TERM-CODE", basis: "average_cost" }]);
   });
 });
 
@@ -568,5 +575,150 @@ describe("edge cases of a code changing hands", () => {
         ["P-TWOCODES", retiredClassTicker("P-TWOCODES", "main")],
       ].sort(),
     );
+  });
+});
+
+describe("a retired class with no NAV of its own yet", () => {
+  function retireWithoutNav() {
+    seedCatalog("P-TERM1", "TERM-CODE", "Term One Fund", "inactive");
+    upsertShareClasses([{ projId: "P-TERM1", className: "main", ticker: "TERM-CODE" }]);
+  }
+  function handOver() {
+    seedCatalog("P-TERM2", "TERM-CODE", "Term Two Fund");
+    upsertShareClasses([{ projId: "P-TERM2", className: "main", ticker: "TERM-CODE" }]);
+    cacheNav("TERM-CODE", 50);
+  }
+  const balance = (over: Partial<Parameters<typeof insertTransactions>[0][number]>) => ({
+    bucketId: "b1",
+    ticker: "TERM-CODE",
+    englishName: "Original Fund",
+    quoteSource: "thai_mutual_fund",
+    kind: "opening",
+    tradeDate: "2026-04-01",
+    units: 10,
+    amount: 0,
+    tradeCurrency: "THB",
+    fxToThb: 1,
+    ...over,
+  });
+
+  it("values it at its last recorded price in both the analytics and the holdings view", async () => {
+    run(() => {
+      retireWithoutNav();
+      hold("TERM-CODE", "b1", 11);
+      insertTransactions([balance({ kind: "snapshot", tradeDate: "2099-01-01", marketPrice: 13 })]);
+      handOver();
+    });
+    const v = await valuations("b1");
+    expect(v.marketValue).toBe(130);
+    expect(v.holdingValue).toBe(130);
+    expect(v.estimated).toEqual([{ ticker: "TERM-CODE", basis: "recorded_price" }]);
+  });
+
+  it("counts it unpriced, never drops it, when it has neither a price nor a cost", async () => {
+    run(() => {
+      retireWithoutNav();
+      insertTransactions([balance({})]); // 10 units, no cost, no price
+      handOver();
+    });
+    const v = await valuations("b1");
+    expect(v.marketValue).toBeNull();
+    expect(v.irrUnavailable).toMatch(/Waiting on a current price/);
+    expect(v.estimated).toEqual([]);
+  });
+
+  it("charts its own recorded prices, never feeding them into the new fund's series", async () => {
+    const series = await runWithDbContext(ctx(), async () => {
+      retireWithoutNav();
+      insertTransactions([
+        balance({ kind: "buy", tradeDate: "2026-04-15", pricePerUnit: 11, amount: -110 }),
+      ]);
+      seedCatalog("P-TERM2", "TERM-CODE", "Term Two Fund");
+      upsertShareClasses([{ projId: "P-TERM2", className: "main", ticker: "TERM-CODE" }]);
+      createBucket({ ...BUCKET, id: "b2", name: "New term" });
+      insertTransactions([
+        balance({ bucketId: "b2", kind: "buy", tradeDate: "2026-04-01", amount: -500 }),
+      ]);
+      cacheNav("TERM-CODE", 50, "2026-06-01");
+      return getPortfolioSeries("max");
+    });
+    const b2 = series.perBucket.b2 ?? [];
+    expect(b2.length).toBeGreaterThan(0);
+    for (const p of b2) expect(p.value).toBe(500);
+    expect(series.perBucket.b1?.at(-1)?.value).toBe(110);
+  });
+});
+
+describe("a moved series that already holds the new fund's prices", () => {
+  const anchorKey = quoteCacheKey("thai_mutual_fund", retiredClassTicker("P-TERM1", "main"));
+  const codeKey = quoteCacheKey("thai_mutual_fund", "TERM-CODE");
+  const navRows = () =>
+    run(() =>
+      ctx()
+        .marketDb.select()
+        .from(navHistory)
+        .where(eq(navHistory.ticker, anchorKey))
+        .all()
+        .map((r) => [r.date, r.nav]),
+    );
+  const quote = () =>
+    run(() =>
+      ctx().marketDb.select().from(fundQuotes).where(eq(fundQuotes.ticker, anchorKey)).get(),
+    );
+
+  function seedMixed(catalog: { claimantInit?: string; retiredCancel?: string }) {
+    run(() => {
+      seedCatalog("P-TERM1", "TERM-CODE", "Term One Fund", "inactive");
+      ctx()
+        .marketDb.update(fundCatalog)
+        .set({ cancelDate: catalog.retiredCancel ?? null })
+        .where(eq(fundCatalog.projId, "P-TERM1"))
+        .run();
+      upsertShareClasses([{ projId: "P-TERM1", className: "main", ticker: "TERM-CODE" }]);
+      // The old fund's own prices, then (after the SEC reassigned the code but
+      // before this sync) a refresh that fetched the new fund under the code.
+      ctx()
+        .marketDb.insert(navHistory)
+        .values([
+          { ticker: codeKey, date: "2026-03-01", nav: 12 },
+          { ticker: codeKey, date: "2026-03-20", nav: 12.5 },
+          { ticker: codeKey, date: "2026-04-10", nav: 10 },
+        ])
+        .run();
+      ctx()
+        .marketDb.insert(fundQuotes)
+        .values({ ticker: codeKey, nav: 10, updatedAt: "2026-04-10", deepestRange: "max" })
+        .run();
+      seedCatalog("P-TERM2", "TERM-CODE", "Term Two Fund");
+      ctx()
+        .marketDb.update(fundCatalog)
+        .set({ initDate: catalog.claimantInit ?? null })
+        .where(eq(fundCatalog.projId, "P-TERM2"))
+        .run();
+      upsertShareClasses([{ projId: "P-TERM2", className: "main", ticker: "TERM-CODE" }]);
+    });
+  }
+
+  it("drops rows from the new fund's inception and re-arms a full refetch", () => {
+    seedMixed({ claimantInit: "2026-04-01" });
+    expect(navRows()).toEqual([
+      ["2026-03-01", 12],
+      ["2026-03-20", 12.5],
+    ]);
+    expect(quote()).toMatchObject({ nav: 12.5, deepestRange: null });
+  });
+
+  it("drops rows after the old fund's cancellation when that comes first", () => {
+    seedMixed({ claimantInit: "2026-04-05", retiredCancel: "2026-03-10" });
+    expect(navRows()).toEqual([["2026-03-01", 12]]);
+    expect(quote()).toMatchObject({ nav: 12 });
+  });
+
+  it("with neither date known, keeps the whole moved series (and still re-arms a refetch)", () => {
+    // No reliable cutoff exists here: the full refetch by proj_id overwrites the
+    // old fund's own dates, but a later date it never published stays.
+    seedMixed({});
+    expect(navRows()).toHaveLength(3);
+    expect(quote()).toMatchObject({ nav: 10, deepestRange: null });
   });
 });

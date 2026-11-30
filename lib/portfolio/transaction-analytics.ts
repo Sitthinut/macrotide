@@ -7,6 +7,7 @@ import { inferHoldingCurrency } from "@/lib/market/currency";
 import { buildFxConverter } from "@/lib/market/fx";
 import { parseRetiredClassTicker, quoteCacheKey } from "@/lib/market/sources";
 import { type ContributionSummary, summarizeContributions } from "./contributions";
+import { type EstimatedPrice, retiredFallbackPrice } from "./estimated-price";
 import {
   type BasisPoint,
   type CostBasisMethod,
@@ -53,6 +54,13 @@ export interface TransactionAnalytics {
   irrUnavailable: string | null;
   /** Currencies whose FX rate couldn't be resolved (terminal value degraded). */
   missingFx: string[];
+  /**
+   * Held positions valued at an ESTIMATED price because their own NAV isn't
+   * cached yet: a class whose code a different fund took, valued at its last
+   * price recorded in the ledger, else its average cost. Empty when every
+   * position has a real NAV. For a UI to flag; `marketValue` already includes them.
+   */
+  estimatedPrices: EstimatedPrice[];
 }
 
 // Day this analytics snapshot is "as of" (the terminal cash-flow date).
@@ -141,6 +149,7 @@ export async function computeTransactionAnalytics(
   let irr: number | null = null;
   let irrUnavailable: string | null = null;
   const missingFx: string[] = [];
+  const estimatedPrices: EstimatedPrice[] = [];
 
   if (held.length === 0) {
     // Fully exited — no synthetic terminal flow needed; IRR rests on real flows
@@ -190,15 +199,15 @@ export async function computeTransactionAnalytics(
             ? manualPrice.get(p.ticker)
             : navByKey.get(navKeyOf(source, p.ticker));
       // A class whose code a different fund took keeps its own NAV under its anchor
-      // key, but until that series is (re)fetched it may have none. It must not
-      // hold the whole portfolio hostage: value it at its last recorded price, then
-      // its average cost, and leave it out of the total only when neither exists.
-      const retired = parseRetiredClassTicker(navTickerOf.get(p.ticker) ?? "") !== null;
-      if (nav === undefined && retired) {
-        nav =
-          manualPrice.get(p.ticker) ??
-          (p.costBasis != null && p.units > 0 ? p.costBasis / p.units : undefined);
-        if (nav === undefined) continue;
+      // key, but until that series is fetched it may have none. Value it at its last
+      // recorded price, then its average cost, and say so in `estimatedPrices`; with
+      // neither it is unpriced like any other position, never silently dropped.
+      if (nav === undefined && parseRetiredClassTicker(navTickerOf.get(p.ticker) ?? "")) {
+        const fallback = retiredFallbackPrice(manualPrice.get(p.ticker), p.costBasis, p.units);
+        if (fallback) {
+          nav = fallback.price;
+          estimatedPrices.push({ ticker: p.ticker, basis: fallback.basis });
+        }
       }
       const rate = fx.rateOn(currencyFor(source, p.ticker), opts.asOf);
       if (nav === undefined || rate === null) {
@@ -249,6 +258,7 @@ export async function computeTransactionAnalytics(
     irr,
     irrUnavailable,
     missingFx,
+    estimatedPrices,
   };
 }
 

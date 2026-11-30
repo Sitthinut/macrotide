@@ -7,6 +7,7 @@ import {
 import { getCachedSeries } from "@/lib/market/cache";
 import { primeFundResolution, SEC_THAILAND_SOURCE } from "@/lib/market/providers/sec-thailand";
 import type { SeriesRange } from "@/lib/market/providers/types";
+import { parseRetiredClassTicker } from "@/lib/market/sources";
 
 export interface PrewarmNavOptions {
   /** Cap the number of tickers (spike/dev). 0 / undefined = all. */
@@ -41,6 +42,12 @@ export interface PrewarmNavResult {
   ok: number;
   failed: number;
   errors: Array<{ ticker: string; error: string }>;
+  /**
+   * Retired classes (a held fund whose code a different fund took) whose full
+   * history could not be fetched. Not counted as failures: such a fund publishes
+   * no new NAV, so a miss says nothing about the crawl's health.
+   */
+  retiredUnavailable: number;
 }
 
 /**
@@ -99,6 +106,7 @@ export async function prewarmNav(opts: PrewarmNavOptions = {}): Promise<PrewarmN
 
   const total = tickers.length;
   let ok = 0;
+  let retiredUnavailable = 0;
   const errors: Array<{ ticker: string; error: string }> = [];
   const inFlight = new Set<Promise<void>>();
 
@@ -109,7 +117,8 @@ export async function prewarmNav(opts: PrewarmNavOptions = {}): Promise<PrewarmN
       opts.onProgress?.({ index, total, ticker, ok: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      errors.push({ ticker, error: msg });
+      if (parseRetiredClassTicker(ticker)) retiredUnavailable++;
+      else errors.push({ ticker, error: msg });
       opts.onProgress?.({ index, total, ticker, ok: false, error: msg });
     }
   }
@@ -123,5 +132,5 @@ export async function prewarmNav(opts: PrewarmNavOptions = {}): Promise<PrewarmN
   }
   await Promise.all(inFlight);
 
-  return { tickersSeen: total, ok, failed: errors.length, errors };
+  return { tickersSeen: total, ok, failed: errors.length, errors, retiredUnavailable };
 }

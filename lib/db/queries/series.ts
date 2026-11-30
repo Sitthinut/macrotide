@@ -270,11 +270,15 @@ function holdsDistributingFund(marketDb: MarketDb, tickers: string[]): boolean {
 function tradeImpliedRows(
   events: readonly Transaction[],
   currencyByKey: ReadonlyMap<string, string>,
+  // The NAV cache key each row's position is valued under, so implied prices join
+  // the same series as the cached NAV (a renamed or retired class's NAV lives
+  // under another ticker than the ledger's code).
+  keyOf: (r: Transaction) => string = (r) => quoteCacheKey(r.quoteSource, r.ticker),
 ): { ticker: string; date: string; nav: number }[] {
   const rows: { ticker: string; date: string; nav: number }[] = [];
   for (const r of events) {
     if (r.units == null || r.units <= 0) continue;
-    const key = quoteCacheKey(r.quoteSource, r.ticker);
+    const key = keyOf(r);
     if (currencyByKey.get(key) !== BASE_CURRENCY) continue;
     let price: number | null = null;
     if (r.kind === "buy" || r.kind === "sell" || r.kind === "reinvest") {
@@ -423,7 +427,10 @@ export async function getPortfolioSeries(
   // they seed the forward-fill so a window opening mid-gap is still priced.
   const rowsByKey = new Map<string, Map<string, number>>();
   const firstCachedByKey = new Map<string, string>();
-  for (const r of tradeImpliedRows(events, currencyByKey)) {
+  const valuedUnder = (r: Transaction) =>
+    keyByBucketTicker.get(navTickerKey(r.bucketId, r.ticker)) ??
+    quoteCacheKey(r.quoteSource, r.ticker);
+  for (const r of tradeImpliedRows(events, currencyByKey, valuedUnder)) {
     let m = rowsByKey.get(r.ticker);
     if (!m) {
       m = new Map();
