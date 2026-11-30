@@ -1182,16 +1182,21 @@ export function navTickerFor(input: {
   }
   if (thai && projId && !className) {
     // A fund-only anchor (no class recorded) whose code now belongs to a different
-    // fund: pricing under the code would value it as that fund. Use its own fund's
-    // retired class when there is exactly one; otherwise the fund's "main" anchor
-    // key, which may hold no series, so valuation falls back to an estimated price.
+    // fund: pricing under the code would value it as that fund. Its own fund decides
+    // instead: with no retired class and a single live one, the fund renamed its
+    // code, so price under the new code; with exactly one retired class, that
+    // class's own series; otherwise the fund's "main" anchor key, which may hold no
+    // series, so valuation falls back to an estimated price.
     const owner = resolveShareClassByTicker(input.ticker);
     if (owner && owner.projId !== projId) {
-      const retired = getMarketDb()
-        .select({ className: fundShareClasses.className })
+      const classes = getMarketDb()
+        .select({ className: fundShareClasses.className, ticker: fundShareClasses.ticker })
         .from(fundShareClasses)
-        .where(and(eq(fundShareClasses.projId, projId), isNull(fundShareClasses.ticker)))
+        .where(eq(fundShareClasses.projId, projId))
         .all();
+      const retired = classes.filter((c) => c.ticker === null);
+      const live = classes.filter((c) => c.ticker !== null);
+      if (retired.length === 0 && live.length === 1 && live[0].ticker) return live[0].ticker;
       return retiredClassTicker(projId, retired.length === 1 ? retired[0].className : "main");
     }
   }

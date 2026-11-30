@@ -561,6 +561,33 @@ describe("edge cases of a code changing hands", () => {
     expect(v.marketValue).toBe(120);
   });
 
+  it("a fund-only anchor uses its fund's single retired class, whatever its name", () => {
+    run(() => {
+      seedCatalog("P-ONE", "PIN-CODE", "First Fund", "inactive");
+      upsertShareClasses([{ projId: "P-ONE", className: "ONE-A", ticker: "PIN-CODE" }]);
+      hold("PIN-CODE");
+      ctx().appDb.update(holdingsTable).set({ catalogClassName: null }).run();
+      seedCatalog("P-TWO", "PIN-CODE", "Second Fund");
+      upsertShareClasses([{ projId: "P-TWO", className: "main", ticker: "PIN-CODE" }]);
+    });
+    expect(run(() => listHoldings("b1")[0].navTicker)).toBe(retiredClassTicker("P-ONE", "ONE-A"));
+  });
+
+  it("a fund-only anchor follows its renamed fund's live code after another fund takes the old one", () => {
+    run(() => {
+      seedCatalog("P-ONE", "PIN-CODE", "First Fund");
+      upsertShareClasses([{ projId: "P-ONE", className: "main", ticker: "PIN-CODE" }]);
+      hold("PIN-CODE");
+      ctx().appDb.update(holdingsTable).set({ catalogClassName: null }).run();
+      upsertShareClasses([{ projId: "P-ONE", className: "main", ticker: "NEW-CODE" }]);
+      seedCatalog("P-TWO", "PIN-CODE", "Second Fund");
+      upsertShareClasses([{ projId: "P-TWO", className: "main", ticker: "PIN-CODE" }]);
+    });
+    const row = run(() => heldRow());
+    if (!row) throw new Error("no holding");
+    expect(run(() => navTickerFor({ ...row, quoteSource: "thai_mutual_fund" }))).toBe("NEW-CODE");
+  });
+
   it("a fund-only anchor with several retired classes falls back to an estimated price", async () => {
     run(() => {
       seedCatalog("P-ONE", "PIN-CODE", "First Fund", "inactive");
