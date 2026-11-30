@@ -9,6 +9,20 @@ import "server-only";
 interface Bucket {
   count: number;
   windowStart: number;
+  windowMs: number;
+}
+
+/**
+ * Sweep expired windows once the map holds this many buckets. Some scopes key
+ * by caller-chosen values (an OAuth grant), so without eviction an attacker
+ * could grow the map without bound; a sweep keeps only live windows.
+ */
+const SWEEP_THRESHOLD = 5_000;
+
+function sweepExpired(map: Map<string, Bucket>, now: number): void {
+  for (const [id, b] of map) {
+    if (now - b.windowStart >= b.windowMs) map.delete(id);
+  }
 }
 
 const globalForRl = globalThis as unknown as {
@@ -44,7 +58,8 @@ export function rateLimit(key: string, cfg: RateLimitConfig): RateLimitResult {
   const existing = map.get(id);
 
   if (!existing || now - existing.windowStart >= cfg.windowMs) {
-    map.set(id, { count: 1, windowStart: now });
+    if (!existing && map.size >= SWEEP_THRESHOLD) sweepExpired(map, now);
+    map.set(id, { count: 1, windowStart: now, windowMs: cfg.windowMs });
     return { ok: true, remaining: cfg.limit - 1, resetMs: cfg.windowMs };
   }
 
@@ -62,6 +77,17 @@ export function rateLimit(key: string, cfg: RateLimitConfig): RateLimitResult {
     remaining: cfg.limit - existing.count,
     resetMs: existing.windowStart + cfg.windowMs - now,
   };
+}
+
+/**
+ * Whether `key` is over its limit right now, WITHOUT counting a request. For
+ * limits that count only some outcomes (e.g. failed sign-ins): check first,
+ * call `rateLimit` only when the outcome should count.
+ */
+export function isRateLimited(key: string, cfg: RateLimitConfig): boolean {
+  const existing = buckets().get(`${cfg.scope}:${key}`);
+  if (!existing || Date.now() - existing.windowStart >= cfg.windowMs) return false;
+  return existing.count >= cfg.limit;
 }
 
 /**
@@ -113,4 +139,34 @@ export const AUTH_RATE_LIMIT: RateLimitConfig = {
   scope: "auth",
   limit: 10,
   windowMs: 60_000, // 10 auth attempts / minute / IP
+};
+
+/**
+ * OAuth token endpoint, keyed by the grant being redeemed (the refresh token or
+ * authorization code) instead of the caller's IP: a hosted MCP client such as
+ * Claude refreshes every user's tokens from one shared range of server
+ * addresses, so a per-IP limit would let users throttle each other.
+ */
+export const OAUTH_TOKEN_RATE_LIMIT: RateLimitConfig = {
+  scope: "oauth-token",
+  limit: 20,
+  windowMs: 60_000,
+};
+
+/**
+ * Per-IP limit on the token endpoints, checked before the process-wide ceiling
+ * so one address can't spend the whole ceiling and lock every user out. High
+ * enough for a hosted client's shared range serving all of this app's users.
+ */
+export const OAUTH_TOKEN_IP_RATE_LIMIT: RateLimitConfig = {
+  scope: "oauth-token-ip",
+  limit: 300,
+  windowMs: 60_000,
+};
+
+/** Process-wide ceiling on token-endpoint calls, whatever key they use. */
+export const OAUTH_TOKEN_GLOBAL_RATE_LIMIT: RateLimitConfig = {
+  scope: "oauth-token-global",
+  limit: 600,
+  windowMs: 60_000,
 };

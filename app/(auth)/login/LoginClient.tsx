@@ -1,38 +1,37 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
-import { BrandMark } from "@/components/BrandMark";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { PasskeyIcon, ProviderIcon } from "@/components/ProviderIcon";
 import { clearDemoSession } from "@/lib/auth/clear-demo";
 import { authClient, signIn, useSession } from "@/lib/auth/client";
+import { oauthContinueUrl, requiresFreshSignIn } from "@/lib/auth/oauth-continue";
 import { oauthErrorMessage } from "@/lib/auth/oauth-errors";
 import { placeholderEmail } from "@/lib/auth/placeholder-email";
+import {
+  BrandLockup,
+  card,
+  consentNote,
+  demoBtn,
+  errBanner,
+  fieldError,
+  footer,
+  ghost,
+  hint,
+  input,
+  legalLink,
+  methodBtn,
+  primary,
+  rule,
+  shell,
+  tagline,
+  textLink,
+} from "../auth-card";
 import { Turnstile } from "./Turnstile";
 // Pull in the marketing tokens (warm `--bg`, `--line`, radii) so the login card
 // sits on the same ground as the landing. Scoped to `.mt-landing-root`, applied
 // on the shell below — see `shell`.
 import "@/components/landing.css";
-
-// Brand lockup — the mark + wordmark, matching the landing header (BrandMark +
-// "Macrotide"). On the main login screen it's a link home (`asLink`); on the
-// mandatory passkey step it's static so a click can't abandon a half-created
-// account.
-function BrandLockup({ asLink }: { asLink: boolean }) {
-  const inner = (
-    <>
-      <BrandMark size={26} />
-      <span style={wordmark}>Macrotide</span>
-    </>
-  );
-  return asLink ? (
-    <a href="/" style={brandLockup} aria-label="Macrotide — home">
-      {inner}
-    </a>
-  ) : (
-    <div style={brandLockup}>{inner}</div>
-  );
-}
 
 type Mode = "intro" | "signup";
 
@@ -60,10 +59,10 @@ function passkeyErrorMessage(e: unknown): string | null {
 }
 
 // useSearchParams requires a Suspense boundary in Next 15 app router.
-export default function LoginClient() {
+export default function LoginClient({ connectingApp = null }: { connectingApp?: string | null }) {
   return (
     <Suspense fallback={null}>
-      <LoginInner />
+      <LoginInner connectingApp={connectingApp} />
     </Suspense>
   );
 }
@@ -72,7 +71,7 @@ export default function LoginClient() {
 // offer, don't nag them again on this device.
 const PASSKEY_PROMPT_DISMISSED = "mt_passkey_prompt_dismissed";
 
-function LoginInner() {
+function LoginInner({ connectingApp }: { connectingApp: string | null }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session } = useSession();
@@ -109,6 +108,21 @@ function LoginInner() {
   // registering a passkey on this device. Detect that here.
   const passkeyPrompt = searchParams.get("passkey") === "prompt";
 
+  // An app connecting to this account (an MCP client's OAuth authorization)
+  // sent the user here to sign in. After sign-in, resume that authorization
+  // (→ consent screen) instead of opening the dashboard.
+  const continueUrl = useMemo(
+    () => oauthContinueUrl(new URLSearchParams(searchParams.toString())),
+    [searchParams],
+  );
+  const isConnecting = continueUrl !== null;
+  // The app asked for a fresh sign-in: an existing session doesn't count, so
+  // don't auto-continue on it; the sign-in handlers continue after signing in.
+  const freshSignIn = useMemo(
+    () => isConnecting && requiresFreshSignIn(new URLSearchParams(searchParams.toString())),
+    [isConnecting, searchParams],
+  );
+
   // A refused OAuth sign-in lands back here as `?error=<code>` (see
   // signInSocial's errorCallbackURL). Surface friendly copy once on mount.
   const oauthErrorCode = searchParams.get("error");
@@ -131,13 +145,14 @@ function LoginInner() {
   // following addPasskey() can run, so a redirect here would preempt the
   // WebAuthn prompt. The active handler does its own redirect once done.
   useEffect(() => {
-    if (session?.user && !passkeyPrompt && !pendingPasskey && !busy) {
+    if (session?.user && !passkeyPrompt && !pendingPasskey && !busy && !freshSignIn) {
       // Drop any stale demo session before bouncing into the dashboard so a
       // returning demo-then-login user doesn't carry the cookie. Best-effort.
       clearDemoSession();
-      router.replace("/");
+      if (continueUrl) window.location.assign(continueUrl);
+      else router.replace("/");
     }
-  }, [session, router, passkeyPrompt, pendingPasskey, busy]);
+  }, [session, router, passkeyPrompt, pendingPasskey, busy, continueUrl, freshSignIn]);
 
   // Post-OAuth passkey offer: show it only when the user has NO passkey yet and
   // hasn't dismissed it before — otherwise it nags on every OAuth sign-in. Skip
@@ -174,7 +189,8 @@ function LoginInner() {
 
   async function continueToApp() {
     await clearDemoSession();
-    router.replace("/");
+    if (continueUrl) window.location.assign(continueUrl);
+    else router.replace("/");
   }
 
   // "Skip for now" on the optional post-OAuth passkey offer: remember the
@@ -194,7 +210,8 @@ function LoginInner() {
     try {
       const result = await signIn.social({
         provider,
-        callbackURL: "/login?passkey=prompt",
+        // Connecting an app: go straight back to its authorization.
+        callbackURL: continueUrl ?? "/login?passkey=prompt",
         // If better-auth refuses the sign-in (e.g. the email already belongs to
         // an account created a different way, so it can't be auto-linked), it
         // redirects here with `?error=<code>` instead of better-auth's bare
@@ -367,7 +384,9 @@ function LoginInner() {
       <div style={card}>
         <BrandLockup asLink={true} />
         <div style={tagline}>
-          {mode === "intro" ? (
+          {mode === "intro" && isConnecting ? (
+            <>Sign in to connect {connectingApp ?? "an app"} to Macrotide.</>
+          ) : mode === "intro" ? (
             <>
               An honest mirror for your index portfolio. Track holdings, watch fees, ask the
               Advisor.
@@ -406,14 +425,19 @@ function LoginInner() {
             >
               Create account
             </button>
-            <div style={rule} />
-            <button type="button" style={demoBtn} onClick={startDemo} disabled={busy}>
-              {demoLoading ? "Loading the demo…" : "Explore the demo"}
-            </button>
-            <div style={hint}>
-              Demo data lives only in your browser session — nothing is saved to a real account. The
-              Advisor is limited to 10 messages in demo mode.
-            </div>
+            {/* A demo session can't connect an app, so it isn't offered here. */}
+            {!isConnecting && (
+              <>
+                <div style={rule} />
+                <button type="button" style={demoBtn} onClick={startDemo} disabled={busy}>
+                  {demoLoading ? "Loading the demo…" : "Explore the demo"}
+                </button>
+                <div style={hint}>
+                  Demo data lives only in your browser session — nothing is saved to a real account.
+                  The Advisor is limited to 10 messages in demo mode.
+                </div>
+              </>
+            )}
           </>
         )}
 
@@ -489,186 +513,3 @@ function LoginInner() {
     </div>
   );
 }
-
-const shell: React.CSSProperties = {
-  minHeight: "100vh",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  padding: "32px 16px",
-  // Warm marketing ground (`--bg`/tokens come from `.mt-landing-root`, applied
-  // on this element) so login feels continuous with the landing.
-  background: "var(--bg)",
-  color: "var(--ink)",
-  fontFamily: "var(--mt-font-sans)",
-  letterSpacing: "-0.012em",
-};
-
-const card: React.CSSProperties = {
-  width: "100%",
-  maxWidth: 380,
-  background: "var(--paper)",
-  border: "1px solid var(--line)",
-  borderRadius: "var(--mt-r-lg)",
-  padding: "32px 24px 24px",
-  boxShadow: "0 24px 48px -28px rgba(20, 20, 18, 0.18)",
-  textAlign: "center",
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "center",
-  gap: 12,
-};
-
-const brandLockup: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 9,
-  marginBottom: 4,
-  color: "var(--ink)",
-  textDecoration: "none",
-};
-
-const wordmark: React.CSSProperties = {
-  fontSize: 22,
-  fontWeight: 600,
-  letterSpacing: "-0.03em",
-};
-
-const tagline: React.CSSProperties = {
-  fontSize: 14,
-  color: "var(--muted)",
-  lineHeight: 1.5,
-  marginBottom: 12,
-};
-
-const baseBtn: React.CSSProperties = {
-  width: "100%",
-  // Match the in-app button geometry (globals.css `.btn`): rounded-rect, not the
-  // landing's pill. The passkey primary stays accent-green (see `primary`); the
-  // other actions use the app's neutral/ghost treatments below.
-  padding: "11px 18px",
-  borderRadius: "var(--r-md)",
-  fontSize: 14,
-  fontWeight: 500,
-  fontFamily: "var(--font-sans)",
-  letterSpacing: "-0.01em",
-  cursor: "pointer",
-  transition: "opacity 0.15s",
-  border: "1px solid transparent",
-};
-
-const primary: React.CSSProperties = {
-  ...baseBtn,
-  background: "var(--accent)",
-  color: "white",
-};
-
-const ghost: React.CSSProperties = {
-  ...baseBtn,
-  background: "transparent",
-  color: "var(--muted)",
-};
-
-// "Continue with …" sign-in buttons: outlined, with the method's icon.
-const methodBtn: React.CSSProperties = {
-  ...baseBtn,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: 9,
-  background: "transparent",
-  color: "var(--ink)",
-  borderColor: "var(--line)",
-};
-
-// "Create account" — a quiet, muted text link under the sign-in buttons (not a
-// button), with a little breathing room above it.
-const textLink: React.CSSProperties = {
-  width: "100%",
-  background: "transparent",
-  border: 0,
-  color: "var(--muted)",
-  fontSize: 13.5,
-  fontWeight: 500,
-  fontFamily: "var(--font-sans)",
-  letterSpacing: "-0.01em",
-  cursor: "pointer",
-  padding: "2px 0",
-  marginTop: 6,
-  textAlign: "center",
-};
-
-// "Explore the demo" — accent-green so the no-commitment entry stands out.
-const demoBtn: React.CSSProperties = {
-  ...baseBtn,
-  background: "transparent",
-  color: "var(--accent)",
-};
-
-// Plain horizontal rule separating the sign-in block from the demo.
-const rule: React.CSSProperties = {
-  width: "100%",
-  height: 1,
-  background: "var(--line)",
-  margin: "6px 0",
-};
-
-const input: React.CSSProperties = {
-  width: "100%",
-  padding: "12px 14px",
-  borderRadius: "var(--mt-r-md)",
-  background: "var(--paper)",
-  border: "1px solid var(--line)",
-  color: "var(--ink)",
-  fontSize: 14,
-  fontFamily: "var(--mt-font-sans)",
-  marginBottom: 8,
-  boxSizing: "border-box",
-};
-
-const fieldError: React.CSSProperties = {
-  width: "100%",
-  fontSize: 12,
-  color: "var(--loss)",
-  textAlign: "left",
-  marginTop: -4,
-  marginBottom: 8,
-};
-const errBanner: React.CSSProperties = {
-  width: "100%",
-  fontSize: 12,
-  background: "rgba(209, 69, 69, 0.08)",
-  color: "var(--loss)",
-  borderRadius: 8,
-  padding: "8px 12px",
-  textAlign: "left",
-};
-
-const consentNote: React.CSSProperties = {
-  fontSize: 12,
-  color: "var(--muted)",
-  lineHeight: 1.5,
-  margin: "8px 0 2px",
-};
-
-const legalLink: React.CSSProperties = {
-  color: "var(--accent)",
-  textDecoration: "underline",
-};
-
-const hint: React.CSSProperties = {
-  fontSize: 12,
-  color: "var(--muted)",
-  lineHeight: 1.5,
-  // Negative margin offsets the card's 12px flex gap so the caption hugs the
-  // demo button it describes (net ~6px).
-  marginTop: -6,
-};
-
-const footer: React.CSSProperties = {
-  marginTop: 20,
-  fontFamily: "var(--mt-font-mono)",
-  fontSize: 11,
-  letterSpacing: "0.04em",
-  color: "var(--muted-2)",
-};

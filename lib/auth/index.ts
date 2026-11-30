@@ -1,8 +1,12 @@
 import "server-only";
+import { cimd } from "@better-auth/cimd";
+import { fetchClientMetadataResource } from "@better-auth/cimd/node";
+import { mcp } from "@better-auth/mcp";
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError } from "better-auth/api";
+import { jwt } from "better-auth/plugins";
 import { and, eq, inArray } from "drizzle-orm";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import { runWithDbContext } from "@/lib/db/context";
@@ -11,6 +15,7 @@ import {
   passkey as passkeyTable,
   user as userTable,
 } from "@/lib/db/schema";
+import { MCP_SCOPES } from "@/lib/mcp/scopes";
 import {
   shouldAdoptOnLink,
   shouldBlockUnlink,
@@ -18,6 +23,7 @@ import {
   UNLINK_LOCKOUT_CODE,
   unlinkLockoutMessage,
 } from "./account-rules";
+import { baseURL, mcpResource, mcpResourceProblem } from "./base-url";
 import { idTokenEmail } from "./id-token";
 import { isPlaceholderEmail, placeholderEmail } from "./placeholder-email";
 import { socialProvidersConfig } from "./providers";
@@ -150,10 +156,6 @@ function rpId(): string | undefined {
   return process.env.AUTH_RP_ID;
 }
 
-function baseURL(): string {
-  return process.env.PUBLIC_APP_URL?.replace(/\/$/, "") ?? "http://localhost:3000";
-}
-
 function origins(): string[] {
   // Always allow the dev origin; production should set PUBLIC_APP_URL.
   const list = ["http://localhost:3000"];
@@ -192,6 +194,11 @@ export const auth = betterAuth({
   database: drizzleAdapter(appDb, { provider: "sqlite" }),
   secret: authSecret(),
   trustedOrigins: origins(),
+  // The JWT plugin's `/token` mints a JWT for any signed-in browser session.
+  // Nothing here uses it, and leaving it on would let a session cookie become a
+  // bearer token, so it is switched off. MCP access tokens come only from the
+  // OAuth flow (`/oauth2/token`).
+  disabledPaths: ["/token"],
   // Email/password is enabled ONLY to bootstrap passkey signup.
   // createAccountWithPasskey() in app/(auth)/login/page.tsx calls
   // authClient.signUp.email() to create the user record and obtain a session,
@@ -326,7 +333,57 @@ export const auth = betterAuth({
       ...(rpId() ? { rpID: rpId() } : {}),
       origin: origins()[origins().length - 1],
     }),
+    ...mcpPlugins(),
   ],
 });
+
+/**
+ * The OAuth authorization server for MCP clients, or nothing when the public
+ * URL can't serve MCP (see `mcpResourceProblem`): then connected apps are off
+ * and the rest of the app runs as usual.
+ */
+function mcpPlugins() {
+  const problem = mcpResourceProblem();
+  if (problem) {
+    console.warn(`[auth] Connected apps (MCP) are off: ${problem}.`);
+    return [];
+  }
+  return [
+    // Signing keys (and the public `/jwks`) for MCP access tokens. No
+    // `set-auth-jwt` header on ordinary requests.
+    jwt({ disableSettingJwtHeader: true }),
+    // OAuth 2.1 authorization server for MCP clients (Claude, Codex, …). Tokens
+    // are audience-bound to the MCP endpoint and verified by app/mcp.
+    // Access tokens are signed JWTs that cannot be revoked, so they live 15
+    // minutes and the MCP route also requires a live consent row per request.
+    // No `openid` scope: this is a plain OAuth server, not an identity provider.
+    mcp({
+      loginPage: "/login",
+      consentPage: "/oauth/consent",
+      resource: mcpResource(),
+      scopes: [...MCP_SCOPES],
+      accessTokenExpiresIn: 15 * 60,
+      // A user signs in and approves; no machine-only client_credentials grant.
+      grantTypes: ["authorization_code", "refresh_token"],
+      // The plugin's own token/revoke limits are per IP, which would throttle a
+      // hosted client (Claude) refreshing every user's tokens from one shared
+      // range. app/api/auth/[...all]/route.ts limits those paths per grant
+      // under a per-IP and a process-wide ceiling instead.
+      rateLimit: { token: false, revoke: false },
+      // Clients arrive only by Client ID Metadata Document. Nobody registers,
+      // edits, lists or deletes clients through the plugin's admin endpoints:
+      // without this hook any signed-in user could create a client with a
+      // borrowed name and their own redirect URI.
+      clientPrivileges: async () => false,
+    }),
+    // Clients register by Client ID Metadata Document: the client_id is an
+    // HTTPS URL the client controls. Open dynamic registration stays off. The
+    // Node fetcher only reaches public addresses and never follows redirects.
+    cimd({
+      fetchClientMetadataResource,
+      metadataProfile: "mcp-2026-07-28",
+    }),
+  ] as const;
+}
 
 export type Auth = typeof auth;

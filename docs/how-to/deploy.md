@@ -78,6 +78,8 @@ chmod 600 .env.local
 Edit `.env.local`. For a subdomain deploy the host-specific keys matter:
 
 ```sh
+# HTTPS is required for connected apps (MCP); on a plain-HTTP address other
+# than localhost they're turned off and everything else still works.
 PUBLIC_APP_URL=https://macrotide.example.com
 # WebAuthn relying-party ID. Defaults to the PUBLIC_APP_URL host, which is what
 # you want — the SUBDOMAIN, never the apex. Setting it to `example.com` would
@@ -788,6 +790,7 @@ For a zero-downtime swap behind Caddy: blue/green with two systemd instances on 
 |---|---|
 | `503` from Caddy | systemd unit isn't running. `journalctl -u macrotide -n 50`. |
 | Passkey "origin mismatch" in browser | `PUBLIC_APP_URL` doesn't match the URL the browser is on. Fix .env.local + restart. |
+| Account has no Connected apps; log says `Connected apps (MCP) are off` | `PUBLIC_APP_URL` isn't HTTPS. MCP OAuth requires it (plain HTTP works only on localhost). Serve the app over HTTPS and set the `https://` URL. |
 | `/api/chat` always replies with "isn't configured yet" | `OPENROUTER_API_KEY` is missing or invalid in `.env.local`. Restart the systemd unit after editing. |
 | Demo dashboard renders but data is wrong | Cookie collision across browsers. Clear `macrotide_demo` cookie, hit `/login` again. |
 | `/api/chat` returns 429 immediately | IP rate limit. The default is 20 RPM; see `lib/api/rate-limit.ts`. |

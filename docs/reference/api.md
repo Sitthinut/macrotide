@@ -13,6 +13,9 @@ or rename a route.
 > based on the `macrotide_demo` cookie. See
 > [architecture § owner vs demo databases](../explanation/architecture.md#owner-vs-demo-databases)
 > and [AGENTS.md § DB routing](../../AGENTS.md#db-routing--read-before-touching-a-route-handler).
+> Bearer-authenticated routes (the broker import token, `/mcp`) are the
+> exception: they resolve the user from the credential and enter that user's
+> owner context directly.
 
 ## Portfolio data
 
@@ -109,7 +112,22 @@ See the [memory feature guide](../explanation/memory.md) for the model behind th
 
 | Route | Methods | Purpose |
 |---|---|---|
-| `/api/auth/[...all]` | (better-auth) | All better-auth endpoints (sign-in, sign-up, passkey, OAuth callbacks); IP-rate-limited via `AUTH_RATE_LIMIT` |
+| `/api/auth/[...all]` | (better-auth) | All better-auth endpoints (sign-in, sign-up, passkey, OAuth callbacks) plus the OAuth authorization server for MCP clients (`/oauth2/authorize`, `/oauth2/token`, `/oauth2/consent`, `/oauth2/revoke`, `/jwks`); POSTs are IP-rate-limited via `AUTH_RATE_LIMIT`, except `/oauth2/token` and `/oauth2/revoke`, which get a per-IP limit of 300/minute (`OAUTH_TOKEN_IP_RATE_LIMIT`), a process-wide ceiling, and a per-grant limit keyed by the token being redeemed (`OAUTH_TOKEN_RATE_LIMIT`), since hosted clients call from shared server addresses; the OAuth plugin's own per-IP limits on those two paths are off. The JWT plugin's session-to-token `/token` route is disabled |
 | `/api/auth-config` | GET | Which auth methods are enabled (drives the `/login` UI; exposes the public Turnstile site key) |
 | `/api/account/usage` | GET | Per-user token usage against the daily budget |
 | `/api/demo` | POST, DELETE | Start / end a demo session (sets / clears the `macrotide_demo` cookie) |
+
+## Connected apps (MCP)
+
+The MCP endpoint and the Account → Connected apps screen. How a client connects, what the tools return and the security model: [mcp.md](./mcp.md).
+
+| Route | Methods | Purpose |
+|---|---|---|
+| `/mcp` | POST | MCP endpoint for the user's own agents (Streamable HTTP, stateless, JSON responses; serves the 2026-07-28 protocol and 2025-era clients). Authenticated only by `Authorization: Bearer` — an OAuth access token from macrotide's authorization server (audience-bound to this URL, 15-minute lifetime, and refused unless the user's consent for that client is still live) or an API key (`mtk_…`); never by the session cookie. No credential → 401 with an RFC 9728 `WWW-Authenticate` pointer to the resource metadata; a token without `macrotide:read` → 403 `insufficient_scope`; revoked, expired or unknown → 401 `invalid_token`. Rate-limited to 120 calls a minute per user (`MCP_RATE_LIMIT`), and an IP whose presented credentials fail 30 times in a minute gets 429 (`MCP_AUTH_FAILURE_LIMIT`); 404 when `AUTH_DISABLED=1`. GET and DELETE answer 405 |
+| `/api/connected-apps` | GET, DELETE | GET lists the caller's connected apps (OAuth grants: client id, self-declared name, identity host, scopes, connected date), live API keys (name, first characters, scopes, created / last used / expiry dates; never the key) and the latest three changes apps made (app name, summary, time, undone time). DELETE `{ clientId }` disconnects an app: deletes its consent and every token it holds, so its next MCP call fails (404 `not_found` when it isn't connected). 403 `account_required` in a demo session or under `AUTH_DISABLED` |
+| `/api/connected-apps/keys` | POST | Create an API key: `{ name, expiresInDays?, access? }` (name up to 60 characters; expiry 1–3650 days or none; `access` `"read"` (default) or `"write"`, which adds `macrotide:write`). Returns 201 with the plaintext key, shown only in this response (only its SHA-256 is stored); 409 `too_many_keys` past 20 live keys; 400 `validation_failed`; 403 `account_required` as above |
+| `/api/connected-apps/changes` | GET | Changes connected apps made (kept 180 days), newest first, 50 per page: `?before=<nextBefore>` for the next page (`nextBefore` is null on the last), `?client=<clientId>` for one app; the first page also returns `clients` (the apps that made changes) for the filter. 403 `account_required` in a demo session or under `AUTH_DISABLED` |
+| `/api/connected-apps/changes/[id]/undo` | POST | Undo one change a connected app made: deletes the journal entry, restores the plan's previous text, or deletes the transaction batch, only if it's still exactly as the change left it (409 `changed_since` otherwise, changing nothing); 409 `already_undone`; 404 when the change isn't the caller's |
+| `/api/connected-apps/keys/[id]` | DELETE | Revoke one of the caller's API keys (effective on its next request); 404 when the caller has no live key with that id |
+
+The OAuth discovery documents live outside `/api`: `/.well-known/oauth-protected-resource` (and the path-inserted `/.well-known/oauth-protected-resource/mcp`) and `/.well-known/oauth-authorization-server` (and `/.well-known/oauth-authorization-server/api/auth`). The consent screen is the page `/oauth/consent`.

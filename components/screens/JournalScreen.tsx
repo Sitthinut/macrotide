@@ -712,6 +712,7 @@ const NOTE_SOURCE_LABEL: Record<string, string> = {
   user_tool: "CHAT",
   advisor_tool: "ADVISOR",
   manual: "NOTE",
+  connected_app: "APP",
 };
 const noteSourceLabel = (s: string) => NOTE_SOURCE_LABEL[s] ?? s.toUpperCase();
 
