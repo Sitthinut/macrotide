@@ -195,6 +195,10 @@ export function rebuildHoldingsForBucket(bucketId: string): void {
       // anchors — like a Thai class with no ISIN).
       const usFigi = p.quoteSource === "market" ? getUsSecurityFigi(p.ticker) : null;
       if (prev) {
+        // Never re-bind an anchored row to a DIFFERENT fund: when its class gave
+        // up the code and another fund now owns it (a recycled fixed-term code, a
+        // re-registration), the ticker match names that stranger, not this holding.
+        const rebind = sc && (!prev.catalogProjId || prev.catalogProjId === sc.projId) ? sc : null;
         // Refresh only the ledger-carried identity; leave metadata untouched. No
         // position columns to write — units/avgCost are folded on read.
         tx.update(holdings)
@@ -208,11 +212,11 @@ export function rebuildHoldingsForBucket(bucketId: string): void {
             acquiredOn: prev.acquiredOn ?? p.acquiredOn,
             // Only (re)bind when the current ticker resolves; never wipe a renamed
             // fund's anchor with the now-stale ticker's miss.
-            ...(sc
+            ...(rebind
               ? {
-                  catalogProjId: sc.projId,
-                  catalogClassName: sc.className,
-                  catalogIsin: sc.isin,
+                  catalogProjId: rebind.projId,
+                  catalogClassName: rebind.className,
+                  catalogIsin: rebind.isin,
                 }
               : {}),
             ...(usFigi ? { catalogFigi: usFigi } : {}),

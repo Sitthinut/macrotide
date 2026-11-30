@@ -253,13 +253,16 @@ export function listHeldShareClassTickers(): ShareClassTicker[] {
   // upper-cased ticker match. Then ONE batched query per partition.
   const anchorPairs = new Map<string, string>();
   const projIds = new Set<string>();
-  const tickerKeys = new Set<string>();
+  // Unanchored rows take whichever class owns their code now.
+  const unanchoredKeys = new Set<string>();
+  // Codes reached through a retired anchor → the proj_id that must own them now.
+  const successorOf = new Map<string, Set<string>>();
   for (const h of held) {
     if (h.projId && h.className) {
       anchorPairs.set(`${h.projId} ${h.className}`, h.ticker);
       projIds.add(h.projId);
     } else if (h.ticker.trim()) {
-      tickerKeys.add(tickerKey(h.ticker));
+      unanchoredKeys.add(tickerKey(h.ticker));
     }
   }
   const out = new Map<string, ShareClassTicker>();
@@ -272,17 +275,26 @@ export function listHeldShareClassTickers(): ShareClassTicker[] {
       .all()) {
       const heldTicker = anchorPairs.get(`${r.projId} ${r.className}`);
       if (heldTicker === undefined) continue;
-      // The anchored class gave up its code to a successor (NULL ticker). Don't
-      // drop the holding from the pre-warm — fall through to the ticker pass on
-      // the code the user actually holds, which the successor now owns, so its
-      // NAV keeps updating across the handover.
+      // The anchored class gave up its code (NULL ticker). Fall through to the
+      // ticker pass on the code the user actually holds, but accept its new owner
+      // only when it is the SAME fund (a single-class fund going multi-class), so
+      // the NAV keeps updating across that handover. A different fund owning the
+      // code (a recycled fixed-term code, a re-registration under a new proj_id)
+      // is not this holding's fund; warming it would price the holding as that
+      // stranger, so the ticker pass drops it.
       if (r.ticker === null) {
-        if (heldTicker.trim()) tickerKeys.add(tickerKey(heldTicker));
+        if (heldTicker.trim()) {
+          const k = tickerKey(heldTicker);
+          const owners = successorOf.get(k) ?? new Set<string>();
+          owners.add(r.projId);
+          successorOf.set(k, owners);
+        }
         continue;
       }
       out.set(r.ticker, { ...r, ticker: r.ticker });
     }
   }
+  const tickerKeys = new Set([...unanchoredKeys, ...successorOf.keys()]);
   if (tickerKeys.size > 0) {
     for (const r of liveTickers(
       db
@@ -291,8 +303,10 @@ export function listHeldShareClassTickers(): ShareClassTicker[] {
         .innerJoin(fundCatalog, eq(fundShareClasses.projId, fundCatalog.projId))
         .where(inArray(sql`upper(${fundShareClasses.ticker})`, [...tickerKeys]))
         .all(),
-    ))
-      out.set(r.ticker, r);
+    )) {
+      const k = tickerKey(r.ticker);
+      if (unanchoredKeys.has(k) || successorOf.get(k)?.has(r.projId)) out.set(r.ticker, r);
+    }
   }
   return [...out.values()];
 }
