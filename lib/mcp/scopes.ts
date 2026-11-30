@@ -13,11 +13,10 @@ export const MCP_SCOPES = ["offline_access", MCP_READ_SCOPE, MCP_WRITE_SCOPE] as
 
 /** Plain-language description of each scope for the consent screen and Settings. */
 export const SCOPE_LABELS: Record<string, string> = {
-  [MCP_READ_SCOPE]: "Read your portfolios, performance, plan and journal, and search funds",
-  [MCP_WRITE_SCOPE]:
-    "Add journal entries, add to your plan and record transactions (you can undo each change in Account → Connected apps)",
-  offline_access: "Stay connected without asking you to sign in again",
+  [MCP_READ_SCOPE]: "Read your portfolios, plan, journal and fund data",
+  [MCP_WRITE_SCOPE]: "Add journal entries, plan lines and transactions (each can be undone)",
+  offline_access: "Stay connected until you disconnect it",
 };
 
 /** Path of the MCP endpoint, relative to the app's public URL. */
-export const MCP_PATH = "/api/mcp";
+export const MCP_PATH = "/mcp";

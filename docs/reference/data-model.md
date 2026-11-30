@@ -177,7 +177,7 @@ The OAuth authorization server for MCP clients adds `jwks` (signing keys),
 grant to a client; the MCP route requires a live row on every request),
 `oauthRefreshToken`, `oauthAccessToken` (opaque tokens only; JWT access tokens
 are never stored) and `oauthClientAssertion`, with the plugins' model names.
-Array and JSON fields are stored as JSON text. `mcp_app_key` holds app keys:
+Array and JSON fields are stored as JSON text. `mcp_app_key` holds API keys:
 `user_id`, `name`, `key_hash` (SHA-256, unique), `start` (first characters for
 display), `scopes`, `created_at`, `last_used_at`, `expires_at`, `revoked_at`.
 `mcp_change` logs every change a connected app makes: `user_id`, `client_id`,

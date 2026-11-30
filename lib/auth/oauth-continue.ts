@@ -53,3 +53,20 @@ export function oauthContinueUrl(params: URLSearchParams): string | null {
   }
   return `${AUTHORIZE_PATH}?${next.toString()}`;
 }
+
+/** True for a loopback host (with or without a port): a native app on this computer. */
+export function isLoopbackHost(host: string | null | undefined): boolean {
+  return Boolean(host && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host));
+}
+
+/**
+ * How the sign-in screen names a connecting app: its own name, else the host
+ * of its identity URL. The consent screen shows that host on its own line,
+ * since it's the part an app can't fake.
+ */
+export function connectingAppLabel(
+  name: string | null | undefined,
+  host: string | null,
+): string | null {
+  return name || host;
+}

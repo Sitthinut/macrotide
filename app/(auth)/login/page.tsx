@@ -1,6 +1,15 @@
+import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
-import { oauthContinueUrl, requiresFreshSignIn } from "@/lib/auth/oauth-continue";
+import {
+  connectingAppLabel,
+  isOAuthAuthorizeQuery,
+  oauthContinueUrl,
+  requiresFreshSignIn,
+} from "@/lib/auth/oauth-continue";
 import { getSessionUser, isAuthRequired } from "@/lib/auth/session";
+import { appDb } from "@/lib/db/client";
+import { oauthClient } from "@/lib/db/schema";
+import { hostOf } from "@/lib/mcp/connected-apps";
 import LoginClient from "./LoginClient";
 
 // Server-side guard: a signed-in user hitting /login is bounced to the app
@@ -31,5 +40,21 @@ export default async function LoginPage({
       if (!requiresFreshSignIn(query)) redirect(oauthContinueUrl(query) ?? "/");
     }
   }
-  return <LoginClient />;
+  // Name the app that's connecting, by its own name and the host it can't fake.
+  let connectingApp: string | null = null;
+  const q = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    for (const v of Array.isArray(value) ? value : value === undefined ? [] : [value])
+      q.append(key, v);
+  }
+  const clientId = q.get("client_id");
+  if (clientId && isOAuthAuthorizeQuery(q)) {
+    const client = appDb
+      .select({ name: oauthClient.name })
+      .from(oauthClient)
+      .where(eq(oauthClient.clientId, clientId))
+      .get();
+    connectingApp = connectingAppLabel(client?.name, hostOf(clientId));
+  }
+  return <LoginClient connectingApp={connectingApp} />;
 }

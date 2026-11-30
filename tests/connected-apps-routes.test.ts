@@ -3,12 +3,14 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as undo } from "@/app/api/connected-apps/changes/[id]/undo/route";
+import { GET as listChangesRoute } from "@/app/api/connected-apps/changes/route";
 import { DELETE as deleteKey } from "@/app/api/connected-apps/keys/[id]/route";
 import { POST as createKey } from "@/app/api/connected-apps/keys/route";
 import { DELETE as disconnect, GET as list } from "@/app/api/connected-apps/route";
+import { mcpResource } from "@/lib/auth/base-url";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import type { DbContext } from "@/lib/db/context";
-import { oauthClient, oauthConsent, user as userTable } from "@/lib/db/schema";
+import { mcpChange, oauthClient, oauthConsent, user as userTable } from "@/lib/db/schema";
 import { createAppKey, listAppKeys } from "@/lib/mcp/app-keys";
 
 const h = vi.hoisted(() => ({ ctx: null as DbContext | null }));
@@ -142,6 +144,105 @@ describe("connected apps", () => {
   });
 });
 
+describe("changes route", () => {
+  function seedChanges(userId: string, n: number, clientId = "key:k1", label = "API key: One") {
+    const base = Date.now() - n * 60_000;
+    for (let i = 0; i < n; i++) {
+      appDb
+        .insert(mcpChange)
+        .values({
+          id: randomUUID(),
+          userId,
+          clientId,
+          clientLabel: label,
+          tool: "add_journal_entry",
+          summary: `change ${i}`,
+          undo: { kind: "journal", entry: { id: i } },
+          createdAt: new Date(base + i * 60_000),
+          undoneAt: null,
+        })
+        .run();
+    }
+  }
+  const get = (qs = "") =>
+    listChangesRoute(new Request(`http://localhost/api/connected-apps/changes${qs}`));
+
+  it("pages newest first, 50 at a time, with the apps for the filter", async () => {
+    seedChanges(alice, 52);
+    seedChanges(alice, 3, "key:k2", "API key: Two");
+    seedChanges(bob, 4);
+    actAs(alice);
+    const first = (await (await get()).json()) as {
+      changes: { summary: string; clientId: string }[];
+      nextBefore: string | null;
+      clients: { clientId: string }[];
+    };
+    expect(first.changes).toHaveLength(50);
+    expect(first.nextBefore).toBeTruthy();
+    expect(first.clients.map((c) => c.clientId).sort()).toEqual(["key:k1", "key:k2"]);
+    const second = (await (
+      await get(`?before=${encodeURIComponent(first.nextBefore ?? "")}`)
+    ).json()) as {
+      changes: unknown[];
+      nextBefore: string | null;
+    };
+    expect(second.changes).toHaveLength(5);
+    expect(second.nextBefore).toBeNull();
+    const onlyTwo = (await (await get("?client=key%3Ak2")).json()) as {
+      changes: { clientId: string }[];
+    };
+    expect(onlyTwo.changes).toHaveLength(3);
+    expect(onlyTwo.changes.every((c) => c.clientId === "key:k2")).toBe(true);
+  });
+
+  it("doesn't skip changes that share a millisecond at a page boundary", async () => {
+    const at = new Date();
+    for (let i = 0; i < 53; i++) {
+      appDb
+        .insert(mcpChange)
+        .values({
+          id: randomUUID(),
+          userId: alice,
+          clientId: "key:same",
+          clientLabel: "API key: Same",
+          tool: "add_journal_entry",
+          summary: `same ${i}`,
+          undo: { kind: "journal", entry: { id: i } },
+          createdAt: at,
+          undoneAt: null,
+        })
+        .run();
+    }
+    actAs(alice);
+    const first = (await (await get()).json()) as { changes: { id: string }[]; nextBefore: string };
+    const second = (await (
+      await get(`?before=${encodeURIComponent(first.nextBefore)}`)
+    ).json()) as {
+      changes: { id: string }[];
+    };
+    const ids = new Set([...first.changes, ...second.changes].map((c) => c.id));
+    expect(ids.size).toBe(53);
+  });
+
+  it("gives the canonical connector address", async () => {
+    actAs(alice);
+    const body = (await (await list()).json()) as { address: string };
+    expect(body.address).toBe(mcpResource());
+  });
+
+  it("shows the latest three on the Connected apps summary", async () => {
+    seedChanges(alice, 5);
+    actAs(alice);
+    const body = (await (await list()).json()) as { recentChanges: unknown[] };
+    expect(body.recentChanges).toHaveLength(3);
+  });
+
+  it("refuses a demo session", async () => {
+    actAs(null, true);
+    expect((await get()).status).toBe(403);
+  });
+});
+
 describe("undo route", () => {
   it("answers 404 for a change that isn't the caller's", async () => {
     actAs(alice);
@@ -152,7 +253,7 @@ describe("undo route", () => {
   });
 });
 
-describe("app keys", () => {
+describe("API keys", () => {
   it("creates a key, returns it once and lists it without the secret", async () => {
     actAs(alice);
     const res = await createKey(json({ name: "Server agent", expiresInDays: 30 }));

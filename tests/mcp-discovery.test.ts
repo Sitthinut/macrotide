@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { GET as authServerPathInserted } from "@/app/.well-known/oauth-authorization-server/api/auth/route";
 import { GET as authServerRoot } from "@/app/.well-known/oauth-authorization-server/route";
-import { GET as resourcePathInserted } from "@/app/.well-known/oauth-protected-resource/api/mcp/route";
+import { GET as resourcePathInserted } from "@/app/.well-known/oauth-protected-resource/mcp/route";
 import { GET as resourceRoot } from "@/app/.well-known/oauth-protected-resource/route";
 import { baseURL, mcpResource } from "@/lib/auth/base-url";
 import { MCP_READ_SCOPE } from "@/lib/mcp/scopes";
@@ -15,7 +15,7 @@ const origin = baseURL();
 describe("protected resource metadata", () => {
   it.each([
     ["root", resourceRoot, "/.well-known/oauth-protected-resource"],
-    ["path-inserted", resourcePathInserted, "/.well-known/oauth-protected-resource/api/mcp"],
+    ["path-inserted", resourcePathInserted, "/.well-known/oauth-protected-resource/mcp"],
   ])("%s form names the MCP endpoint and macrotide's issuer", async (_label, GET, path) => {
     const res = await GET(new Request(`${origin}${path}`));
     expect(res.status).toBe(200);

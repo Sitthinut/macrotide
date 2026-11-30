@@ -10,6 +10,7 @@ describe("mcpResourceProblem", () => {
     "http://localhost:3000/mcp",
     "http://127.0.0.1:3000/mcp",
     "http://[::1]:3000/mcp",
+    "http://127.1.2.3:3000/mcp",
   ])("accepts %s", (url) => {
     expect(mcpResourceProblem(url)).toBeNull();
   });
@@ -17,6 +18,7 @@ describe("mcpResourceProblem", () => {
   it.each([
     ["http://192.168.1.10:3000/mcp", /HTTPS/],
     ["http://macrotide.lan/mcp", /HTTPS/],
+    ["http://127.example.com/mcp", /HTTPS/],
     ["https://user:pw@macrotide.example/mcp", /credentials/],
     ["https://macrotide.example/mcp?x=1", /query/],
     ["not a url", /absolute/],
@@ -46,7 +48,21 @@ describe("with a plain-HTTP LAN address", () => {
     );
     expect(metadata.status).toBe(404);
 
-    const { POST } = await import("@/app/api/mcp/route");
+    // The app's own metadata routes (root and path-inserted forms) say the same.
+    const { GET: rootMetadata } = await import(
+      "@/app/.well-known/oauth-authorization-server/route"
+    );
+    const { GET: issuerMetadata } = await import(
+      "@/app/.well-known/oauth-authorization-server/api/auth/route"
+    );
+    for (const get of [rootMetadata, issuerMetadata]) {
+      const res = await get(
+        new Request("http://192.168.1.10:3000/.well-known/oauth-authorization-server"),
+      );
+      expect(res.status).toBe(404);
+    }
+
+    const { POST } = await import("@/app/mcp/route");
     const res = await POST(
       new Request("http://192.168.1.10:3000/mcp", {
         method: "POST",

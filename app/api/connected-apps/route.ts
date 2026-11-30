@@ -2,13 +2,13 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { accountUser } from "@/lib/api/account-user";
 import { withDb } from "@/lib/api/with-db";
-import { mcpEnabled } from "@/lib/auth/base-url";
+import { mcpEnabled, mcpResource } from "@/lib/auth/base-url";
 import { listAppKeys } from "@/lib/mcp/app-keys";
 import { listChanges } from "@/lib/mcp/changes";
 import { listConnectedApps, revokeConnectedApp } from "@/lib/mcp/connected-apps";
 
 // Settings → Connected apps: the apps (MCP clients) a signed-in user has
-// granted access, and their app keys. Owner accounts only; a demo session or
+// granted access, and their API keys. Owner accounts only; a demo session or
 // single-owner dev mode has no account to connect. 404 `mcp_unavailable` when
 // this instance's public URL can't serve MCP (not HTTPS), so the UI hides it.
 export const dynamic = "force-dynamic";
@@ -21,7 +21,10 @@ export async function GET() {
     return NextResponse.json({
       apps: listConnectedApps(userId),
       keys: listAppKeys(userId),
-      changes: listChanges(userId),
+      recentChanges: listChanges(userId, { limit: 3 }).changes,
+      // The canonical connector address (tokens are bound to it), not whatever
+      // hostname this page happens to be open on.
+      address: mcpResource(),
     });
   });
 }

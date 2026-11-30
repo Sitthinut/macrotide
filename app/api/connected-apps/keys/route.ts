@@ -5,7 +5,7 @@ import { withDb } from "@/lib/api/with-db";
 import { mcpEnabled } from "@/lib/auth/base-url";
 import { APP_KEY_NAME_MAX, createAppKey, listAppKeys } from "@/lib/mcp/app-keys";
 
-// Create an app key: a bearer key for an MCP client that can't sign in through
+// Create an API key: a bearer key for an MCP client that can't sign in through
 // a browser. The plaintext key is in this response only.
 export const dynamic = "force-dynamic";
 

@@ -28,10 +28,10 @@ vi.mock("@better-auth/cimd/node", () => ({
 }));
 
 const { GET: authGet, POST: authPost } = await import("@/app/api/auth/[...all]/route");
-const { POST: mcpPost } = await import("@/app/api/mcp/route");
+const { POST: mcpPost } = await import("@/app/mcp/route");
 const { revokeConnectedApp } = await import("@/lib/mcp/connected-apps");
 const { baseURL, mcpResource } = await import("@/lib/auth/base-url");
-const { MCP_READ_SCOPE } = await import("@/lib/mcp/scopes");
+const { MCP_READ_SCOPE, MCP_WRITE_SCOPE } = await import("@/lib/mcp/scopes");
 
 const origin = baseURL();
 let cookie = "";
@@ -123,7 +123,7 @@ describe("OAuth flow for an MCP client", () => {
       response_type: "code",
       client_id: CLIENT_ID,
       redirect_uri: REDIRECT,
-      scope: `offline_access ${MCP_READ_SCOPE}`,
+      scope: `offline_access ${MCP_READ_SCOPE} ${MCP_WRITE_SCOPE}`,
       state: "s1",
       code_challenge: challenge,
       code_challenge_method: "S256",
@@ -167,6 +167,7 @@ describe("OAuth flow for an MCP client", () => {
     expect(exchanged.status).toBe(200);
     const tok = (await exchanged.json()) as Record<string, string | number>;
     expect(tok.expires_in).toBe(900);
+    expect(String(tok.scope).split(" ")).not.toContain(MCP_WRITE_SCOPE);
     const claims = JSON.parse(
       Buffer.from(String(tok.access_token).split(".")[1], "base64url").toString(),
     ) as Record<string, unknown>;

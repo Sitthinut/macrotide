@@ -8,7 +8,7 @@ import "server-only";
 // overwrite their later edit. Undo runs in the user's owner DB context, so the
 // queries' per-user scoping still applies.
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, gt, isNull, lt } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
 import { getAppDb } from "@/lib/db/context";
 import { listBuckets } from "@/lib/db/queries/buckets";
 import { deleteJournalEntry, getJournalEntry, type JournalEntry } from "@/lib/db/queries/journal";
@@ -151,9 +151,36 @@ function pruneOldChanges(now = Date.now()): void {
   getAppDb().delete(mcpChange).where(lt(mcpChange.createdAt, cutoff)).run();
 }
 
-/** The user's most recent changes by connected apps, newest first. */
-export function listChanges(userId: string, limit = 200): ChangeSummary[] {
-  return getAppDb()
+export interface ChangePage {
+  changes: ChangeSummary[];
+  /** Pass as `before` to get the next (older) page; null when there are no more. */
+  nextBefore: string | null;
+}
+
+/**
+ * The user's changes by connected apps, newest first, a page at a time.
+ * `before` is the `nextBefore` of the previous page (an ISO time; the page
+ * holds changes strictly older than it); `clientId` narrows to one app.
+ */
+export function listChanges(
+  userId: string,
+  opts: { limit?: number; before?: string | null; clientId?: string | null } = {},
+): ChangePage {
+  const limit = Math.min(Math.max(opts.limit ?? 50, 1), 100);
+  const where = [eq(mcpChange.userId, userId)];
+  // Cursor = "<ISO time>|<id>" of the previous page's last row, so rows that
+  // share a millisecond aren't skipped at a page boundary.
+  if (opts.before) {
+    const [iso, lastId] = opts.before.split("|");
+    const t = new Date(iso);
+    if (!Number.isNaN(t.getTime())) {
+      const older = lt(mcpChange.createdAt, t);
+      const tie = lastId ? and(eq(mcpChange.createdAt, t), lt(mcpChange.id, lastId)) : undefined;
+      where.push(tie ? (or(older, tie) ?? older) : older);
+    }
+  }
+  if (opts.clientId) where.push(eq(mcpChange.clientId, opts.clientId));
+  const rows = getAppDb()
     .select({
       id: mcpChange.id,
       clientId: mcpChange.clientId,
@@ -164,11 +191,32 @@ export function listChanges(userId: string, limit = 200): ChangeSummary[] {
       undoneAt: mcpChange.undoneAt,
     })
     .from(mcpChange)
-    .where(eq(mcpChange.userId, userId))
-    .orderBy(desc(mcpChange.createdAt))
-    .limit(limit)
+    .where(and(...where))
+    .orderBy(desc(mcpChange.createdAt), desc(mcpChange.id))
+    .limit(limit + 1)
     .all()
     .map((r) => ({ ...r, undoneAt: r.undoneAt ?? null }));
+  const changes = rows.slice(0, limit);
+  const last = changes[changes.length - 1];
+  return {
+    changes,
+    nextBefore: rows.length > limit && last ? `${last.createdAt.toISOString()}|${last.id}` : null,
+  };
+}
+
+/** The apps that have made changes for this user, most recent first, for the filter. */
+export function listChangeClients(userId: string): { clientId: string; clientLabel: string }[] {
+  const lastAt = sql<number>`max(${mcpChange.createdAt})`;
+  return getAppDb()
+    .select({
+      clientId: mcpChange.clientId,
+      clientLabel: sql<string>`max(${mcpChange.clientLabel})`,
+    })
+    .from(mcpChange)
+    .where(eq(mcpChange.userId, userId))
+    .groupBy(mcpChange.clientId)
+    .orderBy(desc(lastAt))
+    .all();
 }
 
 const CHANGED_SINCE: Record<UndoSpec["kind"], string> = {

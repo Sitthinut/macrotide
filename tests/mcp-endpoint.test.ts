@@ -1,10 +1,10 @@
-// End-to-end tests for the MCP endpoint (POST /api/mcp) through the real
+// End-to-end tests for the MCP endpoint (POST /mcp) through the real
 // better-auth instance and the official MCP client: who can call it, and that a
 // caller only ever sees their own data.
 import { randomUUID } from "node:crypto";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { POST } from "@/app/api/mcp/route";
+import { POST } from "@/app/mcp/route";
 import { auth } from "@/lib/auth";
 import { mcpResource } from "@/lib/auth/base-url";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
@@ -234,14 +234,14 @@ describe("MCP endpoint: who may call it", () => {
     expect(res.status).toBe(403);
   });
 
-  it("accepts a live app key and rejects it after revocation", async () => {
+  it("accepts a live API key and rejects it after revocation", async () => {
     const { key, summary } = createAppKey({ userId: userA, name: "Server agent" });
     expect((await POST(mcpRequest({ authorization: `Bearer ${key}` }))).status).toBe(200);
     expect(revokeAppKey(userA, summary.id)).toBe(true);
     expect((await POST(mcpRequest({ authorization: `Bearer ${key}` }))).status).toBe(401);
   });
 
-  it("rejects an expired app key and an unknown one", async () => {
+  it("rejects an expired API key and an unknown one", async () => {
     const { key } = createAppKey({
       userId: userA,
       name: "Short-lived",
@@ -306,7 +306,7 @@ describe.each<Era>(["legacy", "modern"])("MCP endpoint over the %s protocol", (e
     await client.close();
   });
 
-  it("an app key for user B reads only B's data", async () => {
+  it("an API key for user B reads only B's data", async () => {
     const { key } = createAppKey({ userId: userB, name: "Bob's agent" });
     const client = await connect(key, era);
     const journal = textOf(await client.callTool({ name: "read_journal", arguments: {} }));

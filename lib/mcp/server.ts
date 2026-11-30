@@ -26,9 +26,9 @@ import { registerWriteTools } from "./write-tools";
 /** Who is calling and what they may do, resolved by the MCP route's auth gate. */
 export interface McpPrincipal {
   userId: string;
-  /** OAuth client id, or `key:<id>` for an app key. */
+  /** OAuth client id, or `key:<id>` for an API key. */
   clientId: string;
-  /** The app's name for the change log (client name, or "App key: <name>"). */
+  /** The app's name for the change log (client name, or "API key: <name>"). */
   clientLabel: string;
   scopes: ReadonlySet<string>;
 }

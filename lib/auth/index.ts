@@ -353,7 +353,7 @@ function mcpPlugins() {
     // `set-auth-jwt` header on ordinary requests.
     jwt({ disableSettingJwtHeader: true }),
     // OAuth 2.1 authorization server for MCP clients (Claude, Codex, …). Tokens
-    // are audience-bound to the MCP endpoint and verified by app/api/mcp.
+    // are audience-bound to the MCP endpoint and verified by app/mcp.
     // Access tokens are signed JWTs that cannot be revoked, so they live 15
     // minutes and the MCP route also requires a live consent row per request.
     // No `openid` scope: this is a plain OAuth server, not an identity provider.

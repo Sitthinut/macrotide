@@ -1,5 +1,5 @@
 import "server-only";
-// App keys: bearer keys a user creates in Settings for MCP clients that cannot
+// API keys: bearer keys a user creates in Settings for MCP clients that cannot
 // run a browser sign-in. Only a SHA-256 hash is stored, so a key is shown once
 // at creation and can't be recovered. Keys live in the owner app.db (auth
 // infrastructure, like the better-auth tables), so these functions use the
@@ -11,7 +11,7 @@ import { appDb } from "@/lib/db/client";
 import { mcpAppKey, user as userTable } from "@/lib/db/schema";
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./scopes";
 
-/** Every app key starts with this, so the MCP route can tell keys from OAuth tokens. */
+/** Every API key starts with this, so the MCP route can tell keys from OAuth tokens. */
 export const APP_KEY_PREFIX = "mtk_";
 
 export const APP_KEY_NAME_MAX = 60;

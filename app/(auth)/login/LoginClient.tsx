@@ -59,10 +59,10 @@ function passkeyErrorMessage(e: unknown): string | null {
 }
 
 // useSearchParams requires a Suspense boundary in Next 15 app router.
-export default function LoginClient() {
+export default function LoginClient({ connectingApp = null }: { connectingApp?: string | null }) {
   return (
     <Suspense fallback={null}>
-      <LoginInner />
+      <LoginInner connectingApp={connectingApp} />
     </Suspense>
   );
 }
@@ -71,7 +71,7 @@ export default function LoginClient() {
 // offer, don't nag them again on this device.
 const PASSKEY_PROMPT_DISMISSED = "mt_passkey_prompt_dismissed";
 
-function LoginInner() {
+function LoginInner({ connectingApp }: { connectingApp: string | null }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session } = useSession();
@@ -115,12 +115,12 @@ function LoginInner() {
     () => oauthContinueUrl(new URLSearchParams(searchParams.toString())),
     [searchParams],
   );
-  const connectingApp = continueUrl !== null;
+  const isConnecting = continueUrl !== null;
   // The app asked for a fresh sign-in: an existing session doesn't count, so
   // don't auto-continue on it; the sign-in handlers continue after signing in.
   const freshSignIn = useMemo(
-    () => connectingApp && requiresFreshSignIn(new URLSearchParams(searchParams.toString())),
-    [connectingApp, searchParams],
+    () => isConnecting && requiresFreshSignIn(new URLSearchParams(searchParams.toString())),
+    [isConnecting, searchParams],
   );
 
   // A refused OAuth sign-in lands back here as `?error=<code>` (see
@@ -384,8 +384,8 @@ function LoginInner() {
       <div style={card}>
         <BrandLockup asLink={true} />
         <div style={tagline}>
-          {mode === "intro" && connectingApp ? (
-            <>Sign in to connect an app to your Macrotide account.</>
+          {mode === "intro" && isConnecting ? (
+            <>Sign in to connect {connectingApp ?? "an app"} to Macrotide.</>
           ) : mode === "intro" ? (
             <>
               An honest mirror for your index portfolio. Track holdings, watch fees, ask the
@@ -426,7 +426,7 @@ function LoginInner() {
               Create account
             </button>
             {/* A demo session can't connect an app, so it isn't offered here. */}
-            {!connectingApp && (
+            {!isConnecting && (
               <>
                 <div style={rule} />
                 <button type="button" style={demoBtn} onClick={startDemo} disabled={busy}>

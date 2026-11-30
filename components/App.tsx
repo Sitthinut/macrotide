@@ -18,8 +18,10 @@ import { type PortfolioFormValues, PortfolioSheet } from "@/components/Portfolio
 import { RecordSheet } from "@/components/RecordSheet";
 import { AccountScreen } from "@/components/screens/AccountScreen";
 import { AdminScreen } from "@/components/screens/AdminScreen";
+import { AppChangesScreen } from "@/components/screens/AppChangesScreen";
 import { ChatScreen, type SeedPrompt } from "@/components/screens/ChatScreen";
 import { ConnectBrokerScreen } from "@/components/screens/ConnectBrokerScreen";
+import { ConnectedAppsScreen } from "@/components/screens/ConnectedAppsScreen";
 import { HistoryScreen } from "@/components/screens/HistoryScreen";
 import { JournalScreen, type JournalTab } from "@/components/screens/JournalScreen";
 import { MarketsScreen } from "@/components/screens/MarketsScreen";
@@ -74,7 +76,9 @@ type Screen =
   | "settings"
   | "account"
   | "admin"
-  | "connect";
+  | "connect"
+  | "connected-apps"
+  | "app-changes";
 
 // Map the app shell's `screen` onto the small vocabulary the Advisor suggestion
 // layer understands, so dock chat chips reflect the screen behind them. Screens
@@ -930,8 +934,15 @@ export function App({ isDemo }: { isDemo: boolean }) {
           onBack={goBack}
           initialError={linkError}
           onInitialErrorShown={clearLinkError}
+          onOpenConnectedApps={() => navigate("connected-apps")}
         />
       );
+    }
+    if (screen === "connected-apps") {
+      return <ConnectedAppsScreen onBack={goBack} onOpenChanges={() => navigate("app-changes")} />;
+    }
+    if (screen === "app-changes") {
+      return <AppChangesScreen onBack={goBack} />;
     }
     if (screen === "admin") {
       // Defense in depth: even if a non-owner reaches this branch, the API
@@ -1011,7 +1022,12 @@ export function App({ isDemo }: { isDemo: boolean }) {
   // ===== MOBILE SHELL (unchanged behavior from original) =====
   const mobileShell = (() => {
     const hideNav =
-      screen === "settings" || screen === "models" || screen === "account" || screen === "admin";
+      screen === "settings" ||
+      screen === "models" ||
+      screen === "account" ||
+      screen === "admin" ||
+      screen === "connected-apps" ||
+      screen === "app-changes";
     return (
       <div className="app-root">
         <div className="app-frame" data-screen-label={screen}>

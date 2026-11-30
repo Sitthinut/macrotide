@@ -3,7 +3,7 @@ import { accountUser } from "@/lib/api/account-user";
 import { withDb } from "@/lib/api/with-db";
 import { revokeAppKey } from "@/lib/mcp/app-keys";
 
-// Revoke one of the caller's app keys. Takes effect on the key's next request.
+// Revoke one of the caller's API keys. Takes effect on the key's next request.
 export const dynamic = "force-dynamic";
 
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {

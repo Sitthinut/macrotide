@@ -19,9 +19,9 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   apps can read your portfolio, performance, plan and journal, and search funds,
   after you sign in and approve them on a consent screen. Each app sees only
   your data. Account → Connected apps lists what's connected, disconnects an app
-  at once, and creates app keys for apps that can't sign in through a browser.
+  at once, and creates API keys for apps that can't sign in through a browser.
 - **Connected apps can add to your data, and you can undo it.** If you tick
-  "Also allow changes" when connecting (or create a key that can change data),
+  "Also let it make changes" when connecting (or create a key that can change data),
   an app can add journal entries, plan lines and transactions. Every change is
   listed under Account → Connected apps with an Undo button, which leaves alone
   anything you've edited since. An app that repeats the same change by mistake

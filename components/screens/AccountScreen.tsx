@@ -12,7 +12,7 @@ import { LINK_ERROR_CALLBACK_URL } from "@/lib/auth/oauth-errors";
 import { isPlaceholderEmail } from "@/lib/auth/placeholder-email";
 import { useResource } from "@/lib/fetchers/swr";
 import { fmtTokens } from "@/lib/format";
-import { ConnectedApps } from "./ConnectedApps";
+import { CONNECTED_APPS_KEY, type ConnectedAppsData } from "./ConnectedAppsScreen";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -33,6 +33,8 @@ export interface AccountScreenProps {
   initialError?: string | null;
   /** Called once the screen has taken `initialError`, so it isn't shown again. */
   onInitialErrorShown?: () => void;
+  /** Open Account → Connected apps. */
+  onOpenConnectedApps?: () => void;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -59,7 +61,27 @@ export function AccountScreen({
   onBack,
   initialError = null,
   onInitialErrorShown,
+  onOpenConnectedApps,
 }: AccountScreenProps) {
+  // Connected apps summary for the row that opens that screen (accounts only).
+  const { data: connected, error: connectedError } = useResource<ConnectedAppsData>(
+    isDemo ? null : CONNECTED_APPS_KEY,
+  );
+  // 403: no account (single-owner dev mode); 404: connected apps are off on
+  // this instance (its public URL isn't HTTPS).
+  const connectedStatus = (connectedError as { status?: number } | undefined)?.status;
+  const noAccount = connectedStatus === 403 || connectedStatus === 404;
+  const connectedSummary = (() => {
+    const empty = "Let Claude, Codex or another app use your data";
+    if (!connected) return empty;
+    const apps = connected.apps.length;
+    const keys = connected.keys.length;
+    const parts = [
+      apps ? `${apps} app${apps === 1 ? "" : "s"}` : null,
+      keys ? `${keys} API key${keys === 1 ? "" : "s"}` : null,
+    ].filter(Boolean);
+    return parts.length ? parts.join(" · ") : empty;
+  })();
   // Session (name + email)
   const session = authClient.useSession();
   // Passkeys (reactive — refetches after add/delete)
@@ -766,8 +788,54 @@ export function AccountScreen({
         </div>
       </div>
 
-      {/* ── Connected apps (MCP clients and app keys); accounts only ── */}
-      {!isDemo && <ConnectedApps />}
+      {/* ── Connected apps (MCP clients and API keys); accounts only ── */}
+      {!isDemo && !noAccount && onOpenConnectedApps && (
+        <div className="section">
+          <div className="section-header">
+            <h3>Connected apps</h3>
+          </div>
+          <button
+            type="button"
+            className="card"
+            onClick={onOpenConnectedApps}
+            style={{
+              width: "100%",
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              padding: "12px 14px",
+              cursor: "pointer",
+              textAlign: "left",
+              fontFamily: "var(--font-sans)",
+              color: "var(--ink)",
+            }}
+          >
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ display: "block", fontSize: 13, fontWeight: 500 }}>
+                Apps and API keys
+              </span>
+              <span
+                style={{ display: "block", marginTop: 2, fontSize: 11.5, color: "var(--muted)" }}
+              >
+                {connectedSummary}
+              </span>
+            </span>
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="var(--muted)"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <path d="M9 18l6-6-6-6" />
+            </svg>
+          </button>
+        </div>
+      )}
 
       {/* ── Today's usage ── */}
       <div className="section">

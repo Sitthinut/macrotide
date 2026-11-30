@@ -876,7 +876,7 @@ export const oauthClientAssertion = sqliteTable("oauthClientAssertion", {
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
 });
 
-// App keys: long-lived bearer keys a user creates in Settings for MCP clients
+// API keys: long-lived bearer keys a user creates in Settings for MCP clients
 // that cannot run a browser sign-in (a server-side agent, a scheduled job).
 // Only the SHA-256 of the key is stored; `start` keeps its first characters so
 // the user can tell keys apart. Revoking sets `revokedAt`.
@@ -909,7 +909,7 @@ export const mcpChange = sqliteTable(
     userId: text("user_id")
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
-    /** OAuth client id, or `key:<id>` for an app key. */
+    /** OAuth client id, or `key:<id>` for an API key. */
     clientId: text("client_id").notNull(),
     /** The app's name when the change was made (clients and keys can go away). */
     clientLabel: text("client_label").notNull(),

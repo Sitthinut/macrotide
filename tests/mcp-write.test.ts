@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { POST } from "@/app/api/mcp/route";
+import { POST } from "@/app/mcp/route";
 import { auth } from "@/lib/auth";
 import { mcpResource } from "@/lib/auth/base-url";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
@@ -164,7 +164,7 @@ describe("who gets the write tools", () => {
     await client.close();
   });
 
-  it("an app key gets write tools only when created with write access", async () => {
+  it("an API key gets write tools only when created with write access", async () => {
     const readKey = createAppKey({ userId: alice, name: "read" }).key;
     const writeKey = createAppKey({ userId: alice, name: "write", write: true }).key;
     const r = await connect(readKey);
@@ -189,13 +189,13 @@ describe("journal writes", () => {
     expect(asUser(alice, () => getJournalEntry(id))?.title).toBe("Rebalance");
     expect(asUser(bob, () => getJournalEntry(id))).toBeUndefined();
 
-    const changes = asUser(alice, () => listChanges(alice));
+    const changes = asUser(alice, () => listChanges(alice).changes);
     expect(changes[0]).toMatchObject({
       id: changeId,
       clientLabel: "Write Test App",
       tool: "add_journal_entry",
     });
-    expect(asUser(bob, () => listChanges(bob))).toHaveLength(0);
+    expect(asUser(bob, () => listChanges(bob).changes)).toHaveLength(0);
 
     expect(asUser(bob, () => undoChange(bob, changeId))).toMatchObject({
       ok: false,
@@ -408,7 +408,7 @@ describe("retried writes", () => {
     expect(again.isError).toBeFalsy();
     expect(text(again)).toContain("Nothing was added again");
     expect(data(again)).toEqual({ changeId: data(first).changeId, duplicate: true });
-    expect(asUser(alice, () => listChanges(alice, 10))).toHaveLength(1);
+    expect(asUser(alice, () => listChanges(alice, { limit: 10 }).changes)).toHaveLength(1);
     await client.close();
   });
 

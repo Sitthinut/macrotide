@@ -7,8 +7,8 @@ supports remote MCP servers with OAuth), signs in with their own account, and
 the client can call the tools below on that account's data only. How to connect
 a client: [how-to/connect-an-app.md](../how-to/connect-an-app.md).
 
-Code: [`lib/mcp/`](../../lib/mcp) (server, auth gate, app keys, connected apps),
-[`app/api/mcp/route.ts`](../../app/api/mcp/route.ts), the auth server config in
+Code: [`lib/mcp/`](../../lib/mcp) (server, auth gate, API keys, connected apps),
+[`app/mcp/route.ts`](../../app/mcp/route.ts), the auth server config in
 [`lib/auth/index.ts`](../../lib/auth/index.ts), the consent page under
 [`app/(auth)/oauth/consent/`](<../../app/(auth)/oauth/consent>).
 
@@ -16,10 +16,10 @@ Code: [`lib/mcp/`](../../lib/mcp) (server, auth gate, app keys, connected apps),
 
 | | |
 |---|---|
-| URL | `<PUBLIC_APP_URL>/api/mcp` |
+| URL | `<PUBLIC_APP_URL>/mcp` |
 | Transport | Streamable HTTP, `POST` only, stateless (no sessions), JSON responses |
 | Protocol | 2026-07-28, and 2025-era clients through the SDK's stateless fallback |
-| Auth | `Authorization: Bearer <token>`: an OAuth access token or an app key |
+| Auth | `Authorization: Bearer <token>`: an OAuth access token or an API key |
 | Rate limit | 120 calls a minute per user (all of their clients and keys together); 30 failed credentials a minute per IP |
 
 `GET` and `DELETE` answer 405. With `AUTH_DISABLED=1` the endpoint answers 404:
@@ -33,7 +33,7 @@ Macrotide is its own OAuth 2.1 authorization server (better-auth's `jwt` and
 
 | Discovery document | Path |
 |---|---|
-| Protected resource metadata (RFC 9728) | `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/api/mcp` |
+| Protected resource metadata (RFC 9728) | `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp` |
 | Authorization server metadata (RFC 8414) | `/.well-known/oauth-authorization-server` and `/.well-known/oauth-authorization-server/api/auth` |
 
 - **Client registration:** Client ID Metadata Documents only (`@better-auth/cimd`,
@@ -53,7 +53,7 @@ Macrotide is its own OAuth 2.1 authorization server (better-auth's `jwt` and
 - **Scopes:** `macrotide:read` (the read tools), `macrotide:write` (the write
   tools) and `offline_access` (a refresh token). No `openid`: macrotide is not an
   identity provider. The 401 challenge names read and write, so clients ask for
-  both; the consent screen grants write only if the user ticks "Also allow
+  both; the consent screen grants write only if the user ticks "Also let it make
   changes".
 - **Sign-in:** the authorize endpoint sends a signed-out user to `/login`, which
   shows a "connect an app" variant and, after sign-in (passkey, Google, or a new
@@ -71,12 +71,12 @@ Macrotide is its own OAuth 2.1 authorization server (better-auth's `jwt` and
 
 1. A bearer credential. The session cookie is never read here.
 2. For an OAuth token: a valid signature from macrotide's keys, issuer, audience
-   (`/api/mcp`), expiry, an `azp` claim, and the `macrotide:read` scope.
+   (`/mcp`), expiry, an `azp` claim, and the `macrotide:read` scope.
 3. A **live grant**: the user still exists, the client isn't disabled, and the
    user's consent row for that client exists. The token's scopes are cut to what
    the consent still grants. Signed tokens can't be revoked on their own, so this
    check is what makes Disconnect take effect on the next call.
-4. For an app key: a matching hash, not revoked, not expired, its user exists.
+4. For an API key: a matching hash, not revoked, not expired, its user exists.
 
 The resolved user id is never null; tools run in that user's owner DB context,
 so the query layer's per-user scoping applies. Demo sessions have no account and
@@ -85,11 +85,11 @@ can't reach the endpoint.
 | Response | When |
 |---|---|
 | 401 + `WWW-Authenticate: Bearer resource_metadata="…"` | No credential |
-| 401 `invalid_token` | Bad, expired or revoked token; unknown, revoked or expired app key; grant disconnected |
+| 401 `invalid_token` | Bad, expired or revoked token; unknown, revoked or expired API key; grant disconnected |
 | 403 `insufficient_scope` | Token or key lacks `macrotide:read` |
 | 429 + `Retry-After` | Over the per-user rate limit |
 
-### App keys
+### API keys
 
 For clients with no browser to sign in (a server-side agent, a scheduled job). A
 user creates one in **Account → Connected apps** with a name and an optional
@@ -157,8 +157,11 @@ generic "nothing was saved" message and is logged server-side.
 
 Each write and its `mcp_change` row are saved in one DB transaction
 ([`lib/mcp/changes.ts`](../../lib/mcp/changes.ts)): which app, which tool, a
-plain summary, and what's needed to reverse it. Account → Connected apps lists
-the latest 200 with **Undo**; changes older than 180 days are deleted. Undo is exact or refused: it deletes the journal
+plain summary, and what's needed to reverse it. Account → Connected apps shows
+the latest three, and **View all** opens Changes by apps: every change from the
+last 180 days, grouped by day, filterable by app, 50 at a time with Load more,
+each with **Undo** (an undone change shows "reverted"). Changes older than 180
+days are deleted. Undo is exact or refused: it deletes the journal
 entry, restores the plan's previous text or deletes the transaction batch only
 if what the change wrote is still exactly as it left it. If the user (or a
 later change) edited it since (for a journal entry, pinning or archiving it

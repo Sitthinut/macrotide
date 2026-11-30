@@ -1,18 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { isLoopbackHost } from "@/lib/auth/oauth-continue";
 import { MCP_WRITE_SCOPE } from "@/lib/mcp/scopes";
-import {
-  BrandLockup,
-  card,
-  errBanner,
-  footer,
-  ghost,
-  hint,
-  primary,
-  shell,
-  tagline,
-} from "../../auth-card";
+import { BrandLockup, card, errBanner, footer, ghost, primary, shell } from "../../auth-card";
 import "@/components/landing.css";
 
 interface Props {
@@ -78,39 +69,81 @@ export default function ConsentClient({
   }
 
   const label = appName ?? appHost ?? "An app";
-  // The heading always carries the identity host: the name is the client's own
-  // claim, the host is the part it can't fake.
-  const heading = appName && appHost ? `${appName} (${appHost})` : label;
+  // A loopback redirect (Claude Code, Codex on this computer) says nothing useful.
+  const showReturn = Boolean(returnHost) && !isLoopbackHost(returnHost);
+  const readScopes = scopes.filter((s) => s.scope !== MCP_WRITE_SCOPE);
+
+  async function notYou() {
+    setBusy(true);
+    await fetch("/api/auth/sign-out", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    }).catch(() => {});
+    // Signed out, this page sends the browser to sign-in with the same request.
+    window.location.reload();
+  }
+
+  const text: React.CSSProperties = { fontSize: 13, color: "var(--ink-soft)", lineHeight: 1.5 };
 
   return (
     <div className="mt-landing-root" style={shell}>
-      <div style={card}>
+      <div style={{ ...card, gap: 14 }}>
         <BrandLockup asLink={false} />
-        <div style={{ ...tagline, fontWeight: 600, color: "var(--ink)" }}>
-          Connect {heading} to your account?
-        </div>
-        {known ? (
-          <div style={{ ...hint, textAlign: "left", width: "100%" }}>
-            <div>
-              <strong>{label}</strong> wants to:
+        <div style={{ width: "100%" }}>
+          <div style={{ fontSize: 16, fontWeight: 600, color: "var(--ink)", lineHeight: 1.35 }}>
+            Connect {label} to Macrotide?
+          </div>
+          {/* The host is the part an app can't fake, so it sits with the app's name. */}
+          {appHost && appName && (
+            <div style={{ marginTop: 4, fontSize: 12, color: "var(--muted)" }}>
+              from{" "}
+              <span style={{ fontFamily: "var(--mt-font-mono)", color: "var(--ink)" }}>
+                {appHost}
+              </span>
             </div>
-            <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
-              {scopes.length === 0 && <li>Read your Macrotide data</li>}
-              {scopes
-                .filter((s) => s.scope !== MCP_WRITE_SCOPE)
-                .map((s) => (
-                  <li key={s.scope}>{s.label}</li>
-                ))}
+          )}
+          <div style={{ marginTop: 10, fontSize: 12, color: "var(--muted)" }}>
+            Signed in as {userName} ·{" "}
+            <button
+              type="button"
+              onClick={notYou}
+              disabled={busy}
+              style={{
+                background: "none",
+                border: 0,
+                padding: 0,
+                color: "var(--muted)",
+                textDecoration: "underline",
+                cursor: "pointer",
+                font: "inherit",
+              }}
+            >
+              Not you?
+            </button>
+          </div>
+        </div>
+
+        {known ? (
+          <div style={{ width: "100%", textAlign: "left" }}>
+            <div style={{ ...text, fontWeight: 500, color: "var(--ink)" }}>It can</div>
+            <ul style={{ ...text, margin: "4px 0 0", paddingLeft: 18 }}>
+              {readScopes.length === 0 && <li>Read your Macrotide data</li>}
+              {readScopes.map((s) => (
+                <li key={s.scope}>{s.label}</li>
+              ))}
             </ul>
             {asksWrite && (
               <label
                 style={{
                   display: "flex",
-                  gap: 8,
+                  gap: 10,
                   alignItems: "flex-start",
-                  marginTop: 10,
+                  marginTop: 12,
+                  padding: "10px 12px",
+                  border: "1px solid var(--line)",
+                  borderRadius: "var(--r-md)",
                   cursor: "pointer",
-                  color: "var(--ink)",
                 }}
               >
                 <input
@@ -119,36 +152,43 @@ export default function ConsentClient({
                   onChange={(e) => setAllowWrite(e.target.checked)}
                   style={{ marginTop: 3 }}
                 />
-                <span>
-                  Also allow changes: add journal entries, add to your plan and record transactions.
-                  Each change can be undone in Account → Connected apps.
+                <span style={text}>
+                  <span style={{ display: "block", fontWeight: 500, color: "var(--ink)" }}>
+                    Also let it make changes
+                  </span>
+                  Add journal entries, plan lines and transactions. You can undo each one.
                 </span>
               </label>
             )}
-            <div style={{ marginTop: 10 }}>Signed in as {userName}.</div>
-            {returnHost && <div>You'll return to {returnHost} afterwards.</div>}
           </div>
         ) : (
           <div style={errBanner}>This request names an app that isn't registered.</div>
         )}
-        <button
-          type="button"
-          style={primary}
-          onClick={() => answer(true)}
-          // Nothing left to grant (the app asked only to make changes and the
-          // box is unticked): an empty scope would mean "everything asked for".
-          disabled={busy || !known || (scopes.length > 0 && granted.length === 0)}
-        >
-          {busy ? "Connecting…" : "Allow"}
-        </button>
-        <button type="button" style={ghost} onClick={() => answer(false)} disabled={busy}>
-          Cancel
-        </button>
-        {error && <div style={errBanner}>{error}</div>}
-        <div style={{ ...hint, textAlign: "left" }}>
-          Only allow this if you just started connecting this app yourself. Anything it reads is
-          shared with that app. You can disconnect it at any time in Account → Connected apps.
+
+        {known && (
+          <div style={{ width: "100%", textAlign: "left", fontSize: 12, color: "var(--muted)" }}>
+            What it reads is shared with {label}. Only allow this if you just started connecting
+            from it.
+            {showReturn ? ` You'll return to ${returnHost}.` : ""}
+          </div>
+        )}
+
+        <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: 4 }}>
+          <button
+            type="button"
+            style={primary}
+            onClick={() => answer(true)}
+            // Nothing left to grant (the app asked only to make changes and the
+            // box is unticked): an empty scope would mean "everything asked for".
+            disabled={busy || !known || (scopes.length > 0 && granted.length === 0)}
+          >
+            {busy ? "Connecting…" : "Allow"}
+          </button>
+          <button type="button" style={ghost} onClick={() => answer(false)} disabled={busy}>
+            Cancel
+          </button>
         </div>
+        {error && <div style={errBanner}>{error}</div>}
         <div style={footer}>Open source · Self-hosted</div>
       </div>
     </div>

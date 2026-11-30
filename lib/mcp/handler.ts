@@ -8,7 +8,7 @@ import "server-only";
 //     verifies its signature, issuer, audience, expiry and scope; this module
 //     then requires a live consent row for (user, client), because a signed
 //     token can't be revoked any other way before it expires.
-//   - an app key (`mtk_…`) the user created in Settings, for clients with no
+//   - an API key (`mtk_…`) the user created in Settings, for clients with no
 //     browser.
 // Nothing else authenticates here. In particular the browser session cookie is
 // never read, so a web page can't make a signed-in browser call these tools.
@@ -181,11 +181,11 @@ async function authenticateAndServe(req: Request): Promise<Response> {
   const bearer = bearerOf(req);
   if (bearer?.startsWith(APP_KEY_PREFIX)) {
     const key = resolveAppKey(bearer);
-    if (!key) return invalidToken("This app key is unknown, revoked or expired.");
+    if (!key) return invalidToken("This API key is unknown, revoked or expired.");
     return serveForPrincipal(req, {
       userId: key.userId,
       clientId: `key:${key.keyId}`,
-      clientLabel: `App key: ${key.name}`,
+      clientLabel: `API key: ${key.name}`,
       scopes: new Set(key.scopes),
     });
   }
