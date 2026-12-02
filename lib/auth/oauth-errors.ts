@@ -1,3 +1,5 @@
+import { OTHER_ACCOUNT_CODE } from "./confirming";
+
 /**
  * Map a better-auth OAuth `?error=<code>` redirect to friendly copy. The codes
  * come from the OAuth callback when a social sign-in can't complete, e.g.
@@ -15,6 +17,8 @@ export function oauthErrorMessage(code: string | null): string | null {
     case "unable_to_link_account":
     case "email_does_not_match":
       return "We couldn't sign you in with that provider. If you already have an account, sign in with your original method, then link this provider from Account settings.";
+    case OTHER_ACCOUNT_CODE:
+      return "That Google account belongs to a different Macrotide account, so nothing was changed. Sign in with the one you were using.";
     default:
       return "Sign-in didn't complete. Please try again.";
   }

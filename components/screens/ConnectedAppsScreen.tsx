@@ -6,6 +6,8 @@
 // full change history is its own screen (AppChangesScreen).
 import { useState } from "react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useConfirmIdentity } from "@/components/ConfirmIdentity";
+import { needsConfirming } from "@/lib/auth/fresh-session";
 import { useResource } from "@/lib/fetchers/swr";
 import { accessOf, type McpAccess } from "@/lib/mcp/scopes";
 
@@ -110,7 +112,8 @@ export async function callJson(url: string, init: RequestInit): Promise<Record<s
   });
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
-    throw new Error(typeof body.message === "string" ? body.message : "Something went wrong.");
+    const message = typeof body.message === "string" ? body.message : "Something went wrong.";
+    throw Object.assign(new Error(message), { code: body.code });
   }
   return body;
 }
@@ -345,6 +348,9 @@ export function ConnectedAppsScreen({
     codex: `codex mcp add macrotide --url ${address} --bearer-token-env-var ${KEY_ENV_VAR}`,
   };
 
+  // Asked for when the server wants a more recent sign-in.
+  const identity = useConfirmIdentity(() => "/?open=connected-apps");
+
   async function copy(text: string, what: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -375,8 +381,8 @@ export function ConnectedAppsScreen({
     });
   }
 
-  async function createKey(e: React.FormEvent) {
-    e.preventDefault();
+  async function createKey(e?: React.FormEvent) {
+    e?.preventDefault();
     if (!keyName.trim()) {
       setError("Give the key a name, such as the app that will use it.");
       return;
@@ -400,6 +406,7 @@ export function ConnectedAppsScreen({
       setKeyAccess("read");
       await mutate();
     } catch (err) {
+      if (needsConfirming(err)) return identity.ask(() => createKey());
       setError(err instanceof Error ? err.message : "Couldn't create the key.");
     } finally {
       setBusy(false);
@@ -784,6 +791,7 @@ export function ConnectedAppsScreen({
         }}
         onCancel={() => setConfirm(null)}
       />
+      {identity.dialog}
     </div>
   );
 }

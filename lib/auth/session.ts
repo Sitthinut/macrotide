@@ -2,6 +2,7 @@ import "server-only";
 import { headers } from "next/headers";
 import { noteRequestUser } from "@/lib/request-info";
 import { auth } from ".";
+import { isFresh } from "./fresh-session";
 
 export type SessionUser = {
   id: string;
@@ -29,6 +30,16 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     };
   } catch {
     return null;
+  }
+}
+
+/** Whether the current request's user signed in recently (lib/auth/fresh-session.ts). */
+export async function hasFreshSession(): Promise<boolean> {
+  try {
+    const result = await auth.api.getSession({ headers: await headers() });
+    return result ? isFresh(result.session.createdAt) : false;
+  } catch {
+    return false;
   }
 }
 

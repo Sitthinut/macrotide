@@ -82,8 +82,11 @@ connect it again.
 ## Disconnect
 
 **Account → Connected apps → Disconnect** (or **Revoke** for a key). The app
-loses access on its next request. **Sign out everywhere** signs out browsers
-only; it doesn't disconnect apps.
+loses access on its next request. **Sign out everywhere** disconnects every app,
+revokes every key and stops broker sync, along with signing out your browsers.
+
+Connecting an app or creating a key asks you to confirm with your passkey or
+Google if you signed in more than a day ago.
 
 ## Troubleshooting
 

@@ -1,6 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useConfirmIdentity } from "@/components/ConfirmIdentity";
+import { confirmedAsSomeoneElse } from "@/lib/auth/confirming";
+import { needsConfirming } from "@/lib/auth/fresh-session";
 import { isLoopbackHost } from "@/lib/auth/oauth-continue";
 import { MCP_EDIT_SCOPE, MCP_WRITE_SCOPE } from "@/lib/mcp/scopes";
 import { BrandLockup, card, errBanner, footer, ghost, primary, shell } from "../../auth-card";
@@ -26,9 +29,20 @@ interface Props {
   returnHost: string | null;
   /** What the app asks for, with plain-language descriptions. */
   scopes: { scope: string; label: string }[];
+  userId: string;
   userName: string;
   /** False when the request names no registered app. */
   known: boolean;
+}
+
+/** Signed out, this page sends the browser to sign-in with the same request. */
+async function signOutHere() {
+  await fetch("/api/auth/sign-out", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  }).catch(() => {});
+  window.location.reload();
 }
 
 export default function ConsentClient({
@@ -36,6 +50,7 @@ export default function ConsentClient({
   appHost,
   returnHost,
   scopes,
+  userId,
   userName,
   known,
 }: Props) {
@@ -52,6 +67,18 @@ export default function ConsentClient({
       (s.scope !== MCP_WRITE_SCOPE || allowWrite) &&
       (s.scope !== MCP_EDIT_SCOPE || (asksEdit && allowWrite && allowEdit)),
   );
+
+  // Asked for when the server wants a more recent sign-in; Google comes back to this
+  // same request.
+  const identity = useConfirmIdentity(() => window.location.pathname + window.location.search);
+  // Back from Google as another account: sign that one out, which asks who to
+  // connect the app as.
+  const [wrongAccount, setWrongAccount] = useState(false);
+  useEffect(() => {
+    if (!confirmedAsSomeoneElse(userId)) return;
+    setWrongAccount(true);
+    void signOutHere();
+  }, [userId]);
 
   async function answer(accept: boolean) {
     setBusy(true);
@@ -73,7 +100,13 @@ export default function ConsentClient({
       const data = (await res.json().catch(() => null)) as {
         url?: string;
         message?: string;
+        code?: string;
       } | null;
+      if (needsConfirming(data)) {
+        setBusy(false);
+        identity.ask(() => answer(true));
+        return;
+      }
       if (!res.ok || !data?.url) {
         throw new Error(
           data?.message ?? "This request has expired. Start connecting again from the app.",
@@ -95,13 +128,7 @@ export default function ConsentClient({
 
   async function notYou() {
     setBusy(true);
-    await fetch("/api/auth/sign-out", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "{}",
-    }).catch(() => {});
-    // Signed out, this page sends the browser to sign-in with the same request.
-    window.location.reload();
+    await signOutHere();
   }
 
   const text: React.CSSProperties = { fontSize: 13, color: "var(--ink-soft)", lineHeight: 1.5 };
@@ -217,7 +244,7 @@ export default function ConsentClient({
             onClick={() => answer(true)}
             // Nothing left to grant (the app asked only to make changes and the
             // box is unticked): an empty scope would mean "everything asked for".
-            disabled={busy || !known || (scopes.length > 0 && granted.length === 0)}
+            disabled={busy || wrongAccount || !known || (scopes.length > 0 && granted.length === 0)}
           >
             {busy ? "Connecting…" : "Allow"}
           </button>
@@ -228,6 +255,7 @@ export default function ConsentClient({
         {error && <div style={errBanner}>{error}</div>}
         <div style={footer}>Open source · Self-hosted</div>
       </div>
+      {identity.dialog}
     </div>
   );
 }

@@ -29,6 +29,11 @@ function keyFor(userId: string | null): string {
   return `${PREFIX}${userId ?? "owner"}`;
 }
 
+/** The settings key that holds a user's token, for code that ends all of it. */
+export function brokerTokenSettingKey(userId: string): string {
+  return keyFor(userId);
+}
+
 /** The current user's token, or null if none has been minted yet. */
 export function getBrokerImportToken(): string | null {
   return getSetting<string>(keyFor(getUserId())) ?? null;

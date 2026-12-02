@@ -1271,6 +1271,16 @@ textarea.sheet-input {
     width: 100%;
   }
 }
+/* `modal-footer--stack-end`: the same for a footer whose actions all sit in the end
+   slot. Full-width rows with the main action on top and Cancel last. */
+@media (max-width: 480px) {
+  .modal-footer--stack-end .modal-footer-end {
+    flex: 1;
+    flex-direction: column-reverse;
+    align-items: stretch;
+    margin-left: 0;
+  }
+}
 /* Appear-on-scroll separator: a soft upward shadow + a hairline top highlight
    (echoing the floating-pill treatment, e.g. .bottom-nav) once the body's
    bottom sentinel scrolls out of view. No hairline divider, no backdrop-filter. */

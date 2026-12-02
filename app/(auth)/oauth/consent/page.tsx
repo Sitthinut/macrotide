@@ -56,6 +56,7 @@ export default async function ConsentPage({
       appHost={hostOf(clientId)}
       returnHost={hostOf(params.get("redirect_uri"))}
       scopes={scopes}
+      userId={user.id}
       userName={user.name}
       known={Boolean(client)}
     />
