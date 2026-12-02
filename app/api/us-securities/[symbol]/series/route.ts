@@ -11,6 +11,7 @@
 
 import { NextResponse } from "next/server";
 import { withDb } from "@/lib/api/with-db";
+import { getUsSecurity } from "@/lib/db/queries/us-securities";
 import { getCachedSeries } from "@/lib/market/cache";
 import type { SeriesRange } from "@/lib/market/providers/types";
 
@@ -31,6 +32,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ symbol: 
   const range = parseRange(new URL(req.url).searchParams.get("range"));
 
   return withDb(async () => {
+    // Only catalogued symbols: anything else would spend the shared provider
+    // quotas and leave rows in the cache for a made-up ticker.
+    if (!getUsSecurity(symbol)) return NextResponse.json({ series: [], asOf: null });
     try {
       const cached = await getCachedSeries("market", symbol, range);
       return NextResponse.json({

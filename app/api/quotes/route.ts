@@ -22,17 +22,15 @@ interface QuoteResult {
  *
  * Without `refresh=1`, returns the raw cached fund_quotes rows for the
  * matching keys (read-only, no network calls).
- * With `refresh=1`, dispatches each ref through its provider, populates
- * the cache, and returns normalized post-fetch state.
- * With `refresh=1&mine=1`, derives the refs from the caller's holdings
- * server-side — the client can fire this in parallel with its holdings
- * fetch instead of waterfalling refs through it.
+ * With `refresh=1`, refreshes the caller's own holdings through their providers,
+ * populates the cache, and returns normalized post-fetch state. The refs are
+ * derived server-side: a caller-supplied symbol never reaches a provider, whose
+ * small free quotas every user shares. (`mine=1` is accepted and implied.)
  */
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const refsParam = url.searchParams.get("refs");
   const refresh = url.searchParams.get("refresh") === "1";
-  const mine = url.searchParams.get("mine") === "1";
 
   const refs = refsParam
     ? refsParam
@@ -48,12 +46,8 @@ export async function GET(req: Request) {
     return withDb(() => NextResponse.json(listFundQuotes(keys.length ? keys : undefined)));
   }
 
-  if (refs.length === 0 && !mine) {
-    return NextResponse.json({ error: "refs query parameter required" }, { status: 400 });
-  }
-
   return withDb(async () => {
-    const targets = mine ? listHeldQuoteRefs() : refs;
+    const targets = listHeldQuoteRefs();
     const results = await Promise.allSettled(
       targets.map(async (ref): Promise<QuoteResult> => {
         const cached = await getCachedSeries(ref.source, ref.ticker, "6mo", "1d");
