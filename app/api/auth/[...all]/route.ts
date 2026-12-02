@@ -4,6 +4,8 @@ import {
   AUTH_RATE_LIMIT,
   clientIp,
   globalRateLimit,
+  OAUTH_AUTHORIZE_GLOBAL_RATE_LIMIT,
+  OAUTH_AUTHORIZE_RATE_LIMIT,
   OAUTH_TOKEN_GLOBAL_RATE_LIMIT,
   OAUTH_TOKEN_IP_RATE_LIMIT,
   OAUTH_TOKEN_RATE_LIMIT,
@@ -12,6 +14,7 @@ import {
 } from "@/lib/api/rate-limit";
 import { auth } from "@/lib/auth";
 import { verifyTurnstile } from "@/lib/auth/turnstile";
+import { logSecurityEvent } from "@/lib/security-log";
 
 const handlers = toNextJsHandler(auth);
 
@@ -50,9 +53,27 @@ async function oauthTokenKey(req: Request, ip: string): Promise<string> {
   return `ip:${ip}`;
 }
 
-export const GET = handlers.GET;
+/**
+ * An app asking to connect makes the server fetch that app's metadata document and
+ * keep a row for it, before anyone has signed in.
+ */
+function authorizeRefusal(req: Request): Response | null {
+  if (!new URL(req.url).pathname.endsWith("/oauth2/authorize")) return null;
+  const rl = rateLimit(clientIp(req), OAUTH_AUTHORIZE_RATE_LIMIT);
+  if (rl.ok && globalRateLimit(OAUTH_AUTHORIZE_GLOBAL_RATE_LIMIT).ok) return null;
+  return new Response("Too many connection attempts. Try again in a minute.", {
+    status: 429,
+    headers: { "retry-after": "60", "content-type": "text/plain" },
+  });
+}
+
+export async function GET(req: Request): Promise<Response> {
+  return authorizeRefusal(req) ?? handlers.GET(req);
+}
 
 export async function POST(req: Request): Promise<Response> {
+  const refusal = authorizeRefusal(req);
+  if (refusal) return refusal;
   const ip = clientIp(req);
 
   // Abuse defense: every auth POST is rate limited. Token-endpoint calls come
@@ -81,6 +102,7 @@ export async function POST(req: Request): Promise<Response> {
     const token = req.headers.get("x-turnstile-token");
     const ok = await verifyTurnstile(token, ip);
     if (!ok) {
+      logSecurityEvent("bot_check_failed", { outcome: "failed" });
       return Response.json(
         { error: "turnstile_failed", message: "Bot-protection check failed. Please retry." },
         { status: 403 },

@@ -100,7 +100,7 @@ beforeAll(async () => {
   const res = await jsonPost(
     "/sign-up/email",
     {
-      email: `flow-${randomUUID()}@passkey.invalid`,
+      email: `${randomUUID()}@passkey.invalid`,
       name: "Flow Tester",
       password: randomBytes(24).toString("hex"),
     },

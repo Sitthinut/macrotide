@@ -113,3 +113,11 @@ victim's identity to be merged into.
   on the default is forward-safe.
 - **A refused social sign-in is a friendly dead-end** (`/login?error=…`), never a
   silent merge.
+
+## Clarification: the server holds the rule
+
+"No signup path lets anyone claim a victim's email" is enforced on the server, not
+only by what the login page shows. The endpoint that bootstraps a passkey account
+accepts only the exact placeholder form `placeholderEmail()` mints (`hooks.before` in
+`lib/auth/index.ts`), and there is no password sign-in (`disabledPaths`).
+`tests/auth-surface.test.ts` holds both.

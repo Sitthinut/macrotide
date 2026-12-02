@@ -259,6 +259,26 @@ describe("MCP endpoint: who may call it", () => {
     expect((await POST(mcpRequest({ "x-real-ip": "203.0.113.8" }))).status).toBe(401);
   });
 
+  it("counts every call in a batch, and refuses a huge body", async () => {
+    const { key } = createAppKey({ userId: userB, name: "Batcher" });
+    const send = (body: string) =>
+      POST(
+        new Request(mcpResource(), {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${key}`,
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+          },
+          body,
+        }),
+      );
+    const call = { jsonrpc: "2.0", method: "tools/list", params: {} };
+    const batch = JSON.stringify(Array.from({ length: 121 }, (_, id) => ({ ...call, id })));
+    expect((await send(batch)).status).toBe(429);
+    expect((await send(`"${"x".repeat(3 * 1024 * 1024)}"`)).status).toBe(413);
+  });
+
   it("does not let one user revoke another user's key", async () => {
     const { key, summary } = createAppKey({ userId: userA, name: "Mine" });
     expect(revokeAppKey(userB, summary.id)).toBe(false);
