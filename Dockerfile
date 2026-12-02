@@ -45,7 +45,8 @@ COPY --from=builder /app ./
 
 # The SQLite file + daily backups live here; mounted as a volume at runtime.
 # node_modules already owns uid 1000 (the `node` user); align /app/data too.
-RUN mkdir -p /app/data && chown -R node:node /app/data
+# .next/cache is where Next keeps resized images at runtime.
+RUN mkdir -p /app/data /app/.next/cache && chown -R node:node /app/data /app/.next/cache
 
 USER node
 EXPOSE 3000

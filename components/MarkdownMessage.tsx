@@ -16,6 +16,10 @@ import remarkGfm from "remark-gfm";
 // typography is scoped to the `.md` class in globals.css against the design
 // tokens — see the in-chat proposal cards + holdings table for the shared look.
 
+// Pictures never load: an image address is fetched the moment it renders, so text
+// that steered the model (a note, a screenshot) could send figures out in one.
+// The description shows instead. A link only goes out when the user clicks it.
+//
 // Open links in a new tab without leaking the opener (and without window.opener
 // rewrite attacks). External targets only — the Advisor never links in-app.
 const components: Components = {
@@ -25,6 +29,9 @@ const components: Components = {
         {children}
       </a>
     );
+  },
+  img({ alt }) {
+    return alt ? <em>{alt}</em> : null;
   },
 };
 

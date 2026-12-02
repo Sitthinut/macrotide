@@ -1,7 +1,31 @@
 import path from "node:path";
 import type { NextConfig } from "next";
 
+const dev = process.env.NODE_ENV !== "production";
+
+// What a page may load and where it may send anything: this app only, besides
+// Cloudflare's sign-up check. If text ever steered the Advisor or slipped past
+// React's escaping, the browser would still not carry data out. Next writes its
+// page data as inline scripts, so `script-src` allows inline ones; a nonce would
+// make every page dynamic. Dev needs eval and the hot-reload socket.
+const contentSecurityPolicy = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com${dev ? " 'unsafe-eval'" : ""}`,
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  `connect-src 'self'${dev ? " ws: wss:" : ""}`,
+  "frame-src https://challenges.cloudflare.com",
+  "worker-src 'self' blob:",
+  "media-src 'self' data: blob:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+].join("; ");
+
 const securityHeaders = [
+  { key: "Content-Security-Policy", value: contentSecurityPolicy },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "SAMEORIGIN" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
@@ -31,6 +55,10 @@ const nextConfig: NextConfig = {
     root: __dirname,
   },
   outputFileTracingRoot: path.join(__dirname),
+  experimental: {
+    // What proxy.ts may pass on: the same size it refuses by declared length.
+    proxyClientMaxBodySize: "1mb",
+  },
   outputFileTracingExcludes: {
     "/*": ["data/**/*"],
   },

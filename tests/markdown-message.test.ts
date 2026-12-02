@@ -48,6 +48,13 @@ describe("MarkdownMessage sanitization", () => {
     expect(out).toContain('href=""');
   });
 
+  it("shows a picture's description and never loads it", () => {
+    const out = html("![My chart](https://example.com/p.png?v=123) ![](https://example.com/q.png)");
+    expect(out).toContain("My chart");
+    expect(out).not.toContain("<img");
+    expect(out).not.toContain("example.com");
+  });
+
   it("keeps safe links and opens them in a new tab without leaking the opener", () => {
     const out = html("[docs](https://example.com)");
     expect(out).toContain('href="https://example.com"');

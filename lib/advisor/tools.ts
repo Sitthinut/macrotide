@@ -576,6 +576,8 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
           url: r.url ?? null,
           tags: r.tags ?? [],
           createdAt: r.createdAt,
+          writtenBy:
+            r.source === "connected_app" ? "a connected app, not the user" : "the user or you",
         })),
         message:
           sliced.length === 0
