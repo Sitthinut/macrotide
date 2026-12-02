@@ -29,8 +29,18 @@ vi.mock("@/lib/db/queries/admin", () => ({
 import { POST as setTierRoute } from "@/app/api/admin/users/[id]/tier/route";
 import { GET as listUsersRoute } from "@/app/api/admin/users/route";
 
-const OWNER: SessionUser = { id: "owner-id", email: "owner@example.com", name: "Owner" };
-const NON_OWNER: SessionUser = { id: "u2", email: "stranger@example.com", name: "Stranger" };
+const OWNER: SessionUser = {
+  id: "owner-id",
+  email: "owner@example.com",
+  name: "Owner",
+  emailVerified: true,
+};
+const NON_OWNER: SessionUser = {
+  id: "u2",
+  email: "stranger@example.com",
+  name: "Stranger",
+  emailVerified: true,
+};
 
 function tierReq(tier: unknown): Request {
   return new Request("http://localhost/api/admin/users/u1/tier", {

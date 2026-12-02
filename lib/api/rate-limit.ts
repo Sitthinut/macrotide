@@ -1,4 +1,5 @@
 import "server-only";
+import { writeSecurityLine } from "@/lib/security-line";
 
 /**
  * Lightweight IP-keyed sliding window rate limiter. Pure in-memory — fine for
@@ -10,6 +11,8 @@ interface Bucket {
   count: number;
   windowStart: number;
   windowMs: number;
+  /** Whether this window's first refusal was logged. */
+  refused?: true;
 }
 
 /**
@@ -64,6 +67,11 @@ export function rateLimit(key: string, cfg: RateLimitConfig): RateLimitResult {
   }
 
   if (existing.count >= cfg.limit) {
+    // Once per caller, limit and window: a flood is one line, not a second flood.
+    if (!existing.refused) {
+      existing.refused = true;
+      writeSecurityLine({ event: "rate_limited", outcome: "failed", detail: cfg.scope });
+    }
     return {
       ok: false,
       remaining: 0,
@@ -135,6 +143,16 @@ export const CHAT_RATE_LIMIT: RateLimitConfig = {
   windowMs: 60_000, // 20 chat turns / minute / IP for owner; demo has its own 10/session cap
 };
 
+/**
+ * Demo Advisor turns an hour across all demo sessions. Each session has its own
+ * small cap, but sessions are free to make, so this bounds what they cost together.
+ */
+export const DEMO_CHAT_GLOBAL_RATE_LIMIT: RateLimitConfig = {
+  scope: "demo-chat-global",
+  limit: 200,
+  windowMs: 60 * 60_000,
+};
+
 export const AUTH_RATE_LIMIT: RateLimitConfig = {
   scope: "auth",
   limit: 10,
@@ -168,5 +186,17 @@ export const OAUTH_TOKEN_IP_RATE_LIMIT: RateLimitConfig = {
 export const OAUTH_TOKEN_GLOBAL_RATE_LIMIT: RateLimitConfig = {
   scope: "oauth-token-global",
   limit: 600,
+  windowMs: 60_000,
+};
+
+/** Starting to connect an app (GET /oauth2/authorize), per address and in all. */
+export const OAUTH_AUTHORIZE_RATE_LIMIT: RateLimitConfig = {
+  scope: "oauth-authorize",
+  limit: 15,
+  windowMs: 60_000,
+};
+export const OAUTH_AUTHORIZE_GLOBAL_RATE_LIMIT: RateLimitConfig = {
+  scope: "oauth-authorize-global",
+  limit: 60,
   windowMs: 60_000,
 };

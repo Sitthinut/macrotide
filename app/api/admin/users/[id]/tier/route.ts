@@ -3,6 +3,7 @@ import { withDb } from "@/lib/api/with-db";
 import { getOwnerStatus } from "@/lib/auth/owner";
 import { setUserTier } from "@/lib/db/queries/admin";
 import type { Tier } from "@/lib/db/queries/usage";
+import { logSecurityEvent } from "@/lib/security-log";
 
 const VALID_TIERS: readonly Tier[] = ["public", "trusted"];
 
@@ -55,6 +56,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (!ok) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
+    logSecurityEvent("admin_change", { userId: user?.id, detail: tier });
     return NextResponse.json({ id, tier });
   });
 }

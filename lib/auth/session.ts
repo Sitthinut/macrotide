@@ -1,11 +1,13 @@
 import "server-only";
 import { headers } from "next/headers";
+import { noteRequestUser } from "@/lib/request-info";
 import { auth } from ".";
 
 export type SessionUser = {
   id: string;
   email: string;
   name: string;
+  emailVerified: boolean;
 };
 
 /**
@@ -18,10 +20,12 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     const hdrs = await headers();
     const result = await auth.api.getSession({ headers: hdrs });
     if (!result?.user) return null;
+    noteRequestUser(result.user.id);
     return {
       id: result.user.id,
       email: result.user.email,
       name: result.user.name,
+      emailVerified: result.user.emailVerified,
     };
   } catch {
     return null;

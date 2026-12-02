@@ -6,6 +6,7 @@ import { mcpEnabled, mcpResource } from "@/lib/auth/base-url";
 import { listAppKeys } from "@/lib/mcp/app-keys";
 import { listChanges } from "@/lib/mcp/changes";
 import { listConnectedApps, revokeConnectedApp } from "@/lib/mcp/connected-apps";
+import { logSecurityEvent } from "@/lib/security-log";
 
 // Settings → Connected apps: the apps (MCP clients) a signed-in user has
 // granted access, and their API keys. Owner accounts only; a demo session or
@@ -42,6 +43,7 @@ export async function DELETE(req: Request) {
     if (!revokeConnectedApp(userId, parsed.data.clientId)) {
       return NextResponse.json({ error: "not_found" }, { status: 404 });
     }
+    logSecurityEvent("app_disconnected", { userId });
     return NextResponse.json({ ok: true });
   });
 }
