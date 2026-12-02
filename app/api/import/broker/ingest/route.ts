@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { withImportToken } from "@/lib/api/broker-token-auth";
 import { readJsonBody } from "@/lib/api/read-json-body";
+import { foreignWriteRefusal } from "@/lib/api/same-origin";
 import { withDb } from "@/lib/api/with-db";
 import { getDb } from "@/lib/db/context";
 import {
@@ -256,8 +257,17 @@ function commit(
 }
 
 export async function POST(req: Request) {
-  const headerToken = req.headers.get("x-import-token")?.trim() ?? "";
+  // Who is sending comes first: an export can be 25 MB, and an unknown caller's
+  // is never read or parsed. The token travels only in this header; without one
+  // it is a signed-in session.
+  const token = req.headers.get("x-import-token")?.trim() ?? "";
+  if (!token) return foreignWriteRefusal(req) ?? withDb(() => sync(req));
+  const res = await withImportToken(token, () => sync(req));
+  if (!res.ok) return NextResponse.json({ error: "invalid_token" }, { status: 401 });
+  return res.value;
+}
 
+async function sync(req: Request): Promise<NextResponse> {
   const body = await readJsonBody(req, MAX_SYNC_BODY_BYTES);
   if (!body.ok) {
     return body.reason === "too_large"
@@ -276,12 +286,10 @@ export async function POST(req: Request) {
   const raw = body.value;
 
   // Body is the raw broker export; a thin optional envelope can carry an explicit
-  // fallback bucket / token: { payload, bucketId, token }.
+  // fallback bucket: { payload, bucketId }.
   const env = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : undefined;
   const exportData = env && "payload" in env ? env.payload : raw;
   const fallbackBucketId = typeof env?.bucketId === "string" ? env.bucketId : undefined;
-  const bodyToken = typeof env?.token === "string" ? env.token : "";
-  const token = headerToken || bodyToken;
 
   // The export names its broker via `source` (the connector's sourceTag) — match
   // it to the right connector so the correct response-shape drives parsing (with
@@ -296,8 +304,7 @@ export async function POST(req: Request) {
   const connectors = await getConnectors();
   const matched = exportSource ? connectors.find((c) => c.sourceTag === exportSource) : undefined;
   // The source keys per-user settings rows, so only a configured connector's
-  // tag is accepted. Checked after authentication so an anonymous caller can't
-  // probe which brokers are configured.
+  // tag is accepted.
   const unknownSource = exportSource !== undefined && !matched;
   const connector = matched ?? connectors[0] ?? null;
   const parsed = parseBrokerExport(exportData, connector?.shape);
@@ -337,42 +344,30 @@ export async function POST(req: Request) {
   const valid = validRows(rows);
   const groups = groupByAccount(valid);
 
-  const run = () => {
-    if (!unknownSource) {
-      const limit = checkSyncLimits({
-        listedAccounts: Array.from(names.keys()),
-        names,
-        rowAccounts: Array.from(groups.keys()).filter(Boolean),
-        accountLabel,
-        rows,
-      });
-      if (limit) return NextResponse.json(limit, { status: 400 });
-      return getDb().transaction(
-        () =>
-          connectionLimitError(sourceTag, groups.keys()) ??
-          commit(valid, groups, sourceTag, sourceLabel, names, fallbackBucketId, accountLabel),
-      );
-    }
-    // No connector at all usually means the manifest couldn't be loaded right
-    // now, so the sync is worth retrying; a list without this tag is final.
-    return connectors.length === 0
-      ? NextResponse.json(
-          { error: "broker_unavailable", message: "Broker sync isn't available right now." },
-          { status: 503 },
-        )
-      : NextResponse.json(
-          { error: "unknown_source", message: "That broker isn't configured on this server." },
-          { status: 400 },
-        );
-  };
-
-  // Token path (the userscript): no cookies; the token authenticates + resolves
-  // the owner. Falls through to session auth when no token is supplied.
-  if (token) {
-    const res = await withImportToken(token, run);
-    if (!res.ok) return NextResponse.json({ error: "invalid_token" }, { status: 401 });
-    return res.value;
+  if (!unknownSource) {
+    const limit = checkSyncLimits({
+      listedAccounts: Array.from(names.keys()),
+      names,
+      rowAccounts: Array.from(groups.keys()).filter(Boolean),
+      accountLabel,
+      rows,
+    });
+    if (limit) return NextResponse.json(limit, { status: 400 });
+    return getDb().transaction(
+      () =>
+        connectionLimitError(sourceTag, groups.keys()) ??
+        commit(valid, groups, sourceTag, sourceLabel, names, fallbackBucketId, accountLabel),
+    );
   }
-
-  return withDb(run);
+  // No connector at all usually means the manifest couldn't be loaded right
+  // now, so the sync is worth retrying; a list without this tag is final.
+  return connectors.length === 0
+    ? NextResponse.json(
+        { error: "broker_unavailable", message: "Broker sync isn't available right now." },
+        { status: 503 },
+      )
+    : NextResponse.json(
+        { error: "unknown_source", message: "That broker isn't configured on this server." },
+        { status: 400 },
+      );
 }

@@ -167,4 +167,14 @@ describe("broker sync source", () => {
     const { res } = await asAlice(() => post(brokerExport(undefined)));
     expect(res.status).toBe(201);
   });
+
+  it("an unknown token is refused before the export is read", async () => {
+    const req = new Request("http://localhost/api/import/broker/ingest", {
+      method: "POST",
+      headers: { "x-import-token": "wrong" },
+      body: JSON.stringify(brokerExport("example-broker")),
+    });
+    expect((await POST(req)).status).toBe(401);
+    expect(req.bodyUsed).toBe(false);
+  });
 });

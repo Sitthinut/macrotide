@@ -295,7 +295,7 @@ export const transactions = sqliteTable(
     // otherwise treat multiple NULLs as distinct anyway, but the partial index is
     // explicit and skips indexing every non-broker row.
     uniqueIndex("idx_transactions_external_id")
-      .on(table.externalId)
+      .on(table.bucketId, table.externalId)
       .where(isNotNull(table.externalId)),
   ],
 );

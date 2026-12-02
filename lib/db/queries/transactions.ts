@@ -1,12 +1,13 @@
 import "server-only";
 import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "../context";
-import { transactions } from "../schema";
+import { buckets, transactions } from "../schema";
 import {
   brokerAccountRows,
   rebuildHoldingsForBucket,
   rebuildHoldingsForBuckets,
 } from "./project-holdings";
+import { ownedBy } from "./scope";
 
 // Transaction ledger queries.
 //
@@ -58,9 +59,11 @@ export function insertTransactions(rows: TransactionInsert[]): Transaction[] {
 /**
  * Insert a batch, skipping any row whose `external_id` already exists (a broker
  * re-sync) — so re-running an import inserts only genuinely new orders. Rows
- * without an `external_id` (manual / OCR / paste) are never deduped. Dedup is
- * GLOBAL (the partial unique index is table-wide), which is what we want: a row
- * moved to another bucket keeps its id and still won't re-import. Returns the
+ * without an `external_id` (manual / OCR / paste) are never deduped. Dedup covers
+ * ALL the caller's buckets, so a row moved to another bucket still won't
+ * re-import, and only theirs: the id is built from a broker's account and order
+ * numbers, so one user's rows must never decide what another can import. The
+ * unique index (per bucket) is the backstop. Returns the
  * inserted rows plus how many were skipped as duplicates.
  */
 export function insertTransactionsDeduped(rows: TransactionInsert[]): {
@@ -73,14 +76,14 @@ export function insertTransactionsDeduped(rows: TransactionInsert[]): {
   // Which external_ids are already in the ledger? Chunk the IN() to stay well
   // under SQLite's bound-variable limit.
   const ids = rows.map((r) => r.externalId).filter((v): v is string => v != null);
+  const owned = db.select({ id: buckets.id }).from(buckets).where(ownedBy(buckets.userId));
   const seen = new Set<string>();
   for (let i = 0; i < ids.length; i += 500) {
     const chunk = ids.slice(i, i + 500);
-    if (chunk.length === 0) continue;
     const found = db
       .select({ externalId: transactions.externalId })
       .from(transactions)
-      .where(inArray(transactions.externalId, chunk))
+      .where(and(inArray(transactions.externalId, chunk), inArray(transactions.bucketId, owned)))
       .all();
     for (const f of found) if (f.externalId) seen.add(f.externalId);
   }
