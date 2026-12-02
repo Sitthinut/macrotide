@@ -15,6 +15,7 @@ import { createAppKey, listAppKeys } from "@/lib/mcp/app-keys";
 
 const h = vi.hoisted(() => ({ ctx: null as DbContext | null }));
 
+vi.mock("@/lib/auth/session", () => ({ hasFreshSession: async () => true }));
 vi.mock("@/lib/api/with-db", () => ({
   withDb: async <T>(fn: (c: DbContext) => T | Promise<T>) => {
     const { runWithDbContext } = await import("@/lib/db/context");

@@ -2,16 +2,19 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useConfirmIdentity } from "@/components/ConfirmIdentity";
 import { PasskeyIcon, ProviderIcon } from "@/components/ProviderIcon";
 import { aaguidName } from "@/lib/auth/aaguid";
 import { UNLINK_LOCKOUT_CODE, unlinkLockoutMessage } from "@/lib/auth/account-rules";
 import { clearDemoSession } from "@/lib/auth/clear-demo";
 import { authClient } from "@/lib/auth/client";
+import { needsConfirming } from "@/lib/auth/fresh-session";
 import { type LinkedAccount, unlinkTargetId } from "@/lib/auth/linked-accounts";
 import { LINK_ERROR_CALLBACK_URL } from "@/lib/auth/oauth-errors";
 import { isPlaceholderEmail } from "@/lib/auth/placeholder-email";
 import { useResource } from "@/lib/fetchers/swr";
 import { fmtTokens } from "@/lib/format";
+import { clearPersonalLocalData } from "@/lib/stores/clear-local";
 import { CONNECTED_APPS_KEY, type ConnectedAppsData } from "./ConnectedAppsScreen";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -96,6 +99,8 @@ export function AccountScreen({
   const [linkedAccounts, setLinkedAccounts] = useState<LinkedAccount[] | null>(null);
   const [linkedLoading, setLinkedLoading] = useState(true);
 
+  // Asked for when the server wants a more recent sign-in.
+  const identity = useConfirmIdentity(() => "/?open=account");
   // Action state
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(initialError);
@@ -176,6 +181,7 @@ export function AccountScreen({
         // (aaguid), so it doesn't rely on this value.
         name: user?.name ?? user?.email ?? "Passkey",
       });
+      if (needsConfirming(res?.error)) return identity.ask(handleAddPasskey);
       if (res?.error) {
         throw new Error(res.error.message ?? "Passkey registration failed");
       }
@@ -239,6 +245,10 @@ export function AccountScreen({
         callbackURL: "/",
         errorCallbackURL: LINK_ERROR_CALLBACK_URL,
       });
+      if (needsConfirming(res?.error)) {
+        setBusy(false);
+        return identity.ask(() => handleLinkProvider(provider));
+      }
       if (res?.error) throw new Error(res.error.message ?? "Couldn't start linking");
       // Success triggers a full-page redirect to the provider; nothing else to do.
     } catch (e) {
@@ -252,35 +262,37 @@ export function AccountScreen({
       setActionError(unlinkLockoutMessage(label));
       return;
     }
+    const run = async () => {
+      setBusy(true);
+      setActionError(null);
+      try {
+        const accountId = unlinkTargetId(linkedAccounts, provider);
+        if (!accountId) throw new Error(`${label} is not linked`);
+        const res = await authClient.unlinkAccount({ accountId });
+        if (needsConfirming(res?.error)) return identity.ask(run);
+        if (res?.error) {
+          throw new Error(
+            res.error.code === UNLINK_LOCKOUT_CODE
+              ? unlinkLockoutMessage(label)
+              : (res.error.message ?? "Unlink failed"),
+          );
+        }
+        // Unlinking the last provider resets the account email server-side.
+        await session.refetch();
+      } catch (e) {
+        setActionError(e instanceof Error ? e.message : "Unlink failed");
+      } finally {
+        // Refresh on failure too: a refused unlink usually means this screen's
+        // view of linked providers or passkeys was stale.
+        await Promise.all([refreshLinkedAccounts(), passkeyState.refetch()]);
+        setBusy(false);
+      }
+    };
     setConfirm({
       title: `Unlink ${label}?`,
       message: `You'll no longer be able to sign in with ${label}. You can link it again later.`,
       confirmLabel: `Unlink ${label}`,
-      run: async () => {
-        setBusy(true);
-        setActionError(null);
-        try {
-          const accountId = unlinkTargetId(linkedAccounts, provider);
-          if (!accountId) throw new Error(`${label} is not linked`);
-          const res = await authClient.unlinkAccount({ accountId });
-          if (res?.error) {
-            throw new Error(
-              res.error.code === UNLINK_LOCKOUT_CODE
-                ? unlinkLockoutMessage(label)
-                : (res.error.message ?? "Unlink failed"),
-            );
-          }
-          // Unlinking the last provider resets the account email server-side.
-          await session.refetch();
-        } catch (e) {
-          setActionError(e instanceof Error ? e.message : "Unlink failed");
-        } finally {
-          // Refresh on failure too: a refused unlink usually means this screen's
-          // view of linked providers or passkeys was stale.
-          await Promise.all([refreshLinkedAccounts(), passkeyState.refetch()]);
-          setBusy(false);
-        }
-      },
+      run,
     });
   }
 
@@ -292,32 +304,35 @@ export function AccountScreen({
       return;
     }
     const label = name ?? "this passkey";
+    const run = async () => {
+      setBusy(true);
+      setActionError(null);
+      try {
+        // Dynamic proxy routes this to POST /api/auth/passkey/delete-passkey
+        const res = await authClient.passkey.deletePasskey({ id });
+        if (needsConfirming(res?.error)) return identity.ask(run);
+        if (res?.error) {
+          throw new Error(res.error.message ?? "Delete failed");
+        }
+      } catch (e) {
+        setActionError(e instanceof Error ? e.message : "Delete failed");
+      } finally {
+        setBusy(false);
+      }
+    };
     setConfirm({
       title: "Remove passkey?",
       message: `"${label}" will be removed and can no longer be used to sign in.`,
       confirmLabel: "Remove passkey",
-      run: async () => {
-        setBusy(true);
-        setActionError(null);
-        try {
-          // Dynamic proxy routes this to POST /api/auth/passkey/delete-passkey
-          const res = await authClient.passkey.deletePasskey({ id });
-          if (res?.error) {
-            throw new Error(res.error.message ?? "Delete failed");
-          }
-        } catch (e) {
-          setActionError(e instanceof Error ? e.message : "Delete failed");
-        } finally {
-          setBusy(false);
-        }
-      },
+      run,
     });
   }
 
   function handleSignOutEverywhere() {
     setConfirm({
       title: "Sign out everywhere?",
-      message: "You'll be signed out of all devices and need to authenticate again on each one.",
+      message:
+        "You'll be signed out on every device, and your connected apps, API keys and broker sync will stop working. You'll sign in again and set up the ones you still use.",
       confirmLabel: "Sign out everywhere",
       run: async () => {
         setBusy(true);
@@ -339,6 +354,7 @@ export function AccountScreen({
               (res as { error?: { message?: string } }).error?.message ?? "Sign-out failed",
             );
           }
+          clearPersonalLocalData();
           window.location.href = "/login";
         } catch (e) {
           setActionError(e instanceof Error ? e.message : "Sign-out failed");
@@ -965,8 +981,8 @@ export function AccountScreen({
             lineHeight: 1.5,
           }}
         >
-          Revokes all active sessions across all devices. You'll be redirected to sign in. Connected
-          apps stay connected; disconnect them under Connected apps.
+          Signs you out on every device and disconnects your connected apps, API keys and broker
+          sync. Use it if you think someone else got in.
         </div>
       </div>
 
@@ -983,6 +999,7 @@ export function AccountScreen({
         }}
         onCancel={() => setConfirm(null)}
       />
+      {identity.dialog}
     </div>
   );
 }

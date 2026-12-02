@@ -3,6 +3,8 @@ import { z } from "zod";
 import { accountUser } from "@/lib/api/account-user";
 import { withDb } from "@/lib/api/with-db";
 import { mcpEnabled } from "@/lib/auth/base-url";
+import { NOT_FRESH_CODE } from "@/lib/auth/fresh-session";
+import { hasFreshSession } from "@/lib/auth/session";
 import { APP_KEY_NAME_MAX, createAppKey, listAppKeys } from "@/lib/mcp/app-keys";
 import { logSecurityEvent } from "@/lib/security-log";
 
@@ -32,6 +34,13 @@ export async function POST(req: Request) {
     const userId = accountUser(ctx);
     if (typeof userId !== "string") return userId;
     if (!mcpEnabled()) return NextResponse.json({ error: "mcp_unavailable" }, { status: 404 });
+    // A key can outlive the session it was made in by years.
+    if (!(await hasFreshSession())) {
+      return NextResponse.json(
+        { error: "session_not_fresh", code: NOT_FRESH_CODE, message: "Sign in again to continue." },
+        { status: 403 },
+      );
+    }
     const parsed = createBody.safeParse(await req.json().catch(() => null));
     if (!parsed.success) {
       return NextResponse.json(

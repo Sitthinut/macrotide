@@ -3,13 +3,16 @@ import "server-only";
 // granted access, and revoking a grant. Reads and writes better-auth's OAuth
 // tables in the owner app.db directly (they're auth infrastructure, not
 // per-request user data), always filtered by the user id passed in.
-import { and, desc, eq, lt, notInArray } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, notInArray } from "drizzle-orm";
 import { appDb } from "@/lib/db/client";
+import { brokerTokenSettingKey } from "@/lib/db/queries/broker-token";
 import {
+  mcpAppKey,
   oauthAccessToken,
   oauthClient,
   oauthConsent,
   oauthRefreshToken,
+  settings,
   user as userTable,
 } from "@/lib/db/schema";
 
@@ -93,6 +96,25 @@ export function revokeConnectedApp(userId: string, clientId: string): boolean {
       .where(and(eq(oauthRefreshToken.userId, userId), eq(oauthRefreshToken.clientId, clientId)))
       .run();
     return consent.changes > 0;
+  });
+}
+
+/**
+ * Disconnect every app, revoke every API key and end the broker sync token of the
+ * user's. A new token comes with reinstalling the sync script.
+ */
+export function disconnectEverything(userId: string): void {
+  appDb.transaction((tx) => {
+    tx.delete(oauthConsent).where(eq(oauthConsent.userId, userId)).run();
+    tx.delete(oauthAccessToken).where(eq(oauthAccessToken.userId, userId)).run();
+    tx.delete(oauthRefreshToken).where(eq(oauthRefreshToken.userId, userId)).run();
+    tx.update(mcpAppKey)
+      .set({ revokedAt: new Date() })
+      .where(and(eq(mcpAppKey.userId, userId), isNull(mcpAppKey.revokedAt)))
+      .run();
+    tx.delete(settings)
+      .where(eq(settings.key, brokerTokenSettingKey(userId)))
+      .run();
   });
 }
 

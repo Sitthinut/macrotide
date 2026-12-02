@@ -5,7 +5,7 @@ import { mcp } from "@better-auth/mcp";
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { jwt } from "better-auth/plugins";
 import { and, eq, inArray } from "drizzle-orm";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
@@ -15,6 +15,7 @@ import {
   passkey as passkeyTable,
   user as userTable,
 } from "@/lib/db/schema";
+import { disconnectEverything } from "@/lib/mcp/connected-apps";
 import { MCP_SCOPES } from "@/lib/mcp/scopes";
 import { logSecurityEvent } from "@/lib/security-log";
 import {
@@ -25,6 +26,7 @@ import {
   unlinkLockoutMessage,
 } from "./account-rules";
 import { baseURL, mcpResource, mcpResourceProblem } from "./base-url";
+import { FRESH_AGE_SECONDS, isFresh, NOT_FRESH_CODE } from "./fresh-session";
 import { idTokenEmail } from "./id-token";
 import { isMintedPlaceholder, isPlaceholderEmail, placeholderEmail } from "./placeholder-email";
 import { socialProvidersConfig } from "./providers";
@@ -262,8 +264,33 @@ export const auth = betterAuth({
           message: "Create an account with a passkey or with Google.",
         });
       }
+      // better-auth asks for a recent sign-in itself when a passkey is added or a
+      // provider unlinked. These give, or take away, a way in just the same.
+      const accepts = (ctx.body as { accept?: unknown } | undefined)?.accept === true;
+      if (
+        ctx.path === "/link-social" ||
+        ctx.path === "/passkey/delete-passkey" ||
+        (ctx.path === "/oauth2/consent" && accepts)
+      ) {
+        const current = await getSessionFromCtx(ctx);
+        if (current && !isFresh(current.session.createdAt)) {
+          throw new APIError("FORBIDDEN", {
+            code: NOT_FRESH_CODE,
+            message: "Sign in again to continue.",
+          });
+        }
+      }
     }),
     after: createAuthMiddleware(async (ctx) => {
+      // "Sign out everywhere" ends every way in but signing in again, and apps and
+      // keys are ways in.
+      if (
+        ctx.path === "/revoke-sessions" &&
+        !(ctx.context.returned instanceof APIError) &&
+        ctx.context.session
+      ) {
+        disconnectEverything(ctx.context.session.user.id);
+      }
       logAuthEvent(ctx.path, ctx.context.returned, {
         newUserId: ctx.context.newSession?.user.id,
         userId: ctx.context.session?.user.id,
@@ -405,6 +432,7 @@ export const auth = betterAuth({
   session: {
     expiresIn: 60 * 60 * 24 * 30, // 30 days
     updateAge: 60 * 60 * 24, // refresh once per day
+    freshAge: FRESH_AGE_SECONDS,
   },
   plugins: [
     passkey({

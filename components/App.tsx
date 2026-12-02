@@ -32,6 +32,7 @@ import { PositionScreen } from "@/components/screens/PositionScreen";
 import { SettingsScreen, type Theme } from "@/components/screens/SettingsScreen";
 import { clearDemoSession } from "@/lib/auth/clear-demo";
 import { authClient } from "@/lib/auth/client";
+import { confirmedAsSomeoneElse, OTHER_ACCOUNT_CODE } from "@/lib/auth/confirming";
 import { linkErrorCode, linkErrorMessage } from "@/lib/auth/oauth-errors";
 import { usePortfolioView, useSelectedModelId } from "@/lib/fetchers/legacy";
 import { usePlan } from "@/lib/fetchers/portfolio";
@@ -42,6 +43,7 @@ import type { ExtractedTxnRow } from "@/lib/portfolio/ocr";
 import type { CashNudge } from "@/lib/portfolio/settlement-cash";
 import { getScrollRoot, saveScreenScroll } from "@/lib/screenScroll";
 import type { Portfolio } from "@/lib/static/types";
+import { clearPersonalLocalData } from "@/lib/stores/clear-local";
 import { type ImportSeedRow, useImportSeed } from "@/lib/stores/import-seed";
 import { setActiveId, usePortfolioUi } from "@/lib/stores/portfolio-ui";
 import { syncThemeColor } from "@/lib/theme-color";
@@ -339,6 +341,24 @@ export function App({ isDemo }: { isDemo: boolean }) {
     setLinkError(linkErrorMessage(code));
     navigate("account");
   }, [navigate]);
+  // Coming back from confirming with Google (ConfirmIdentity): reopen the screen
+  // the user was on.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const open = url.searchParams.get("open");
+    if (open !== "account" && open !== "connected-apps") return;
+    url.searchParams.delete("open");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    navigate(open);
+  }, [navigate]);
+  // ... and if they came back as another account, stop rather than carry on as it.
+  const signedInId = accountUser?.id;
+  useEffect(() => {
+    if (!signedInId || !confirmedAsSomeoneElse(signedInId)) return;
+    authClient.signOut().finally(() => {
+      window.location.assign(`/login?error=${OTHER_ACCOUNT_CODE}`);
+    });
+  }, [signedInId]);
   const clearLinkError = useCallback(() => setLinkError(null), []);
   // The on-screen Back affordances route through Back so a tapped back-arrow and
   // a hardware Back share one path and history depth stays aligned.
@@ -755,6 +775,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
     // on /login with `macrotide_demo` intact and slide right back in.
     await clearDemoSession();
     await authClient.signOut();
+    clearPersonalLocalData();
     window.location.href = "/";
   };
   const accountMenuItems = (

@@ -288,7 +288,7 @@ import { Modal } from "@/components/Modal";
 - `Modal` props: `open`, `onClose`, `variant?: "confirm" | "form" | "detail"` (default `form`), `labelledBy?`, `role?`, `className?` (for a width modifier like `modal--txnwide`), `children`.
 - `Modal.Header` takes **named props**, not header JSX: `title`, `subtitle?`, `id?`, `showClose?` (defaults on for `detail`), `action?` (right-side node, left of the ✕), `children?`. It renders the close ✕ itself (`<Icon name="close" size={16} />`).
 - `Modal.Body` props: `gap?` (px between children), `children`. Drop a `<div className="modal-body-sentinel" />` at the bottom to drive the footer scroll-shadow.
-- `Modal.Footer` slots: `.modal-footer-start` (left, destructive) and `.modal-footer-end` (right, primary; auto right-aligned).
+- `Modal.Footer` slots: `.modal-footer-start` (left, destructive) and `.modal-footer-end` (right, primary; auto right-aligned). All of a dialog's actions go here, never in the body. The row stays a row on phones; when its labels don't fit, add `className="modal-footer--stack"` (start-slot actions first) or `modal-footer--stack-end` (end slot only: main action on top, Cancel last) for full-width rows at 480px and below.
 
 **Variant widths** (CSS): `.modal` base `max-width: 560px; border-radius: 28px;
 box-shadow: 0 10px 40px rgba(0,0,0,0.18); animation: dialogIn 0.25s`. `.modal--confirm`
