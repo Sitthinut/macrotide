@@ -1,0 +1,2 @@
+DROP INDEX `idx_transactions_external_id`;--> statement-breakpoint
+CREATE UNIQUE INDEX `idx_transactions_external_id` ON `transactions` (`bucket_id`,`external_id`) WHERE "transactions"."external_id" is not null;

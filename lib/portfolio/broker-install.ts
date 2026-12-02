@@ -44,7 +44,11 @@ export function brokerUpdateUrls(
   };
 }
 
+/** This app's public address, as a browser on another site can open it. */
+export function appOrigin(req: Request): string {
+  return process.env.PUBLIC_APP_URL?.trim() || new URL(req.url).origin;
+}
+
 function userscriptBase(req: Request, token: string): string {
-  const origin = process.env.PUBLIC_APP_URL?.trim() || new URL(req.url).origin;
-  return `${origin}/api/import/broker/userscript/${encodeURIComponent(token)}`;
+  return `${appOrigin(req)}/api/import/broker/userscript/${encodeURIComponent(token)}`;
 }
