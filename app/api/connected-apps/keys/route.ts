@@ -4,6 +4,7 @@ import { accountUser } from "@/lib/api/account-user";
 import { withDb } from "@/lib/api/with-db";
 import { mcpEnabled } from "@/lib/auth/base-url";
 import { APP_KEY_NAME_MAX, createAppKey, listAppKeys } from "@/lib/mcp/app-keys";
+import { logSecurityEvent } from "@/lib/security-log";
 
 // Create an API key: a bearer key for an MCP client that can't sign in through
 // a browser. The plaintext key is in this response only.
@@ -54,6 +55,7 @@ export async function POST(req: Request) {
       expiresAt: days ? new Date(Date.now() + days * 86_400_000) : null,
       access: parsed.data.access,
     });
+    logSecurityEvent("api_key_created", { userId, detail: parsed.data.access });
     return NextResponse.json({ key, summary }, { status: 201 });
   });
 }

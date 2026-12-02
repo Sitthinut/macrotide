@@ -80,6 +80,12 @@ function main(): void {
       .returning()
       .get();
     console.log(`[backfill-owner] created owner user ${owner.id} <${ownerEmail}>`);
+  } else if (!owner.emailVerified) {
+    console.error(
+      `[backfill-owner] the account with OWNER_EMAIL hasn't proven that address (sign in to it with Google once), so nothing was attached to it. Exiting.`,
+    );
+    process.exitCode = 1;
+    return;
   } else {
     console.log(`[backfill-owner] found existing owner user ${owner.id} <${ownerEmail}>`);
   }

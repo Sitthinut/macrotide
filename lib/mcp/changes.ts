@@ -43,6 +43,7 @@ import {
   newAnchorProblems,
 } from "@/lib/portfolio/anchor-integrity";
 import { TXN_KIND_LABEL } from "@/lib/portfolio/txn-display";
+import { logSecurityEvent } from "@/lib/security-log";
 import { MCP_LIMITS } from "./limits";
 
 /** The fields of a transaction an add's undo compares before deleting it. */
@@ -193,6 +194,7 @@ export function recordChange(input: {
       undoneAt: null,
     })
     .run();
+  logSecurityEvent("app_change", { userId: input.userId, detail: input.tool });
   return id;
 }
 

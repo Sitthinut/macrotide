@@ -43,6 +43,13 @@ export default function PrivacyPage() {
           <strong>Usage:</strong> limited counters such as per-day AI token usage, used to enforce
           quotas.
         </li>
+        <li>
+          <strong>Security logs:</strong> for each visit, the time, page address (without search
+          terms), result, your IP address, country and browser, and which account was signed in; and
+          events such as sign-ins and new API keys. They are used to find and investigate misuse.
+          The operator keeps visits for up to 90 days and security events for up to a year, and
+          backups for a while longer.
+        </li>
       </ul>
 
       <h2>3. Data isolation</h2>

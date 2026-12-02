@@ -2,6 +2,7 @@ import "server-only";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import { type DbContext, runWithDbContext } from "@/lib/db/context";
 import { resolveBrokerImportTokenUser } from "@/lib/db/queries/broker-token";
+import { noteRequestUser } from "@/lib/request-info";
 
 // Run a handler authenticated by a broker import token instead of a session
 // cookie. The userscript posts cross-origin (no Macrotide cookies), so the token
@@ -30,6 +31,7 @@ export async function withImportToken<T>(
   // context suffices to find which user owns it.
   const userId = await runWithDbContext(base, () => resolveBrokerImportTokenUser(token));
   if (userId === undefined) return { ok: false };
+  if (userId) noteRequestUser(userId);
   const value = await runWithDbContext({ ...base, userId }, async () => fn());
   return { ok: true, value };
 }
