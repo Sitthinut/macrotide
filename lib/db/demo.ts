@@ -14,6 +14,9 @@ const IDLE_TTL_MS = 60 * 60 * 1000; // 1h
 const SWEEP_INTERVAL_MS = 5 * 60 * 1000; // 5m
 const MAX_SESSIONS = 200; // hard cap; oldest evicted on overflow
 
+/** Holds the id of the visitor's demo session. */
+export const DEMO_COOKIE = "macrotide_demo";
+
 type DemoSession = {
   sqlite: Database.Database;
   db: ReturnType<typeof drizzle<typeof appSchema>>;
@@ -97,18 +100,13 @@ function evictOldest(): void {
 }
 
 /**
- * Get-or-create a demo session keyed by ID. Each session has its own in-memory
- * SQLite, isolated from the owner's DB. Migrations + mock seed run on creation.
+ * Start a demo session under a fresh ID. Each has its own in-memory SQLite,
+ * isolated from the owner's DB. Migrations + mock seed run here. Only
+ * POST /api/demo calls this, behind its rate limit.
  */
-export function getOrCreateDemoSession(sessionId: string): DemoSession {
+export function createDemoSession(sessionId: string): DemoSession {
   startSweeper();
   const map = sessions();
-  const existing = map.get(sessionId);
-  if (existing) {
-    existing.lastUsed = Date.now();
-    return existing;
-  }
-
   if (map.size >= MAX_SESSIONS) {
     evictOldest();
   }

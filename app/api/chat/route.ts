@@ -9,7 +9,6 @@ import {
   type ToolSet,
   type UIMessage,
 } from "ai";
-import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import {
   type EntryContext,
@@ -21,6 +20,7 @@ import {
   composeAttachmentNote,
   countTurnImages,
   isDemoVisionEnabled,
+  isObj,
   MAX_CHAT_ATTACHMENTS,
   visionDecisionFor,
 } from "@/lib/advisor/image-turn";
@@ -50,10 +50,18 @@ import {
   resolveVisionProvider,
 } from "@/lib/ai/provider";
 import { compressContext, estimateTokens } from "@/lib/ai/summarize";
-import { CHAT_RATE_LIMIT, clientIp, rateLimit } from "@/lib/api/rate-limit";
-import { DEMO_COOKIE, withDb } from "@/lib/api/with-db";
+import {
+  CHAT_RATE_LIMIT,
+  clientIp,
+  DEMO_CHAT_GLOBAL_RATE_LIMIT,
+  globalRateLimit,
+  rateLimit,
+} from "@/lib/api/rate-limit";
+import { readJsonBody } from "@/lib/api/read-json-body";
+import { foreignWriteRefusal } from "@/lib/api/same-origin";
+import { withDb } from "@/lib/api/with-db";
 import { type DbContext, getUserId, runWithDbContext } from "@/lib/db/context";
-import { DEMO_CHAT_TURN_CAP, getDemoSession, incrementChatTurn } from "@/lib/db/demo";
+import { DEMO_CHAT_TURN_CAP, getChatTurnsUsed, incrementChatTurn } from "@/lib/db/demo";
 import {
   appendMessage,
   type ChatAttachmentMeta,
@@ -75,6 +83,14 @@ import { createMemoryTools } from "@/lib/memory/tools";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+// A turn with the most images the composer sends (10, each a 2048 px JPEG as
+// base64) plus a long history fits well within this.
+const MAX_CHAT_BODY_BYTES = 30 * 1024 * 1024;
+
+// Estimated input tokens of one turn after compression. The context budget is
+// 32k; anything near this is pasted bulk text, not a conversation.
+const MAX_TURN_INPUT_TOKENS = 48_000;
 
 interface IncomingPayload {
   messages: UIMessage[] | ModelMessage[];
@@ -212,6 +228,29 @@ function stubResponse(message: string, threadId?: string): Response {
     `data: ${JSON.stringify({ type: "text", text: message })}\n\ndata: [DONE]\n\n`,
     { status: 200, headers },
   );
+}
+
+/**
+ * The reply for a user already at today's token cap or the optional cents cap,
+ * or null when they may go on. Both reset at UTC midnight as the usage date key
+ * rolls over. The token figure shows only when the token cap is the one that
+ * tripped: a cents figure is operator-internal.
+ */
+function dailyLimitStub(userId: string, threadId: string): Response | null {
+  const tier = getTier(userId);
+  const overTokens = isOverDailyCap(userId, tier);
+  if (!overTokens && !isOverDailyCostCap(userId, tier)) return null;
+  const reset =
+    "It resets at midnight UTC. Your dashboard and saved notes still work — " +
+    "come back tomorrow to keep chatting.";
+  const limit = stubResponse(
+    overTokens
+      ? `You've reached today's usage limit (${dailyTokenBudget(tier).toLocaleString()} tokens). ${reset}`
+      : `You've reached today's usage limit. ${reset}`,
+    threadId,
+  );
+  limit.headers.set("x-daily-limit", "reached");
+  return limit;
 }
 
 // Observability for the "empty turn" failure mode (issue #21). When a turn ends
@@ -490,6 +529,8 @@ function streamAdvisorResponse(opts: AdvisorStreamOptions): Response {
 }
 
 export async function POST(req: Request) {
+  const foreign = foreignWriteRefusal(req);
+  if (foreign) return foreign;
   // IP-keyed rate limit — separate from the per-session demo turn cap; this
   // catches noisy clients regardless of whether they're owner or demo.
   const ip = clientIp(req);
@@ -504,29 +545,32 @@ export async function POST(req: Request) {
     );
   }
 
-  const store = await cookies();
-  const demoId = store.get(DEMO_COOKIE)?.value;
-
-  const body = (await req.json().catch(() => ({}))) as IncomingPayload;
-  if (!body.messages || !Array.isArray(body.messages)) {
-    return NextResponse.json({ error: "expected_messages" }, { status: 400 });
-  }
-
-  // Demo turn-cap check happens before we open a DB context — the cap is
-  // independent of any thread state.
-  if (demoId) {
-    const session = getDemoSession(demoId);
-    if (!session) {
-      return NextResponse.json({ error: "demo_session_expired" }, { status: 401 });
-    }
-    if (session.chatTurnsUsed >= DEMO_CHAT_TURN_CAP) {
+  return await withDb(async (ctx) => {
+    // Who this is comes from the context alone, so a signed-in user with a
+    // leftover demo cookie still gets their own limits.
+    const demoId = ctx.isDemo ? ctx.sessionId : undefined;
+    if (demoId && getChatTurnsUsed(demoId) >= DEMO_CHAT_TURN_CAP) {
       return stubResponse(
         `You've used all ${DEMO_CHAT_TURN_CAP} demo chat turns. Sign up to keep chatting — your demo data won't carry over.`,
       );
     }
-  }
 
-  return await withDb(async (ctx) => {
+    // Read only now: a caller without a session never gets a body parsed.
+    const parsed = await readJsonBody(req, MAX_CHAT_BODY_BYTES);
+    if (!parsed.ok && parsed.reason === "too_large") {
+      return NextResponse.json({ error: "too_large" }, { status: 413 });
+    }
+    const body = (parsed.ok && isObj(parsed.value)
+      ? parsed.value
+      : {}) as unknown as IncomingPayload;
+    if (
+      !Array.isArray(body.messages) ||
+      body.messages.length === 0 ||
+      !body.messages.every((m) => isObj(m))
+    ) {
+      return NextResponse.json({ error: "expected_messages" }, { status: 400 });
+    }
+
     // Resolve or create a thread. A client that hasn't loaded an existing
     // thread sends no threadId — we create one here and surface it in the
     // response headers so the client can attach to it for follow-up turns.
@@ -600,15 +644,28 @@ export async function POST(req: Request) {
     // Composed fresh here from validated metadata; never the persisted `content`.
     // Text turns convert byte-identically to before.
     const turnImages: TurnImage[] = hasImages ? extractTurnImages(body.messages) : [];
-    const bodyMessages = hasImages
-      ? stripDriverImages(
-          injectAttachmentNote(
+    // Images on earlier turns were read when they were sent, so none goes again.
+    const bodyMessages = stripDriverImages(
+      hasImages
+        ? injectAttachmentNote(
             body.messages,
             `${composeAttachmentNote(attachments, imageCount)}\n${VISION_TOOL_DIRECTIVE}`,
-          ),
-        )
-      : body.messages;
+          )
+        : body.messages,
+    );
     const modelMessages = await toModelMessagesAsync(bodyMessages);
+
+    // The daily limit and the demo ceiling come before any model call, the
+    // summarizer's below included.
+    if (userId !== null) {
+      const limit = dailyLimitStub(userId, threadId);
+      if (limit) return limit;
+    } else if (demoId && !globalRateLimit(DEMO_CHAT_GLOBAL_RATE_LIMIT).ok) {
+      return stubResponse(
+        "The demo is very busy right now. Please try again later, or sign up to keep chatting.",
+        threadId,
+      );
+    }
 
     // Context-budget compression. When the assembled input crosses
     // ~80% of the model's context budget, fold older turns into a summary and
@@ -623,6 +680,14 @@ export async function POST(req: Request) {
       // Migration-free persistence: one SUMMARY_ROLE row per thread, excluded
       // from display + search. Never deletes user/assistant rows.
       upsertSummary(threadId, compression.summary);
+    }
+    // What is left is sent in full, so a few huge recent messages could cost more
+    // than a whole day's allowance in one turn.
+    if (compression.compressedTokens > MAX_TURN_INPUT_TOKENS) {
+      return stubResponse(
+        "That's too much text for one message. Please shorten it, or start a new chat.",
+        threadId,
+      );
     }
     const setContextHeader = (res: Response): void => {
       if (compression.thresholdCrossed) {
@@ -717,25 +782,6 @@ export async function POST(req: Request) {
     // single-owner behavior.
     if (userId !== null) {
       const tier = getTier(userId);
-
-      // Hard gate BEFORE forwarding to OpenRouter: a user already at/over EITHER
-      // the token cap or the optional cents cost cap never starts a (possibly
-      // paid) request. Both reset at UTC midnight as the usage date key rolls
-      // over. The token figure is only surfaced when the token cap is the one
-      // that tripped — a cents figure is operator-internal, so a cost-cap stop
-      // stays generic.
-      const overTokens = isOverDailyCap(userId, tier);
-      if (overTokens || isOverDailyCostCap(userId, tier)) {
-        const reset =
-          "It resets at midnight UTC. Your dashboard and saved notes still work — " +
-          "come back tomorrow to keep chatting.";
-        const message = overTokens
-          ? `You've reached today's usage limit (${dailyTokenBudget(tier).toLocaleString()} tokens). ${reset}`
-          : `You've reached today's usage limit. ${reset}`;
-        const limit = stubResponse(message, finalThreadId);
-        limit.headers.set("x-daily-limit", "reached");
-        return limit;
-      }
 
       // The tier chat chain drives every turn (public pins reasoning off; trusted
       // keeps the intent-gated effort), with cache affinity pinned by thread id.

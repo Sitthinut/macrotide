@@ -23,9 +23,23 @@ const swrConfig = {
   dedupingInterval: 10_000,
 };
 
+// A demo session ends after an idle hour or a server restart. Then "/" shows the
+// landing page, so go there instead of leaving screens that can't load. Asks once
+// more first, so one route's own refusal never sends anyone away.
+let leaving = false;
+async function leaveEndedDemo(err: unknown) {
+  if (leaving || (err as { status?: number } | null)?.status !== 401) return;
+  leaving = true;
+  const again = await fetch("/api/holdings").catch(() => null);
+  if (again?.status === 401) window.location.assign("/");
+  else leaving = false;
+}
+
+const demoConfig = { ...swrConfig, onError: leaveEndedDemo };
+
 export default function ClientApp({ isDemo }: { isDemo: boolean }) {
   return (
-    <SWRConfig value={swrConfig}>
+    <SWRConfig value={isDemo ? demoConfig : swrConfig}>
       <App isDemo={isDemo} />
     </SWRConfig>
   );

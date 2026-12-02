@@ -45,9 +45,13 @@ vi.mock("@/lib/db/client", () => ({
 
 const demoDb = { __which: "demo-db" } as unknown;
 const demoSqlite = { __which: "demo-sqlite" } as unknown;
-const mockGetOrCreateDemoSession = vi.fn((_id: string) => ({ db: demoDb, sqlite: demoSqlite }));
+const DEMO_ID = "0b8f7a52-6f0e-4c1b-9a5e-3d2c1b0a9f8e";
+const mockGetDemoSession = vi.fn((id: string) =>
+  id === DEMO_ID ? { db: demoDb, sqlite: demoSqlite } : undefined,
+);
 vi.mock("@/lib/db/demo", () => ({
-  getOrCreateDemoSession: (id: string) => mockGetOrCreateDemoSession(id),
+  DEMO_COOKIE: "macrotide_demo",
+  getDemoSession: (id: string) => mockGetDemoSession(id),
 }));
 
 // runWithDbContext just runs the fn; we capture the ctx it was handed.
@@ -72,7 +76,7 @@ beforeEach(() => {
 describe("withDb routing precedence", () => {
   it("authenticated user wins over a stale demo cookie -> owner context", async () => {
     mockRequireUser.mockResolvedValue("user-123");
-    setDemoCookie("demo-abc"); // stale demo cookie present
+    setDemoCookie(DEMO_ID); // stale demo cookie present
 
     const ctx = await withDb((c) => c);
 
@@ -83,25 +87,25 @@ describe("withDb routing precedence", () => {
     expect(ctx.appSqlite).toBe(appSqlite);
     expect(ctx.marketDb).toBe(marketDb);
     // The demo session must never be materialized for a logged-in user.
-    expect(mockGetOrCreateDemoSession).not.toHaveBeenCalled();
+    expect(mockGetDemoSession).not.toHaveBeenCalled();
   });
 
   it("anonymous user + demo cookie -> isolated demo context", async () => {
     mockRequireUser.mockResolvedValue(null);
-    setDemoCookie("demo-abc");
+    setDemoCookie(DEMO_ID);
 
     const ctx = await withDb((c) => c);
 
     expect(ctx.isDemo).toBe(true);
     expect(ctx.userId).toBeNull();
-    expect(ctx.sessionId).toBe("demo-abc");
+    expect(ctx.sessionId).toBe(DEMO_ID);
     // Demo: app handle is the isolated in-memory session …
     expect(ctx.appDb).toBe(demoDb);
     expect(ctx.appSqlite).toBe(demoSqlite);
     // … but market data is the shared real market.db.
     expect(ctx.marketDb).toBe(marketDb);
     expect(ctx.marketSqlite).toBe(marketSqlite);
-    expect(mockGetOrCreateDemoSession).toHaveBeenCalledWith("demo-abc");
+    expect(mockGetDemoSession).toHaveBeenCalledWith(DEMO_ID);
   });
 
   it("AUTH_DISABLED + no user + no cookie -> owner singleton, userId null (single-owner dev)", async () => {
@@ -116,7 +120,7 @@ describe("withDb routing precedence", () => {
     expect(ctx.sessionId).toBe("owner");
     expect(ctx.appDb).toBe(appDb);
     expect(ctx.marketDb).toBe(marketDb);
-    expect(mockGetOrCreateDemoSession).not.toHaveBeenCalled();
+    expect(mockGetDemoSession).not.toHaveBeenCalled();
   });
 });
 
@@ -130,7 +134,7 @@ describe("withDb deny-by-default auth (#187)", () => {
 
     expect(res.status).toBe(401);
     expect(fn).not.toHaveBeenCalled();
-    expect(mockGetOrCreateDemoSession).not.toHaveBeenCalled();
+    expect(mockGetDemoSession).not.toHaveBeenCalled();
   });
 
   it("explicit public route serves the anonymous owner-null context (no 401)", async () => {
@@ -153,14 +157,22 @@ describe("withDb deny-by-default auth (#187)", () => {
     expect(ctx.isDemo).toBe(false);
   });
 
+  it("a cookie for no live demo session gets a 401", async () => {
+    for (const id of ["made-up", `${DEMO_ID}x`]) {
+      setDemoCookie(id);
+      const res = (await withDb(() => "reached")) as unknown as Response;
+      expect(res.status, id).toBe(401);
+    }
+  });
+
   it("demo cookie is allowed through", async () => {
     mockRequireUser.mockResolvedValue(null);
-    setDemoCookie("demo-abc");
+    setDemoCookie(DEMO_ID);
 
     const ctx = await withDb((c) => c);
 
     expect(ctx.isDemo).toBe(true);
-    expect(ctx.sessionId).toBe("demo-abc");
+    expect(ctx.sessionId).toBe(DEMO_ID);
   });
 });
 
@@ -182,7 +194,7 @@ describe("requireApiSession (gate for non-withDb routes)", () => {
 
   it("returns null (allowed) for a demo session", async () => {
     mockRequireUser.mockResolvedValue(null);
-    setDemoCookie("demo-abc");
+    setDemoCookie(DEMO_ID);
 
     expect(await requireApiSession()).toBeNull();
   });

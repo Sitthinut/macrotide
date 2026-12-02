@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { clientIp, type RateLimitConfig, rateLimit } from "@/lib/api/rate-limit";
-import { DEMO_COOKIE } from "@/lib/api/with-db";
-import { dropDemoSession, getOrCreateDemoSession } from "@/lib/db/demo";
+import { createDemoSession, DEMO_COOKIE, dropDemoSession } from "@/lib/db/demo";
 
 const COOKIE_MAX_AGE = 60 * 60 * 24; // 24h; demo data is in-memory and TTL'd separately
 
@@ -30,7 +29,7 @@ export async function POST(req: Request) {
   const id = randomUUID();
   // Materialize the session synchronously so the first page render after
   // setting the cookie finds an existing DB instead of racing the factory.
-  getOrCreateDemoSession(id);
+  createDemoSession(id);
   // The session id is the httpOnly cookie's job — don't also echo it in the body.
   const res = NextResponse.json({ ok: true });
   res.cookies.set(DEMO_COOKIE, id, {

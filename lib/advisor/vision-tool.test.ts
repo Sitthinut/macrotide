@@ -60,6 +60,22 @@ describe("extractTurnImages", () => {
 });
 
 describe("stripDriverImages", () => {
+  it("drops images on earlier turns too, in either message shape", () => {
+    const out = stripDriverImages([
+      userMsg([{ type: "text", text: "first" }, imgPart()]),
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "second" },
+          { type: "image", image: "x" },
+        ],
+      },
+      userMsg([{ type: "text", text: "now" }]),
+    ] as never);
+    expect(JSON.stringify(out)).not.toContain("image");
+    expect(out).toHaveLength(3);
+  });
+
   it("removes image file parts but keeps text", () => {
     const out = stripDriverImages([userMsg([{ type: "text", text: "hi" }, imgPart()])] as never);
     const last = out[out.length - 1] as { parts: { type: string }[] };

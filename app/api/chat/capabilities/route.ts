@@ -2,7 +2,8 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { isDemoVisionEnabled } from "@/lib/advisor/image-turn";
 import { resolveVisionProvider } from "@/lib/ai/provider";
-import { DEMO_COOKIE } from "@/lib/api/with-db";
+import { requireUser } from "@/lib/auth/require-user";
+import { DEMO_COOKIE } from "@/lib/db/demo";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +16,8 @@ export const dynamic = "force-dynamic";
 // visible to the client.
 export async function GET() {
   const store = await cookies();
-  const isDemo = !!store.get(DEMO_COOKIE)?.value;
+  // A signed-in user stays one whatever demo cookie lingers (as in withDb).
+  const isDemo = !!store.get(DEMO_COOKIE)?.value && !(await requireUser());
   const visionReady = resolveVisionProvider({ demo: isDemo }).ready;
   const imageUpload = visionReady && (!isDemo || isDemoVisionEnabled());
   return NextResponse.json({ imageUpload });
