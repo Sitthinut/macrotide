@@ -25,6 +25,9 @@ services:
       - MARKET_DB_PATH=/app/data/market.db
     ports:
       - "127.0.0.1:3100:3000"
+    # The app needs no Linux privilege, and nothing in it may gain one.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     volumes:
       # Both SQLite files + app.db's daily backups. Bind mount so the host's
       # restic backup picks them up (mirrors the searxng/agent service
