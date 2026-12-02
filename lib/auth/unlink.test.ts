@@ -9,15 +9,18 @@ import {
 } from "@/lib/db/schema";
 import { UNLINK_LOCKOUT_CODE } from "./account-rules";
 import { auth } from "./index";
-import { isPlaceholderEmail } from "./placeholder-email";
+import { isPlaceholderEmail, placeholderEmail } from "./placeholder-email";
 
 // Drives better-auth's real /unlink-account endpoint, with macrotide's account
 // hooks, against the per-worker test app.db (tests/setup-db.ts).
 
 async function userWithGoogle() {
-  const email = `unlink-${randomUUID()}@example.test`;
   const { headers: setCookie, response } = await auth.api.signUpEmail({
-    body: { email, name: "Unlink Test", password: randomBytes(24).toString("base64url") },
+    body: {
+      email: placeholderEmail(),
+      name: "Unlink Test",
+      password: randomBytes(24).toString("base64url"),
+    },
     returnHeaders: true,
   });
   const cookie = setCookie
@@ -31,6 +34,12 @@ async function userWithGoogle() {
     providerId: "google",
     accountId: `google-sub-${randomUUID()}`,
   });
+  // What linking adopts from Google, which this shortcut skips.
+  appDb
+    .update(userTable)
+    .set({ email: `unlink-${randomUUID()}@example.test`, emailVerified: true })
+    .where(eq(userTable.id, userId))
+    .run();
   return { userId, google, headers: new Headers({ cookie }) };
 }
 

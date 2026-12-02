@@ -38,6 +38,36 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   apply to apps already connected to add, too: an app can now record at most 50
   transactions at a time (down from 200), and its changes count against the
   same hourly and daily limits.
+- **AI use is counted everywhere, and checked before it starts.** Chat titles,
+  summaries of long chats and memory notes now count against the daily limit
+  along with chat and screenshot import, and the limit is checked before any of
+  them runs. Very long pasted text gets a clear message instead of being sent.
+- **The demo no longer reads screenshots.** Importing from a screenshot needs an
+  account; everything else in the demo works as before. A demo ends after an idle
+  hour, and all demos share an hourly ceiling for Advisor messages.
+- **Price lookups follow what you hold.** Refreshing quotes covers your own
+  holdings, US price charts cover listed stocks and ETFs, and exchange rates need
+  a session, so the free market-data quotas serve real use.
+- **Broker sync checks who is sending first, and keeps each person's orders
+  apart.** An export is read only after its sender is known, the import token
+  stays out of the broker's website, and recognizing an order that was already
+  imported looks only at your own portfolios.
+- **Pages load only from Macrotide itself.** A content policy limits what a page
+  may load and where it may send anything, pictures in Advisor replies show their
+  description instead of loading, and the Advisor treats journal entries and text
+  in images as information, not instructions.
+- **Visits and security events are logged.** In production the server prints one
+  structured line per request and per event such as a sign-in, a new API key or a
+  connected app, without search terms, message content or credentials. The
+  Privacy page says what is kept and for how long.
+- **Signing up and signing in accept only what the app offers.** An account is
+  created with a passkey or with Google, and sign-in endpoints no screen uses are
+  off. Starting to connect an app is rate limited, and an app nobody approved
+  within a day is forgotten.
+- **The app's data can be changed only from the app.** Writes from pages on other
+  addresses are refused, and so are oversized requests. The container drops every
+  Linux privilege, and routine dependency updates wait a week after their release
+  before they merge themselves (security updates don't).
 - **Broker sync has size limits and saves all or nothing.** One sync can
   include up to 50 broker accounts, and each user can link up to 100 (accounts
   already linked keep syncing). The login label, account and fund names, order

@@ -5,7 +5,7 @@ import { mcp } from "@better-auth/mcp";
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { jwt } from "better-auth/plugins";
 import { and, eq, inArray } from "drizzle-orm";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
@@ -16,6 +16,7 @@ import {
   user as userTable,
 } from "@/lib/db/schema";
 import { MCP_SCOPES } from "@/lib/mcp/scopes";
+import { logSecurityEvent } from "@/lib/security-log";
 import {
   shouldAdoptOnLink,
   shouldBlockUnlink,
@@ -25,7 +26,7 @@ import {
 } from "./account-rules";
 import { baseURL, mcpResource, mcpResourceProblem } from "./base-url";
 import { idTokenEmail } from "./id-token";
-import { isPlaceholderEmail, placeholderEmail } from "./placeholder-email";
+import { isMintedPlaceholder, isPlaceholderEmail, placeholderEmail } from "./placeholder-email";
 import { socialProvidersConfig } from "./providers";
 import { provisionNewUser } from "./provision";
 
@@ -148,6 +149,36 @@ function resetEmailIfNoProvider(account: { userId: string; providerId: string })
   }
 }
 
+/** Write the security-log line for an auth call that changes who can get in, if it is one. */
+function logAuthEvent(
+  path: string,
+  returned: unknown,
+  who: { newUserId?: string; userId?: string; accepted: boolean },
+): void {
+  // better-auth answers a redirect by throwing it; a refused Google sign-in is one
+  // too, with the reason in its address.
+  const answer = returned instanceof APIError ? returned : null;
+  const location = new Headers(answer?.headers as HeadersInit | undefined).get("location") ?? "";
+  const failed = (answer?.statusCode ?? 200) >= 400 || /[?&]error=/.test(location);
+  const outcome = failed ? "failed" : "ok";
+  const method = path.startsWith("/callback/") ? "google" : "passkey";
+  if (path === "/passkey/verify-authentication" || path.startsWith("/callback/")) {
+    // A callback without a new session linked a provider, which has its own line.
+    if (who.newUserId) logSecurityEvent("sign_in", { userId: who.newUserId, detail: method });
+    else if (failed) logSecurityEvent("sign_in", { outcome: "failed", detail: method });
+  } else if (path === "/sign-up/email") {
+    logSecurityEvent("account_created", { outcome, userId: who.newUserId, detail: "passkey" });
+  } else if (path === "/passkey/verify-registration") {
+    logSecurityEvent("passkey_added", { outcome, userId: who.userId });
+  } else if (path === "/passkey/delete-passkey") {
+    logSecurityEvent("passkey_removed", { outcome, userId: who.userId });
+  } else if (path === "/revoke-sessions") {
+    logSecurityEvent("sign_out_everywhere", { outcome, userId: who.userId });
+  } else if (path === "/oauth2/consent" && who.accepted) {
+    logSecurityEvent("app_connected", { outcome, userId: who.userId });
+  }
+}
+
 function rpName(): string {
   return process.env.AUTH_RP_NAME ?? "Macrotide";
 }
@@ -157,11 +188,11 @@ function rpId(): string | undefined {
 }
 
 function origins(): string[] {
-  // Always allow the dev origin; production should set PUBLIC_APP_URL.
-  const list = ["http://localhost:3000"];
-  const prod = baseURL();
-  if (prod !== "http://localhost:3000") list.push(prod);
-  return list;
+  // The dev origin only outside production, where a page on a visitor's own
+  // machine has no business here. The app's own origin is last (see `origin` below).
+  const app = baseURL();
+  const dev = "http://localhost:3000";
+  return process.env.NODE_ENV === "production" || app === dev ? [app] : [dev, app];
 }
 
 // Dev fallback so `npm run dev` works without setup. Long enough to clear
@@ -194,19 +225,60 @@ export const auth = betterAuth({
   database: drizzleAdapter(appDb, { provider: "sqlite" }),
   secret: authSecret(),
   trustedOrigins: origins(),
-  // The JWT plugin's `/token` mints a JWT for any signed-in browser session.
-  // Nothing here uses it, and leaving it on would let a session cookie become a
-  // bearer token, so it is switched off. MCP access tokens come only from the
-  // OAuth flow (`/oauth2/token`).
-  disabledPaths: ["/token"],
+  // Endpoints nothing here uses, each of which would give a caller something the
+  // app never offers:
+  //   - `/token` (the JWT plugin) turns any browser session into a bearer token;
+  //     MCP access tokens come only from the OAuth flow (`/oauth2/token`);
+  //   - the password ones: there is no password sign-in (see emailAndPassword);
+  //   - `/get-access-token` and `/refresh-token` hand out the user's Google token;
+  //   - the consent ones bypass lib/mcp/connected-apps.ts, which also deletes the
+  //     tokens a grant issued.
+  disabledPaths: [
+    "/token",
+    "/sign-in/email",
+    "/change-password",
+    "/verify-password",
+    "/get-access-token",
+    "/refresh-token",
+    "/oauth2/delete-consent",
+    "/oauth2/update-consent",
+  ],
+  // The limiter and session records read the visitor's address from the header the
+  // proxy in front sets, as lib/api/rate-limit.ts does. An IPv6 user holds a whole
+  // /64, so it counts as one address.
+  advanced: {
+    ipAddress: {
+      ipAddressHeaders: ["cf-connecting-ip", "x-forwarded-for"],
+      ipv6Subnet: 64,
+    },
+  },
+  hooks: {
+    // Passkey signup claims no email: the only address this endpoint takes is the
+    // placeholder the login page mints (ADR 0001).
+    before: createAuthMiddleware(async (ctx) => {
+      if (ctx.path === "/sign-up/email" && !isMintedPlaceholder(ctx.body?.email)) {
+        throw new APIError("FORBIDDEN", {
+          code: "EMAIL_SIGNUP_DISABLED",
+          message: "Create an account with a passkey or with Google.",
+        });
+      }
+    }),
+    after: createAuthMiddleware(async (ctx) => {
+      logAuthEvent(ctx.path, ctx.context.returned, {
+        newUserId: ctx.context.newSession?.user.id,
+        userId: ctx.context.session?.user.id,
+        accepted: (ctx.body as { accept?: unknown } | undefined)?.accept === true,
+      });
+    }),
+  },
   // Email/password is enabled ONLY to bootstrap passkey signup.
   // createAccountWithPasskey() in app/(auth)/login/page.tsx calls
   // authClient.signUp.email() to create the user record and obtain a session,
   // then immediately calls authClient.passkey.addPasskey() — passkey remains
   // the only real login method because no password sign-in UI is exposed and
   // the signup flow sets a random unknowable password.
-  // This is a bootstrap stopgap: OAuth will eventually replace this
-  // mechanism, at which point emailAndPassword can be disabled.
+  // Sign-up takes only a minted placeholder address (`hooks.before`) and password
+  // sign-in is off (`disabledPaths`).
   //
   // INVARIANT (guarded by lib/auth/no-reset-flow.test.ts): do NOT wire a
   // password-reset / "forgot password" flow (sendResetPassword, etc.) while this
@@ -299,6 +371,12 @@ export const auth = betterAuth({
           idToken?: string | null;
         }) => {
           adoptProviderEmail(newAccount);
+          if (SOCIAL_PROVIDERS.includes(newAccount.providerId)) {
+            logSecurityEvent("provider_linked", {
+              userId: newAccount.userId,
+              detail: newAccount.providerId,
+            });
+          }
         },
       },
       delete: {
@@ -319,6 +397,7 @@ export const auth = betterAuth({
         // reset it to an emailless placeholder.
         after: async (acct: { userId: string; providerId: string }) => {
           resetEmailIfNoProvider(acct);
+          logSecurityEvent("provider_unlinked", { userId: acct.userId, detail: acct.providerId });
         },
       },
     },

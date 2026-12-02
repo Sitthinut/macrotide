@@ -20,14 +20,19 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { requireMcpAuth } from "@better-auth/mcp";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { clientIp, isRateLimited, type RateLimitConfig, rateLimit } from "@/lib/api/rate-limit";
+import { readJsonBody } from "@/lib/api/read-json-body";
 import { auth } from "@/lib/auth";
 import { baseURL, mcpEnabled, mcpResource } from "@/lib/auth/base-url";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import type { DbContext } from "@/lib/db/context";
+import { noteRequestUser } from "@/lib/request-info";
 import { APP_KEY_PREFIX, resolveAppKey } from "./app-keys";
 import { hostOf, liveGrant, pruneSpentOAuthTokens } from "./connected-apps";
 import { MCP_EDIT_SCOPE, MCP_PATH, MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./scopes";
 import { buildMcpServer, type McpPrincipal } from "./server";
+
+/** One MCP request's body: far more than the largest write (200 transactions) needs. */
+const MAX_MCP_BODY_BYTES = 2 * 1024 * 1024;
 
 /** Calls per minute per user, across all of their clients and keys. */
 export const MCP_RATE_LIMIT: RateLimitConfig = {
@@ -95,7 +100,17 @@ const protocolHandler = createMcpHandler(
 export async function serveForPrincipal(req: Request, principal: McpPrincipal): Promise<Response> {
   if (!principal.userId) return invalidToken("The credential names no user.");
   if (!principal.scopes.has(MCP_READ_SCOPE)) return insufficientScope(MCP_READ_SCOPE);
-  const rl = rateLimit(principal.userId, MCP_RATE_LIMIT);
+  noteRequestUser(principal.userId);
+  const body = await readJsonBody(req, MAX_MCP_BODY_BYTES);
+  if (!body.ok) {
+    return body.reason === "too_large"
+      ? jsonRpcError(413, "The request is too large.")
+      : jsonRpcError(400, "Expected a JSON body.");
+  }
+  // One HTTP request can carry a batch of calls; each counts.
+  const calls = Array.isArray(body.value) ? Math.max(1, body.value.length) : 1;
+  let rl = rateLimit(principal.userId, MCP_RATE_LIMIT);
+  for (let i = 1; i < calls && rl.ok; i++) rl = rateLimit(principal.userId, MCP_RATE_LIMIT);
   if (!rl.ok) {
     const retry = Math.ceil(rl.resetMs / 1000);
     return jsonRpcError(429, `Rate limit exceeded. Retry after ${retry} seconds.`, {
@@ -104,7 +119,13 @@ export async function serveForPrincipal(req: Request, principal: McpPrincipal): 
   }
   pruneSpentOAuthTokens();
   const ctx = ownerContext(principal.userId);
-  return requestPrincipal.run({ principal, ctx }, () => protocolHandler.fetch(req));
+  const read = new Request(req.url, {
+    method: req.method,
+    headers: req.headers,
+    body: JSON.stringify(body.value),
+    signal: req.signal,
+  });
+  return requestPrincipal.run({ principal, ctx }, () => protocolHandler.fetch(read));
 }
 
 /** Resolve verified OAuth claims to a principal, requiring a live grant. */

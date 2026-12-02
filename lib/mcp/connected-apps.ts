@@ -3,7 +3,7 @@ import "server-only";
 // granted access, and revoking a grant. Reads and writes better-auth's OAuth
 // tables in the owner app.db directly (they're auth infrastructure, not
 // per-request user data), always filtered by the user id passed in.
-import { and, desc, eq, lt } from "drizzle-orm";
+import { and, desc, eq, lt, notInArray } from "drizzle-orm";
 import { appDb } from "@/lib/db/client";
 import {
   oauthAccessToken,
@@ -145,6 +145,20 @@ export function pruneSpentOAuthTokens(now = Date.now()): void {
   const cutoff = new Date(now - EXPIRED_TOKEN_RETENTION_MS);
   appDb.delete(oauthAccessToken).where(lt(oauthAccessToken.expiresAt, cutoff)).run();
   appDb.delete(oauthRefreshToken).where(lt(oauthRefreshToken.expiresAt, cutoff)).run();
+  // An app nobody approved within a day: its row came from an attempt that went
+  // nowhere, and a new attempt fetches it again.
+  appDb
+    .delete(oauthClient)
+    .where(
+      and(
+        lt(oauthClient.createdAt, cutoff),
+        notInArray(
+          oauthClient.clientId,
+          appDb.select({ id: oauthConsent.clientId }).from(oauthConsent),
+        ),
+      ),
+    )
+    .run();
 }
 
 /** Test hook: let the next prune run regardless of the throttle. */

@@ -23,6 +23,15 @@ export function placeholderEmail(): string {
   return `${crypto.randomUUID()}@${PLACEHOLDER_EMAIL_DOMAIN}`;
 }
 
+const MINTED = new RegExp(
+  `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}@${PLACEHOLDER_EMAIL_DOMAIN.replace(".", "\\.")}$`,
+);
+
+/** True only for an address in the exact form `placeholderEmail` mints. */
+export function isMintedPlaceholder(email: unknown): boolean {
+  return typeof email === "string" && MINTED.test(email);
+}
+
 /**
  * True when `email` is a synthetic placeholder (a passkey-only account that
  * hasn't adopted a real provider email yet). Robust because `.invalid` can
