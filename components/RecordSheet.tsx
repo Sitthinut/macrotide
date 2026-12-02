@@ -57,6 +57,16 @@ import type { ImportSeedRow } from "@/lib/stores/import-seed";
 // localStorage flag: user dismissed the "connect your broker" CTA in the Add sheet.
 const BROKER_CTA_DISMISS_KEY = "macrotide_hide_broker_cta";
 
+const UNREADABLE = "Couldn't read those files. Try a sharper screenshot, or paste the rows.";
+
+interface ImportProblem {
+  error?: string;
+  message?: string;
+}
+
+/** A refused screenshot import; its message is written for the person. */
+class ImportRefused extends Error {}
+
 // "opening" is the Starting balance (snapshot anchor); the rest are trade deltas.
 type RowKind = TxnKind;
 
@@ -577,7 +587,12 @@ export function RecordSheet({
     if (capturedAt) fd.append("capturedAt", capturedAt);
     if (as) fd.append("as", as);
     const res = await fetch("/api/import/image", { method: "POST", body: fd });
-    if (!res.ok) throw new Error(String(res.status));
+    if (!res.ok) {
+      const problem = (await res.json().catch(() => null)) as ImportProblem | null;
+      // Not about the picture, so "try a sharper one" would be wrong.
+      const known = problem?.error === "not_in_demo" || problem?.error === "daily_limit";
+      throw new ImportRefused(known && problem?.message ? problem.message : UNREADABLE);
+    }
     const body = (await res.json()) as {
       docType: ImportDocType;
       confidence: "high" | "low";
@@ -625,9 +640,9 @@ export function RecordSheet({
         setEditing(null);
         setRows((prev) => [...prev.filter((r) => !isBlankManual(r)), ...collected]);
         setUnsure(unsureFile);
-      } else setError("Couldn't read those files. Try a sharper screenshot, or paste the rows.");
-    } catch {
-      setError("Couldn't read those files. Try a sharper screenshot, or paste the rows.");
+      } else setError(UNREADABLE);
+    } catch (e) {
+      setError(e instanceof ImportRefused ? e.message : UNREADABLE);
     } finally {
       setImgBusy(false);
     }

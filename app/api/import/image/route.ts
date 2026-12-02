@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { dailyLimitReached } from "@/lib/ai/meter";
 import {
   clientIp,
   globalRateLimit,
@@ -6,15 +7,11 @@ import {
   type RateLimitConfig,
   rateLimit,
 } from "@/lib/api/rate-limit";
+import { readFormBody } from "@/lib/api/read-json-body";
+import { foreignWriteRefusal } from "@/lib/api/same-origin";
 import { withDb } from "@/lib/api/with-db";
 import { getUserId } from "@/lib/db/context";
-import {
-  estimateCostMicros,
-  getTier,
-  isOverDailyCap,
-  isOverDailyCostCap,
-  recordUsage,
-} from "@/lib/db/queries/usage";
+import { estimateCostMicros, recordUsage } from "@/lib/db/queries/usage";
 import { deriveRowsWithNav } from "@/lib/portfolio/derive-rows";
 import {
   classifyImportImage,
@@ -31,6 +28,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_FORM_BYTES = MAX_BYTES + 64 * 1024; // the image plus the form's few text fields
 
 const IMAGE_OCR_RATE_LIMIT: RateLimitConfig = {
   scope: "import-image",
@@ -50,8 +48,9 @@ function badRequest(message: string): NextResponse<ErrorBody> {
 }
 
 export async function POST(req: Request) {
-  const ip = clientIp(req);
-  const rl = rateLimit(ip, IMAGE_OCR_RATE_LIMIT);
+  const foreign = foreignWriteRefusal(req);
+  if (foreign) return foreign;
+  const rl = rateLimit(clientIp(req), IMAGE_OCR_RATE_LIMIT);
   if (!rl.ok) {
     return NextResponse.json(
       { error: "rate_limited", retryAfterMs: rl.resetMs },
@@ -61,24 +60,53 @@ export async function POST(req: Request) {
       },
     );
   }
-  if (!process.env.OPENROUTER_API_KEY) {
-    return NextResponse.json(
-      {
-        error: "ocr_unavailable",
-        message:
-          "Image OCR requires OPENROUTER_API_KEY. Set it in .env.local — see docs/reference/auth-and-providers.md.",
-      },
-      { status: 503 },
-    );
-  }
+  // Who is asking comes before anything that costs: an anonymous call never gets
+  // its upload read, and never takes a share of the process-wide limit below.
+  return withDb(async (ctx) => {
+    // Reading a screenshot runs a paid vision model, which the demo doesn't get.
+    if (ctx.isDemo) {
+      return NextResponse.json(
+        {
+          error: "not_in_demo",
+          message: "Reading screenshots isn't available in the demo. Sign up to import from one.",
+        },
+        { status: 403 },
+      );
+    }
+    if (!process.env.OPENROUTER_API_KEY) {
+      return NextResponse.json(
+        {
+          error: "ocr_unavailable",
+          message:
+            "Image OCR requires OPENROUTER_API_KEY. Set it in .env.local — see docs/reference/auth-and-providers.md.",
+        },
+        { status: 503 },
+      );
+    }
+    // The same daily token and cost caps as chat: the vision model is the
+    // priciest paid path. (No user, under AUTH_DISABLED, is uncapped as in chat.)
+    if (dailyLimitReached()) {
+      return NextResponse.json(
+        {
+          error: "daily_limit",
+          message: "You've reached today's usage limit. It resets at midnight UTC.",
+        },
+        { status: 429, headers: { "x-daily-limit": "reached" } },
+      );
+    }
+    return readScreenshot(req);
+  });
+}
 
+async function readScreenshot(req: Request): Promise<NextResponse> {
   // We use multipart/form-data so the browser can stream the file directly.
-  let formData: FormData;
-  try {
-    formData = await req.formData();
-  } catch {
-    return badRequest("Expected multipart/form-data with an 'image' field.");
+  const form = await readFormBody(req, MAX_FORM_BYTES);
+  if (!form.ok) {
+    return form.reason === "too_large"
+      ? badRequest(`Image is too large. Max ${MAX_BYTES / 1024 / 1024} MB.`)
+      : badRequest("Expected multipart/form-data with an 'image' field.");
   }
+  const formData = form.value;
 
   const file = formData.get("image");
   if (!file || !(file instanceof File)) {
@@ -146,77 +174,57 @@ export async function POST(req: Request) {
   // extractors. Classify first (unless overridden), then run the matching one.
   // Response carries `docType` + `confidence` so the client can confirm a
   // low-confidence guess with the user. The image is never persisted.
-  return withDb(async () => {
-    // Meter + cap the spend. An authenticated non-owner is gated by the same
-    // daily token + cents caps as chat (owner = userId null → uncapped, like the
-    // owner chat path; demo → null, bounded by the IP + global-breaker limits
-    // above). The vision model here is the priciest paid path, so it must not be
-    // the one unbudgeted route. Usage is recorded in `finally` so a call that
-    // spent tokens before a later failure still counts.
-    const userId = getUserId();
-    if (userId !== null) {
-      const tier = getTier(userId);
-      if (isOverDailyCap(userId, tier) || isOverDailyCostCap(userId, tier)) {
-        return NextResponse.json(
-          {
-            error: "daily_limit",
-            message: "You've reached today's usage limit. It resets at midnight UTC.",
-          },
-          { status: 429, headers: { "x-daily-limit": "reached" } },
-        );
-      }
+  //
+  // Count whatever was spent, in `finally` so a call that used tokens before a
+  // later failure still counts.
+  const userId = getUserId();
+  const acc = { input: 0, output: 0, costMicros: 0 };
+  const onUsage = (u: OcrUsage) => {
+    acc.input += u.inputTokens;
+    acc.output += u.outputTokens;
+    acc.costMicros += estimateCostMicros(u.modelId, u.inputTokens, u.outputTokens);
+  };
+
+  try {
+    let docType: ImportDocType;
+    let confidence: "high" | "low";
+    let asOf: string | null = null;
+    if (override) {
+      docType = override;
+      confidence = "high";
+    } else {
+      const c = await classifyImportImage({ data: buffer, mimeType: sniffed }, ctx, { onUsage });
+      docType = c.docType;
+      confidence = c.confidence;
+      asOf = c.asOf;
     }
 
-    const acc = { input: 0, output: 0, costMicros: 0 };
-    const onUsage = (u: OcrUsage) => {
-      acc.input += u.inputTokens;
-      acc.output += u.outputTokens;
-      acc.costMicros += estimateCostMicros(u.modelId, u.inputTokens, u.outputTokens);
-    };
-
-    try {
-      let docType: ImportDocType;
-      let confidence: "high" | "low";
-      let asOf: string | null = null;
-      if (override) {
-        docType = override;
-        confidence = "high";
-      } else {
-        const c = await classifyImportImage({ data: buffer, mimeType: sniffed }, ctx, { onUsage });
-        docType = c.docType;
-        confidence = c.confidence;
-        asOf = c.asOf;
-      }
-
-      if (docType === "transactions") {
-        const transactions = await extractTransactionRows(
-          { data: buffer, mimeType: sniffed },
-          { onUsage },
-        );
-        return NextResponse.json({ docType, confidence, asOf, transactions }, { status: 200 });
-      }
-
-      const extracted = await extractStructuredHoldings(
+    if (docType === "transactions") {
+      const transactions = await extractTransactionRows(
         { data: buffer, mimeType: sniffed },
         { onUsage },
       );
-      // Derive units/avgCost from the NAV on the snapshot's own date (#130),
-      // falling back to the latest NAV (shared with the advisor's
-      // propose_holdings_import tool — see lib/portfolio/derive-rows.ts).
-      const holdings = deriveRowsWithNav(extracted, asOf ?? undefined);
-      return NextResponse.json({ docType, confidence, asOf, holdings }, { status: 200 });
-    } catch (err) {
-      if (err instanceof OcrProviderUnavailableError) {
-        return NextResponse.json(
-          { error: "provider_unavailable", message: err.message },
-          { status: 502 },
-        );
-      }
-      throw err;
-    } finally {
-      // Record whatever was spent (no-op at 0). Owner/demo (null) aren't metered,
-      // matching the chat owner path; the global breaker bounds them.
-      if (userId !== null) recordUsage(userId, acc.input, acc.output, undefined, acc.costMicros);
+      return NextResponse.json({ docType, confidence, asOf, transactions }, { status: 200 });
     }
-  });
+
+    const extracted = await extractStructuredHoldings(
+      { data: buffer, mimeType: sniffed },
+      { onUsage },
+    );
+    // Derive units/avgCost from the NAV on the snapshot's own date (#130),
+    // falling back to the latest NAV (shared with the advisor's
+    // propose_holdings_import tool — see lib/portfolio/derive-rows.ts).
+    const holdings = deriveRowsWithNav(extracted, asOf ?? undefined);
+    return NextResponse.json({ docType, confidence, asOf, holdings }, { status: 200 });
+  } catch (err) {
+    if (err instanceof OcrProviderUnavailableError) {
+      return NextResponse.json(
+        { error: "provider_unavailable", message: err.message },
+        { status: 502 },
+      );
+    }
+    throw err;
+  } finally {
+    if (userId !== null) recordUsage(userId, acc.input, acc.output, undefined, acc.costMicros);
+  }
 }

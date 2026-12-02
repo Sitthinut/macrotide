@@ -15,6 +15,7 @@
 // invisibly.
 import "server-only";
 import { generateText, type ModelMessage } from "ai";
+import { meterCall } from "./meter";
 import { resolveExtractorProvider } from "./provider";
 
 // Token estimation heuristic. We deliberately do NOT pull in a tokenizer
@@ -120,6 +121,7 @@ async function defaultSummarize(older: ModelMessage[]): Promise<string> {
       system: SUMMARIZATION_SYSTEM_PROMPT,
       messages: [{ role: "user", content: `Conversation so far:\n\n${transcript}\n\nSummary:` }],
     });
+    meterCall(result);
     return (result.text ?? "").trim().slice(0, MAX_SUMMARY_CHARS);
   } catch {
     // Best-effort: a summarizer failure must never drop turns. The caller

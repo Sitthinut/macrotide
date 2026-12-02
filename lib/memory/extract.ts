@@ -15,6 +15,7 @@
 //     injection layer filters them via INJECT_CONFIDENCE_THRESHOLD).
 import "server-only";
 import { generateText } from "ai";
+import { dailyLimitReached, meterCall } from "../ai/meter";
 import { resolveExtractorProvider } from "../ai/provider";
 import { type ChatMessage, listMessages } from "../db/queries/chat";
 import {
@@ -79,7 +80,7 @@ export interface ExtractionResult {
   /** Rows persisted to user_preferences this run. */
   saved: SavedExtraction[];
   /** Why we didn't run, when applicable: "no_provider" | "no_messages" | "model_error" | "no_facts". */
-  skipped?: "no_provider" | "no_messages" | "model_error" | "no_facts";
+  skipped?: "no_provider" | "no_messages" | "daily_limit" | "model_error" | "no_facts";
   /** Provider label for telemetry. */
   provider: string;
   /**
@@ -194,6 +195,8 @@ export async function extractSessionPreferences(
     priorSummary: opts.priorSummary,
   });
   if (!text) return { ...base, skipped: "no_messages" };
+  // The watermark stays, so these turns are read when the chat is next closed.
+  if (dailyLimitReached()) return { ...base, skipped: "daily_limit" };
 
   // The user's existing notes, for reconcile (add/update/skip). Passed as
   // delimited DATA — the system prompt tells the model not to follow anything
@@ -222,6 +225,7 @@ export async function extractSessionPreferences(
         system: EXTRACTION_SYSTEM_PROMPT,
         messages: [{ role: "user", content: userContent }],
       });
+      meterCall(result);
       parsed = parseExtraction(result.text ?? "");
     } catch {
       // transport / model error — retry (re-roll the chain)

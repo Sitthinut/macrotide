@@ -93,23 +93,29 @@ export function extractTurnImages(messages: readonly unknown[]): TurnImage[] {
 }
 
 /**
- * Return the messages with the latest user message's image file parts removed,
- * so a (text-only-as-far-as-it-knows) chat driver never receives raw pixels —
- * it reads them via examine_image instead. Pure: returns the same array when
- * there's nothing to strip; otherwise a shallow clone with a filtered last
- * message. The attachment note (text) is left intact.
+ * Return the messages without their image parts, earlier turns included, so a
+ * (text-only-as-far-as-it-knows) chat driver never receives raw pixels: it reads
+ * this turn's via examine_image instead. Pure: returns the same array when
+ * there's nothing to strip, otherwise one with those messages shallow-cloned.
+ * The attachment note (text) is left intact.
  */
 export function stripDriverImages(
   messages: UIMessage[] | ModelMessage[],
 ): UIMessage[] | ModelMessage[] {
-  const idx = messages.length - 1;
-  const last = messages[idx] as { parts?: unknown };
-  if (!isObj(last) || !Array.isArray(last.parts)) return messages;
-  const kept = last.parts.filter((p) => !isImageFilePart(p));
-  if (kept.length === last.parts.length) return messages; // no image parts
-  const cloned = [...messages] as (UIMessage | ModelMessage)[];
-  cloned[idx] = { ...(messages[idx] as object), parts: kept } as UIMessage | ModelMessage;
-  return cloned as UIMessage[] | ModelMessage[];
+  let changed = false;
+  const out = (messages as unknown[]).map((m) => {
+    if (!isObj(m)) return m;
+    for (const key of ["parts", "content"] as const) {
+      const list = m[key];
+      if (!Array.isArray(list)) continue;
+      const kept = list.filter((p) => !isImageFilePart(p) && !(isObj(p) && p.type === "image"));
+      if (kept.length === list.length) continue;
+      changed = true;
+      return { ...m, [key]: kept };
+    }
+    return m;
+  });
+  return changed ? (out as UIMessage[] | ModelMessage[]) : messages;
 }
 
 /** Pick the image(s) to examine: a 1-based index when given+valid, else all. */

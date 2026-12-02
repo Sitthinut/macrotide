@@ -1,5 +1,6 @@
 import { generateText } from "ai";
 import { NextResponse } from "next/server";
+import { dailyLimitReached, meterCall } from "@/lib/ai/meter";
 import { resolveTitleProvider } from "@/lib/ai/provider";
 import { withDb } from "@/lib/api/with-db";
 import { getThread, listMessages, renameThread } from "@/lib/db/queries/chat";
@@ -56,7 +57,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
 
     let title = fallback;
     const provider = resolveTitleProvider();
-    if (provider.ready && provider.model && firstAssistant) {
+    if (provider.ready && provider.model && firstAssistant && !dailyLimitReached()) {
       const userContent = `User asked: ${firstUser.content.slice(0, 800)}\n\nAdvisor replied: ${firstAssistant.content.slice(0, 800)}\n\nTitle:`;
       // Two attempts: a title runs on every first turn and the cost is ~zero
       // (free tier), so a light retry re-rolls a transient error or an empty/garbage
@@ -71,6 +72,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
             system: SYSTEM_PROMPT,
             messages: [{ role: "user", content: userContent }],
           });
+          meterCall(result);
           const cleaned = cleanTitle(result.text ?? "");
           if (cleaned) {
             title = cleaned;

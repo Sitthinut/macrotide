@@ -4,9 +4,7 @@ import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth/require-user";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import { type DbContext, runWithDbContext } from "@/lib/db/context";
-import { getOrCreateDemoSession } from "@/lib/db/demo";
-
-export const DEMO_COOKIE = "macrotide_demo";
+import { DEMO_COOKIE, getDemoSession } from "@/lib/db/demo";
 
 export interface WithDbOptions {
   /**
@@ -43,7 +41,11 @@ async function resolveActor(): Promise<RequestActor> {
     // AUTH_DISABLED there is no demo concept — a stale `macrotide_demo` cookie
     // must NOT hijack the local owner into an empty demo DB.
     const store = await cookies();
-    demoId = store.get(DEMO_COOKIE)?.value;
+    // Only a session POST /api/demo started counts, and only while it lives: an
+    // ended one (idle for an hour, a restart) is over, not begun again with a full
+    // allowance.
+    const id = store.get(DEMO_COOKIE)?.value;
+    if (id && getDemoSession(id)) demoId = id;
   }
   return { userId, demoId, authRequired };
 }
@@ -123,7 +125,8 @@ export async function withDb<T>(
       userId,
     };
   } else if (demoId) {
-    const session = getOrCreateDemoSession(demoId);
+    const session = getDemoSession(demoId);
+    if (!session) return unauthorized() as T; // ended since resolveActor looked
     ctx = {
       // Demo app.db is the session's isolated in-memory copy …
       appDb: session.db,

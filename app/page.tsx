@@ -2,12 +2,13 @@ import { cookies } from "next/headers";
 import ClientApp from "@/components/ClientApp";
 import { DemoBanner } from "@/components/DemoBanner";
 import Landing from "@/components/Landing";
-import { DEMO_COOKIE } from "@/lib/api/with-db";
 import { getSessionUser, isAuthRequired } from "@/lib/auth/session";
+import { DEMO_COOKIE, getDemoSession } from "@/lib/db/demo";
 
 export default async function Home() {
   const store = await cookies();
-  const hasDemoCookie = !!store.get(DEMO_COOKIE)?.value;
+  const demoId = store.get(DEMO_COOKIE)?.value;
+  const hasDemoSession = demoId !== undefined && getDemoSession(demoId) !== undefined;
 
   // An authenticated session always wins over a stale demo cookie: resolve the
   // user first and only treat the request as demo when there's a demo cookie
@@ -23,7 +24,7 @@ export default async function Home() {
   if (isAuthRequired()) {
     const user = await getSessionUser();
     if (!user) {
-      if (!hasDemoCookie) return <Landing />;
+      if (!hasDemoSession) return <Landing />;
       isDemo = true;
     }
   }
