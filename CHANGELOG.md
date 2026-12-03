@@ -42,7 +42,9 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   summaries of long chats and memory notes now count against the daily limit
   along with chat and screenshot import, and the limit is checked before any of
   them runs. A reply counts even if its chat is deleted while it's being written.
-  Very long pasted text gets a clear message instead of being sent.
+  Very long pasted text gets a clear message instead of being sent. Up to three
+  replies or screenshots can be worked on at once, and the per-minute limits count
+  each signed-in user, so people sharing a network don't use up each other's.
 - **The demo no longer reads screenshots.** Importing from a screenshot needs an
   account; everything else in the demo works as before. A demo ends after an idle
   hour, and all demos share an hourly ceiling for Advisor messages.

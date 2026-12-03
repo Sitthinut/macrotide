@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { toNextJsHandler } from "better-auth/next-js";
 import {
   AUTH_RATE_LIMIT,
+  clientAddress,
   clientIp,
   globalRateLimit,
   OAUTH_AUTHORIZE_GLOBAL_RATE_LIMIT,
@@ -100,7 +101,7 @@ export async function POST(req: Request): Promise<Response> {
   // request body the handler needs. Bypassed in dev (no secret).
   if (isGatedSignupPath(req.url)) {
     const token = req.headers.get("x-turnstile-token");
-    const ok = await verifyTurnstile(token, ip);
+    const ok = await verifyTurnstile(token, clientAddress(req));
     if (!ok) {
       logSecurityEvent("bot_check_failed", { outcome: "failed" });
       return Response.json(

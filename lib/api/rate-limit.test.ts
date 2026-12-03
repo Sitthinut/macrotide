@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { globalRateLimit, isRateLimited, rateLimit } from "./rate-limit";
+import {
+  callerKey,
+  clientAddress,
+  clientIp,
+  globalRateLimit,
+  isRateLimited,
+  rateLimit,
+} from "./rate-limit";
 
 const TEST_CFG = { scope: "test", limit: 3, windowMs: 1000 };
 
@@ -90,5 +97,55 @@ describe("rateLimit eviction", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("clientIp", () => {
+  const from = (headers: Record<string, string>) => new Request("http://localhost", { headers });
+  const ip = (address: string) => clientIp(from({ "cf-connecting-ip": address }));
+
+  it("counts an IPv6 /64 as one visitor, however the address is written", () => {
+    const key = ip("2001:db8:1:2::1");
+    for (const same of [
+      "2001:db8:1:2:ffff:ffff:ffff:ffff",
+      "2001:0DB8:0001:0002:0000:0000:0000:0009",
+      "2001:db8:1:2:0:0:198.51.100.7",
+      "[2001:db8:1:2::5]",
+      "2001:db8:1:2::5%eth0",
+    ]) {
+      expect(ip(same), same).toBe(key);
+    }
+    expect(ip("2001:db8:1:3::1")).not.toBe(key);
+    expect(ip("2001:db8::1")).not.toBe(ip("2001:db8:0:1::1"));
+  });
+
+  it("counts an IPv4 address written as IPv6 as that address", () => {
+    for (const mapped of ["::ffff:192.0.2.1", "::FFFF:c000:201", "0:0:0:0:0:ffff:192.0.2.1"]) {
+      expect(ip(mapped), mapped).toBe("192.0.2.1");
+    }
+    expect(ip("::ffff:192.0.2.2")).not.toBe("192.0.2.1");
+  });
+
+  it("leaves IPv4 and anything else as sent", () => {
+    for (const other of ["192.0.2.1", "unknown", "not:an:address", "::1::2"]) {
+      expect(ip(other)).toBe(other);
+    }
+    expect(clientIp(from({ "x-forwarded-for": "2001:db8:1:2::9, 10.0.0.1" }))).toBe(
+      ip("2001:db8:1:2::1"),
+    );
+    expect(clientIp(from({}))).toBe("local");
+  });
+
+  it("keeps the full address for services that need it", () => {
+    expect(clientAddress(from({ "cf-connecting-ip": "2001:db8:1:2::9" }))).toBe("2001:db8:1:2::9");
+  });
+
+  it("is the key only for someone without an account", () => {
+    const req = from({ "cf-connecting-ip": "192.0.2.1" });
+    expect(callerKey(req, null)).toBe("192.0.2.1");
+    expect(callerKey(req, "alice")).not.toBe(callerKey(req, "bob"));
+    expect(callerKey(req, "alice")).toBe(
+      callerKey(from({ "cf-connecting-ip": "192.0.2.2" }), "alice"),
+    );
   });
 });

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
+import { startAiWork } from "@/lib/ai/in-flight";
 import { dailyLimitReached } from "@/lib/ai/meter";
 import {
-  clientIp,
+  callerKey,
   globalRateLimit,
   OCR_GLOBAL_RATE_LIMIT,
   type RateLimitConfig,
@@ -32,7 +33,7 @@ const MAX_FORM_BYTES = MAX_BYTES + 64 * 1024; // the image plus the form's few t
 
 const IMAGE_OCR_RATE_LIMIT: RateLimitConfig = {
   scope: "import-image",
-  // OCR calls hit the OpenRouter free tier — keep it modest per IP / minute.
+  // OCR calls hit the OpenRouter free tier — keep it modest per user / minute.
   // 10/min still gives a real person ample retry budget.
   limit: 10,
   windowMs: 60_000,
@@ -50,19 +51,20 @@ function badRequest(message: string): NextResponse<ErrorBody> {
 export async function POST(req: Request) {
   const foreign = foreignWriteRefusal(req);
   if (foreign) return foreign;
-  const rl = rateLimit(clientIp(req), IMAGE_OCR_RATE_LIMIT);
-  if (!rl.ok) {
-    return NextResponse.json(
-      { error: "rate_limited", retryAfterMs: rl.resetMs },
-      {
-        status: 429,
-        headers: { "Retry-After": Math.ceil(rl.resetMs / 1000).toString() },
-      },
-    );
-  }
   // Who is asking comes before anything that costs: an anonymous call never gets
   // its upload read, and never takes a share of the process-wide limit below.
   return withDb(async (ctx) => {
+    const userId = getUserId();
+    const rl = rateLimit(callerKey(req, userId), IMAGE_OCR_RATE_LIMIT);
+    if (!rl.ok) {
+      return NextResponse.json(
+        { error: "rate_limited", retryAfterMs: rl.resetMs },
+        {
+          status: 429,
+          headers: { "Retry-After": Math.ceil(rl.resetMs / 1000).toString() },
+        },
+      );
+    }
     // Reading a screenshot runs a paid vision model, which the demo doesn't get.
     if (ctx.isDemo) {
       return NextResponse.json(
@@ -94,7 +96,22 @@ export async function POST(req: Request) {
         { status: 429, headers: { "x-daily-limit": "reached" } },
       );
     }
-    return readScreenshot(req);
+    const release = startAiWork(userId, "turn");
+    if (!release) {
+      return NextResponse.json(
+        {
+          error: "ai_busy",
+          message:
+            "Your other requests are still being worked on. Please wait for one to finish, then try again.",
+        },
+        { status: 429 },
+      );
+    }
+    try {
+      return await readScreenshot(req);
+    } finally {
+      release();
+    }
   });
 }
 
