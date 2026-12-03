@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST } from "@/app/api/auth/[...all]/route";
 import { appDb } from "@/lib/db/client";
 import {
   account as accountTable,
@@ -8,6 +9,7 @@ import {
   user as userTable,
 } from "@/lib/db/schema";
 import { PASSKEY_LOCKOUT_CODE, UNLINK_LOCKOUT_CODE } from "./account-rules";
+import { baseURL } from "./base-url";
 import { auth } from "./index";
 import { isPlaceholderEmail, placeholderEmail } from "./placeholder-email";
 
@@ -156,5 +158,61 @@ describe("deletePasskey", () => {
     expect(err).not.toBeNull();
     expect(err?.body?.code).not.toBe(PASSKEY_LOCKOUT_CODE);
     expect(passkeys(other.userId)).toHaveLength(1);
+  });
+});
+
+describe("removals sent together", () => {
+  // Slow deletes, so that each removal is decided before the other has happened.
+  beforeEach(async () => {
+    const { adapter } = await auth.$context;
+    const remove = adapter.delete.bind(adapter);
+    vi.spyOn(adapter, "delete").mockImplementation(async (data) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return remove(data);
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const post = (headers: Headers, path: string, body: unknown) =>
+    POST(
+      new Request(`${baseURL()}/api/auth${path}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: baseURL(),
+          cookie: headers.get("cookie") ?? "",
+        },
+        body: JSON.stringify(body),
+      }),
+    );
+
+  it("keep one of two passkeys", async () => {
+    const { userId, google, headers } = await userWithGoogle();
+    appDb.delete(accountTable).where(eq(accountTable.id, google.id)).run();
+    const ids = [addPasskey(userId), addPasskey(userId)];
+
+    const res = await Promise.all(
+      ids.map((id) => post(headers, "/passkey/delete-passkey", { id })),
+    );
+    expect(res.map((r) => r.status).sort()).toEqual([200, 400]);
+    expect(passkeys(userId)).toHaveLength(1);
+  });
+
+  it("keep the passkey or Google", async () => {
+    for (const passkeyFirst of [true, false]) {
+      const { userId, google, headers } = await userWithGoogle();
+      const id = addPasskey(userId);
+      const calls = [
+        () => post(headers, "/passkey/delete-passkey", { id }),
+        () => post(headers, "/unlink-account", { accountId: google.id }),
+      ];
+      if (!passkeyFirst) calls.reverse();
+
+      const res = await Promise.all(calls.map((call) => call()));
+      expect(res.map((r) => r.status).sort()).toEqual([200, 400]);
+      expect(passkeys(userId).length + googleRows(userId).length).toBe(1);
+    }
   });
 });
