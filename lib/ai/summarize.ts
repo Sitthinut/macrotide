@@ -169,6 +169,14 @@ export interface CompressionResult {
 }
 
 /**
+ * Tokens that are sent whatever compression does: the system prompt and the recent
+ * messages it keeps verbatim.
+ */
+export function uncompressibleTokens(messages: ModelMessage[], systemTokens: number): number {
+  return systemTokens + estimateMessagesTokens(messages.slice(-RECENT_MESSAGES_KEPT));
+}
+
+/**
  * Compress the model input when it crosses ~80% of the context budget.
  *
  * Keeps the last `recentMessages` messages verbatim and replaces everything

@@ -593,7 +593,8 @@ export function RecordSheet({
       const known =
         problem?.error === "not_in_demo" ||
         problem?.error === "daily_limit" ||
-        problem?.error === "ai_busy";
+        problem?.error === "ai_busy" ||
+        problem?.error === "rate_limited";
       throw new ImportRefused(known && problem?.message ? problem.message : UNREADABLE);
     }
     const body = (await res.json()) as {

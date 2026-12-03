@@ -170,3 +170,25 @@ describe("the per-minute AI limits", () => {
     expect((await chat()).status).toBe(200);
   });
 });
+
+describe("the model calls all screenshots share", () => {
+  it("are left for others when one user reads a great many", async () => {
+    const limits = globalThis as { __macrotideRateBuckets?: Map<string, unknown> };
+    // A new minute before every read: only the limits that outlast it are left.
+    const read = async () => {
+      for (const scope of [
+        "import-image:user:alice",
+        "import-image:user:bob",
+        "ocr-global:__all__",
+      ])
+        limits.__macrotideRateBuckets?.delete(scope);
+      return upload();
+    };
+    for (let i = 0; i < 60; i++) expect((await read()).status, String(i)).toBe(200);
+    const refused = await read();
+    expect(refused.status).toBe(429);
+    expect((await refused.json()).message).toContain("Too many screenshots");
+    state.ctx = user("bob");
+    expect((await read()).status).toBe(200);
+  });
+});

@@ -3,7 +3,8 @@ import "server-only";
 // granted access, and revoking a grant. Reads and writes better-auth's OAuth
 // tables in the owner app.db directly (they're auth infrastructure, not
 // per-request user data), always filtered by the user id passed in.
-import { and, desc, eq, isNull, lt, notInArray } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, desc, eq, isNull, lt, notInArray, or } from "drizzle-orm";
 import { appDb } from "@/lib/db/client";
 import { brokerTokenSettingKey } from "@/lib/db/queries/broker-token";
 import {
@@ -14,6 +15,7 @@ import {
   oauthRefreshToken,
   settings,
   user as userTable,
+  verification,
 } from "@/lib/db/schema";
 
 export interface ConnectedApp {
@@ -146,6 +148,47 @@ export function liveGrant(
     .get();
   if (!consent) return null;
   return { scopes: new Set(parseStoredArray(consent.scopes)), clientName: client.name ?? null };
+}
+
+/** Whether anyone here has approved this app. */
+export function isApprovedClient(clientId: string): boolean {
+  return (
+    appDb
+      .select({ id: oauthConsent.id })
+      .from(oauthConsent)
+      .where(eq(oauthConsent.clientId, clientId))
+      .get() !== undefined
+  );
+}
+
+/**
+ * Whose connection a refresh token or authorization code belongs to, or null when
+ * this server never issued it. A spent one still counts: presenting it again has to
+ * reach the OAuth server, which ends that connection.
+ */
+export function grantOwner(grant: string): string | null {
+  // better-auth stores both as an unpadded base64url SHA-256.
+  const stored = createHash("sha256").update(grant).digest("base64url");
+  const refresh = appDb
+    .select({ userId: oauthRefreshToken.userId })
+    .from(oauthRefreshToken)
+    .where(
+      or(eq(oauthRefreshToken.token, stored), eq(oauthRefreshToken.authorizationCodeId, stored)),
+    )
+    .get();
+  if (refresh) return refresh.userId;
+  const code = appDb
+    .select({ value: verification.value })
+    .from(verification)
+    .where(eq(verification.identifier, stored))
+    .get();
+  if (!code) return null;
+  try {
+    const { userId } = JSON.parse(code.value) as { userId?: unknown };
+    return typeof userId === "string" ? userId : null;
+  } catch {
+    return null;
+  }
 }
 
 /** How long past its expiry a token row is kept before it's deleted. */

@@ -289,8 +289,18 @@ good value is served stale rather than blanked.
 
 Limits by address count an IPv6 /64 as one visitor, and an IPv4 address written as IPv6 as that IPv4 address (`clientIp` in [lib/api/rate-limit.ts](../../lib/api/rate-limit.ts)).
 
-`/mcp` is limited to **120 calls/minute per user** (not per IP). Auth POSTs are limited to 10/minute per IP, except the OAuth token and revocation endpoints, which get 300/minute per IP, a process-wide ceiling of 600/minute, and 20/minute per grant being redeemed: hosted MCP clients refresh every user's tokens from one shared range of server addresses. The OAuth plugin's own per-IP limits on those two paths are switched off for the same reason. On `/mcp`, an IP whose presented credentials fail 30 times in a minute is refused for the rest of that minute. The in-memory limiter sweeps expired windows, so keys a caller chooses (a grant) can't grow it without bound.
+`/mcp` is limited to **120 calls/minute per user** (not per IP). Auth POSTs are limited to 10/minute per IP, except the OAuth token and revocation endpoints, which get 300/minute per IP and 20/minute per grant being redeemed: hosted MCP clients refresh every user's tokens from one shared range of server addresses. The OAuth plugin's own per-IP limits on those two paths are switched off for the same reason. On `/mcp`, an IP whose presented credentials fail 30 times in a minute is refused for the rest of that minute. The in-memory limiter sweeps expired windows, so keys a caller chooses (a grant) can't grow it without bound.
 
+Some ceilings are shared by everyone, and each caller has a smaller part of them, so one caller can't use a ceiling up for the rest. A request that is refused, or that can't succeed, draws on neither.
+
+| Shared ceiling | One caller's part | Counts |
+|---|---|---|
+| 600 token calls a minute | 60 a minute per user | Only grants this server issued |
+| 60 requests a minute naming an app nobody has approved yet (its metadata document is fetched) | 10 a minute per address, 20 per app host | Approved apps never count, so they keep working |
+| 200 demo messages an hour | 40 an hour per address (four whole demos) | Only messages that can be answered |
+| 60 screenshot model calls a minute (`OCR_GLOBAL_LIMIT_PER_MIN`) | Twice that in ten minutes per user (60 screenshots by default) | Only readable images |
+
+The last two bound real spending. The OAuth ones are in [lib/mcp/oauth-limits.ts](../../lib/mcp/oauth-limits.ts), the others in [lib/api/rate-limit.ts](../../lib/api/rate-limit.ts).
 ## Where the data lives
 
 | Item | Storage |

@@ -6,6 +6,7 @@ import {
   globalRateLimit,
   isRateLimited,
   rateLimit,
+  sharedRateLimit,
 } from "./rate-limit";
 
 const TEST_CFG = { scope: "test", limit: 3, windowMs: 1000 };
@@ -68,6 +69,27 @@ describe("globalRateLimit (IP-independent circuit breaker)", () => {
     globalRateLimit(G);
     expect(globalRateLimit(G).ok).toBe(false);
     expect(globalRateLimit({ ...G, scope: "chat-global-test" }).ok).toBe(true);
+  });
+});
+
+describe("sharedRateLimit", () => {
+  const ALL = { scope: "shared-test", limit: 5, windowMs: 1000 };
+  const PART = { scope: "part-test", limit: 2, windowMs: 1000 };
+  const spend = (key: string, cost?: number) => sharedRateLimit(ALL, [{ key, cfg: PART }], cost).ok;
+
+  it("gives each caller a part, and a refusal costs nobody else", () => {
+    expect([spend("a"), spend("a"), spend("a"), spend("a")]).toEqual([true, true, false, false]);
+    expect([spend("b"), spend("b"), spend("c")]).toEqual([true, true, true]);
+    // All used up: "c" isn't charged for the refusal either.
+    expect(spend("c")).toBe(false);
+    expect(isRateLimited("c", PART)).toBe(false);
+  });
+
+  it("counts several at once, or none of them", () => {
+    expect(spend("a", 2)).toBe(true);
+    expect(spend("b", 2)).toBe(true);
+    expect(spend("c", 2)).toBe(false);
+    expect(spend("c", 1)).toBe(true);
   });
 });
 
