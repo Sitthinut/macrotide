@@ -66,6 +66,11 @@ Macrotide is its own OAuth 2.1 authorization server (better-auth's `jwt` and
   account), resumes the authorization ([`lib/auth/oauth-continue.ts`](../../lib/auth/oauth-continue.ts)).
   A request with `prompt=login` or `max_age` shows the sign-in screen even to a
   signed-in user and resumes only after a fresh sign-in.
+- **Reconnecting:** an app the user already approved for everything it asks gets
+  its code without the consent screen if the user signed in within the last 24
+  hours (logged as `app_reconnected`). With an older sign-in the consent screen
+  shows again, and allowing it there asks to confirm with a passkey or Google;
+  `prompt=none` gets `interaction_required`.
 - **Consent:** `/oauth/consent` names the app by the host of its `client_id` URL
   next to the name it gives itself (both in the heading), lists what it asks for, and says where the
   browser returns.

@@ -33,8 +33,9 @@ export function requiresFreshSignIn(params: URLSearchParams): boolean {
 
 /**
  * The authorize URL to resume after sign-in, or null when the query isn't an
- * OAuth authorization request. Drops `prompt=login` and `max_age`, which the
- * user has just satisfied by signing in (keeping them would loop back here).
+ * OAuth authorization request. Drops `prompt=login`, `prompt=create` and
+ * `max_age`, which the user has just satisfied by signing in or making an account
+ * (keeping them would loop back here).
  */
 export function oauthContinueUrl(params: URLSearchParams): string | null {
   if (!isOAuthAuthorizeQuery(params)) return null;
@@ -44,7 +45,7 @@ export function oauthContinueUrl(params: URLSearchParams): string | null {
     if (key === "prompt") {
       const rest = value
         .split(" ")
-        .filter((p) => p && p !== "login")
+        .filter((p) => p && p !== "login" && p !== "create")
         .join(" ");
       if (rest) next.append(key, rest);
       continue;

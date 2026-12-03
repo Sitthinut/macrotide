@@ -181,6 +181,28 @@ function logAuthEvent(
   }
 }
 
+/** Where a user approves an app. */
+const CONSENT_PAGE = "/oauth/consent";
+
+/**
+ * Log a connection code handed to an already approved app without its consent
+ * screen. (One issued by that screen is logged as `app_connected`.)
+ */
+function logCodeWithoutConsent(
+  verification: { value: string },
+  request: Request | undefined | null,
+): void {
+  if (!verification.value.includes('"authorization_code"')) return;
+  if (request && new URL(request.url).pathname.endsWith("/oauth2/consent")) return;
+  try {
+    const code = JSON.parse(verification.value) as { type?: unknown; userId?: string };
+    if (code.type !== "authorization_code") return;
+    logSecurityEvent("app_reconnected", { userId: code.userId, detail: "no consent screen" });
+  } catch {
+    // Not an authorization code.
+  }
+}
+
 function rpName(): string {
   return process.env.AUTH_RP_NAME ?? "Macrotide";
 }
@@ -387,6 +409,14 @@ export const auth = betterAuth({
         },
       },
     },
+    // Every authorization code passes here, whichever endpoint issued it.
+    verification: {
+      create: {
+        after: async (verification: { value: string }, ctx) => {
+          logCodeWithoutConsent(verification, ctx?.request);
+        },
+      },
+    },
     // Keep the account's email mirroring its OAuth provider, and keep unlinking
     // from locking anyone out. See adoptProviderEmail / blocksUnlinkLockout /
     // resetEmailIfNoProvider above.
@@ -466,7 +496,17 @@ function mcpPlugins() {
     // No `openid` scope: this is a plain OAuth server, not an identity provider.
     mcp({
       loginPage: "/login",
-      consentPage: "/oauth/consent",
+      consentPage: CONSENT_PAGE,
+      // An app the user already approved gets its code without the consent screen,
+      // so an older session is sent to that screen first: allowing the app there
+      // needs a recent sign-in (`hooks.before`). The provider checks this on every
+      // way to a code (authorize, continue, resuming after sign-in), and answers
+      // `prompt=none` with an error.
+      postLogin: {
+        page: CONSENT_PAGE,
+        shouldRedirect: ({ session }) => !isFresh(session.createdAt),
+        consentReferenceId: () => undefined,
+      },
       resource: mcpResource(),
       scopes: [...MCP_SCOPES],
       accessTokenExpiresIn: 15 * 60,
