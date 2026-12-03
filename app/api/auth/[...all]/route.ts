@@ -19,6 +19,38 @@ function isGatedSignupPath(url: string): boolean {
   return path.endsWith("/sign-up/email");
 }
 
+/** Whether this removes a way to sign in: a passkey or a linked provider. */
+function removesSignIn(url: string): boolean {
+  return /\/(passkey\/delete-passkey|unlink-account)$/.test(new URL(url).pathname);
+}
+
+const removing = new Map<string, Promise<Response>>();
+
+/**
+ * Handle a user's removals one after another. The guard that keeps their last way to
+ * sign in looks first and deletes after, so two at once would each see the other's
+ * still there.
+ */
+async function removeInTurn(req: Request): Promise<Response> {
+  const session = await auth.api.getSession({
+    headers: req.headers,
+    query: { disableRefresh: true },
+  });
+  if (!session) return handlers.POST(req);
+  // Read here, so a slow upload isn't what the next one waits for.
+  const body = await req.arrayBuffer();
+  const handle = () =>
+    handlers.POST(new Request(req.url, { method: "POST", headers: req.headers, body }));
+  const userId = session.user.id;
+  const mine = (removing.get(userId) ?? Promise.resolve()).then(handle, handle);
+  removing.set(userId, mine);
+  try {
+    return await mine;
+  } finally {
+    if (removing.get(userId) === mine) removing.delete(userId);
+  }
+}
+
 export async function GET(req: Request): Promise<Response> {
   const endpoint = oauthEndpoint(req);
   return (endpoint && (await oauthRefusal(req, endpoint))) ?? handlers.GET(req);
@@ -57,5 +89,5 @@ export async function POST(req: Request): Promise<Response> {
     }
   }
 
-  return handlers.POST(req);
+  return removesSignIn(req.url) ? removeInTurn(req) : handlers.POST(req);
 }
