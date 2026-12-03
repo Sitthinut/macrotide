@@ -29,7 +29,7 @@ vi.mock("@better-auth/cimd/node", () => ({
 
 const { GET: authGet, POST: authPost } = await import("@/app/api/auth/[...all]/route");
 const { POST: mcpPost } = await import("@/app/mcp/route");
-const { revokeConnectedApp } = await import("@/lib/mcp/connected-apps");
+const { grantOwner, revokeConnectedApp } = await import("@/lib/mcp/connected-apps");
 const { baseURL, mcpResource } = await import("@/lib/auth/base-url");
 const { MCP_READ_SCOPE, MCP_WRITE_SCOPE } = await import("@/lib/mcp/scopes");
 
@@ -155,6 +155,11 @@ describe("OAuth flow for an MCP client", () => {
     const code = redirect.searchParams.get("code") ?? "";
     expect(code).toBeTruthy();
 
+    // The limiter knows a real grant, spent or not, from a made-up one.
+    const me = grantOwner(code);
+    expect(me).toBeTruthy();
+    expect(grantOwner("made-up")).toBeNull();
+
     // Code exchange: a 15-minute JWT bound to the MCP endpoint, plus a refresh token.
     const exchanged = await tokenPost({
       grant_type: "authorization_code",
@@ -172,6 +177,9 @@ describe("OAuth flow for an MCP client", () => {
       Buffer.from(String(tok.access_token).split(".")[1], "base64url").toString(),
     ) as Record<string, unknown>;
     expect(claims.aud).toBe(mcpResource());
+    expect(claims.sub).toBe(me);
+    expect(grantOwner(code)).toBe(me);
+    expect(grantOwner(String(tok.refresh_token))).toBe(me);
     expect(claims.azp ?? claims.client_id).toBe(CLIENT_ID);
 
     // The token reads, and the write tools stay hidden without the write grant.
@@ -191,6 +199,8 @@ describe("OAuth flow for an MCP client", () => {
     const tok2 = (await refreshed.json()) as Record<string, string>;
     expect(tok2.access_token).toBeTruthy();
     expect(tok2.refresh_token).not.toBe(tok.refresh_token);
+    expect(grantOwner(String(tok.refresh_token))).toBe(me);
+    expect(grantOwner(tok2.refresh_token)).toBe(me);
     expect((await listTools(tok2.access_token)).status).toBe(200);
 
     // Disconnect: the unexpired access token stops working and refresh fails.

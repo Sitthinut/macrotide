@@ -51,13 +51,15 @@ import {
   resolveVisionEscalateProvider,
   resolveVisionProvider,
 } from "@/lib/ai/provider";
-import { compressContext, estimateTokens } from "@/lib/ai/summarize";
+import { compressContext, estimateTokens, uncompressibleTokens } from "@/lib/ai/summarize";
 import {
   CHAT_RATE_LIMIT,
   callerKey,
+  clientIp,
+  DEMO_CHAT_ADDRESS_RATE_LIMIT,
   DEMO_CHAT_GLOBAL_RATE_LIMIT,
-  globalRateLimit,
   rateLimit,
+  sharedRateLimit,
 } from "@/lib/api/rate-limit";
 import { readJsonBody } from "@/lib/api/read-json-body";
 import { foreignWriteRefusal } from "@/lib/api/same-origin";
@@ -316,6 +318,40 @@ const VISION_DEMO_STUB =
 const VISION_DISABLED_STUB =
   "Reading images in chat isn't enabled on this deployment yet. Use Add to portfolio → Images to " +
   "import holdings from a screenshot.";
+
+const TOO_LONG_STUB =
+  "That's too much text for one message. Please shorten it, or start a new chat.";
+
+/**
+ * The models for a demo turn, or what to say when it can't have one.
+ *
+ * The demo chat provider drives every turn (reasoning pinned off — cost). On an
+ * image turn it ALSO gets the examine_image vision tool (demo-flavored vision
+ * provider, DEMO_OPENROUTER_API_KEY), gated behind the DEMO_VISION opt-in; demo
+ * never escalates (cost). conversationId pins cache affinity.
+ */
+function resolveDemoTurn(
+  threadId: string,
+  hasImages: boolean,
+): { model: LanguageModel; vision: LanguageModel | null } | { stub: string } {
+  const provider = resolveDemoProvider({ conversationId: threadId });
+  if (!provider.ready || !provider.model) {
+    return {
+      stub: "AI chat isn't configured for demo mode on this deployment yet — the operator needs to set DEMO_OPENROUTER_API_KEY (or share OPENROUTER_API_KEY). Everything else in the app is fully functional, give the buttons a try.",
+    };
+  }
+  if (!hasImages) return { model: provider.model, vision: null };
+  const demoVisionEnabled = isDemoVisionEnabled();
+  const vision = demoVisionEnabled
+    ? resolveVisionProvider({ reasoningEffort: "none", demo: true })
+    : { model: null, ready: false, label: "Vision (demo off)" };
+  const decision = visionDecisionFor("demo", true, {
+    visionReady: vision.ready && !!vision.model,
+    demoVisionEnabled,
+  });
+  if (decision === "stub") return { stub: VISION_DEMO_STUB };
+  return { model: provider.model, vision: vision.model };
+}
 
 /** What a request holds while it is answered. */
 interface Turn {
@@ -707,15 +743,27 @@ async function answerTurn(req: Request, turn: Turn): Promise<Response> {
     const modelMessages = await toModelMessagesAsync(bodyMessages);
 
     // The daily limit and the demo ceiling come before any model call, the
-    // summarizer's below included.
+    // summarizer's below included. So does what can be refused without one, so that
+    // it doesn't use up the demo's shared ceiling.
+    const systemTokens = estimateTokens(system);
+    if (uncompressibleTokens(modelMessages, systemTokens) > MAX_TURN_INPUT_TOKENS) {
+      return stubResponse(TOO_LONG_STUB, threadId);
+    }
+    const demo = demoId ? resolveDemoTurn(threadId, hasImages) : null;
+    if (demo && "stub" in demo) return stubResponse(demo.stub, threadId);
     if (userId !== null) {
       const limit = dailyLimitStub(userId, threadId);
       if (limit) return limit;
-    } else if (demoId && !globalRateLimit(DEMO_CHAT_GLOBAL_RATE_LIMIT).ok) {
-      return stubResponse(
-        "The demo is very busy right now. Please try again later, or sign up to keep chatting.",
-        threadId,
-      );
+    } else if (demo) {
+      const allowed = sharedRateLimit(DEMO_CHAT_GLOBAL_RATE_LIMIT, [
+        { key: clientIp(req), cfg: DEMO_CHAT_ADDRESS_RATE_LIMIT },
+      ]);
+      if (!allowed.ok) {
+        return stubResponse(
+          "The demo is very busy right now. Please try again later, or sign up to keep chatting.",
+          threadId,
+        );
+      }
     }
 
     // Context-budget compression. When the assembled input crosses
@@ -725,7 +773,7 @@ async function answerTurn(req: Request, turn: Turn): Promise<Response> {
     // uncompressed. We surface a banner via the `x-context-summarized` header
     // (suggest/notify, not silent). See lib/ai/summarize.ts.
     const compression = await compressContext(modelMessages, {
-      systemTokens: estimateTokens(system),
+      systemTokens,
     });
     if (compression.compressed && compression.summary) {
       // Migration-free persistence: one SUMMARY_ROLE row per thread, excluded
@@ -735,10 +783,7 @@ async function answerTurn(req: Request, turn: Turn): Promise<Response> {
     // What is left is sent in full, so a few huge recent messages could cost more
     // than a whole day's allowance in one turn.
     if (compression.compressedTokens > MAX_TURN_INPUT_TOKENS) {
-      return stubResponse(
-        "That's too much text for one message. Please shorten it, or start a new chat.",
-        threadId,
-      );
+      return stubResponse(TOO_LONG_STUB, threadId);
     }
     const setContextHeader = (res: Response): void => {
       if (compression.thresholdCrossed) {
@@ -767,34 +812,10 @@ async function answerTurn(req: Request, turn: Turn): Promise<Response> {
       console.info(`[advisor] reasoning gate → medium (${reasoningDecision.signals.join(",")})`);
     }
 
-    if (demoId) {
-      // The demo chat provider drives every turn (reasoning pinned off — cost).
-      // On an image turn it ALSO gets the examine_image vision tool (demo-flavored
-      // vision provider, DEMO_OPENROUTER_API_KEY), gated behind the DEMO_VISION
-      // opt-in; demo never escalates (cost). conversationId pins cache affinity.
-      const provider = resolveDemoProvider({ conversationId: threadId });
-      if (!provider.ready || !provider.model) {
-        return stubResponse(
-          "AI chat isn't configured for demo mode on this deployment yet — the operator needs to set DEMO_OPENROUTER_API_KEY (or share OPENROUTER_API_KEY). Everything else in the app is fully functional, give the buttons a try.",
-          threadId,
-        );
-      }
-      const model = provider.model;
-
-      let visionTools: ToolSet = {};
-      if (hasImages) {
-        const demoVisionEnabled = isDemoVisionEnabled();
-        const vision = demoVisionEnabled
-          ? resolveVisionProvider({ reasoningEffort: "none", demo: true })
-          : { model: null, ready: false, label: "Vision (demo off)" };
-        const decision = visionDecisionFor("demo", true, {
-          visionReady: vision.ready && !!vision.model,
-          demoVisionEnabled,
-        });
-        if (decision === "stub") return stubResponse(VISION_DEMO_STUB, threadId);
-        if (vision.model)
-          visionTools = createVisionTools({ images: turnImages, vision: vision.model });
-      }
+    if (demoId && demo) {
+      const visionTools: ToolSet = demo.vision
+        ? createVisionTools({ images: turnImages, vision: demo.vision })
+        : {};
       incrementChatTurn(demoId);
       const finalThreadId = threadId;
       const tools = {
@@ -806,7 +827,7 @@ async function answerTurn(req: Request, turn: Turn): Promise<Response> {
         ctx,
         turn,
         path: "demo",
-        model,
+        model: demo.model,
         system,
         messages,
         tools,

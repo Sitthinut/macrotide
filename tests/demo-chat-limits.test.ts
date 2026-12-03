@@ -5,7 +5,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DbContext } from "@/lib/db/context";
 
-const state = vi.hoisted(() => ({ ctx: null as unknown, summaries: 0, demoTurns: 0 }));
+const state = vi.hoisted(() => ({
+  ctx: null as unknown,
+  summaries: 0,
+  demoTurns: 0,
+  model: null as unknown,
+}));
 
 vi.mock("@/lib/api/with-db", async () => {
   const { runWithDbContext } = await import("@/lib/db/context");
@@ -31,6 +36,10 @@ vi.mock("@/lib/ai/summarize", async (original) => {
   };
 });
 
+vi.mock("@/lib/ai/provider", async (original) => ({
+  ...(await original<typeof import("@/lib/ai/provider")>()),
+  resolveDemoProvider: () => ({ ready: Boolean(state.model), model: state.model, label: "test" }),
+}));
 vi.mock("@/lib/db/demo", async (original) => ({
   ...(await original<typeof import("@/lib/db/demo")>()),
   getChatTurnsUsed: () => state.demoTurns,
@@ -41,14 +50,19 @@ import { runWithDbContext } from "@/lib/db/context";
 import { DEMO_CHAT_TURN_CAP } from "@/lib/db/demo";
 import { recordUsage } from "@/lib/db/queries/usage";
 import { makeTestDbContext } from "@/tests/db-helpers";
+import { replyAfter } from "@/tests/reply-model";
 
 let ip = 0;
-function chat(messages: unknown): Promise<Response> {
+/** One message, from a new address unless one is given. */
+function chat(messages: unknown, from?: string): Promise<Response> {
   ip += 1;
   return POST(
     new Request("http://localhost/api/chat", {
       method: "POST",
-      headers: { "content-type": "application/json", "cf-connecting-ip": `198.51.100.${ip}` },
+      headers: {
+        "content-type": "application/json",
+        "cf-connecting-ip": from ?? `198.51.${100 + (ip >> 8)}.${ip & 255}`,
+      },
       body: JSON.stringify({ messages }),
     }),
   );
@@ -66,6 +80,8 @@ function user(): DbContext {
 }
 
 beforeEach(() => {
+  (globalThis as { __macrotideRateBuckets?: Map<string, unknown> }).__macrotideRateBuckets?.clear();
+  state.model = replyAfter();
   state.ctx = null;
   state.summaries = 0;
   state.demoTurns = 0;
@@ -97,5 +113,43 @@ describe("chat limits", () => {
   it("a body that isn't a list of messages is a 400", async () => {
     state.ctx = user();
     for (const bad of [[], "x", [1], [null], undefined]) expect((await chat(bad)).status).toBe(400);
+  });
+});
+
+describe("the turns all demos share", () => {
+  const BUSY = "very busy";
+  const demo = () => {
+    state.ctx = makeTestDbContext({ isDemo: true, sessionId: "demo" });
+  };
+
+  it("aren't spent on a message that can't be answered", async () => {
+    demo();
+    const picture = [
+      {
+        role: "user",
+        parts: [{ type: "file", mediaType: "image/png", url: "data:image/png;base64,AA==" }],
+      },
+    ];
+    for (let i = 0; i < 110; i++) {
+      expect(await (await chat(picture)).text()).toContain("isn't available in the demo");
+      expect(await (await chat(say("x".repeat(300_000)))).text()).toContain("too much text");
+    }
+    expect(await (await chat(say("hello"))).text()).toContain("Your fees are low.");
+  });
+
+  it("leave most to others when one address takes all it can", async () => {
+    demo();
+    const limits = globalThis as { __macrotideRateBuckets?: Map<string, unknown> };
+    let answered = 0;
+    for (let i = 0; i < 60; i++) {
+      limits.__macrotideRateBuckets?.delete("chat:203.0.113.9"); // the per-minute limit
+      const text = await (await chat(say("hello"), "203.0.113.9")).text();
+      if (!text.includes(BUSY)) answered += 1;
+    }
+    expect(answered).toBe(40);
+    for (let i = 0; i < 160; i++) {
+      expect(await (await chat(say("hello"))).text(), String(i)).not.toContain(BUSY);
+    }
+    expect(await (await chat(say("hello"))).text()).toContain(BUSY);
   });
 });

@@ -3,10 +3,11 @@ import { startAiWork } from "@/lib/ai/in-flight";
 import { dailyLimitReached } from "@/lib/ai/meter";
 import {
   callerKey,
-  globalRateLimit,
   OCR_GLOBAL_RATE_LIMIT,
+  OCR_USER_RATE_LIMIT,
   type RateLimitConfig,
   rateLimit,
+  sharedRateLimit,
 } from "@/lib/api/rate-limit";
 import { readFormBody } from "@/lib/api/read-json-body";
 import { foreignWriteRefusal } from "@/lib/api/same-origin";
@@ -166,14 +167,22 @@ async function readScreenshot(req: Request): Promise<NextResponse> {
   // skips classification → one. Consuming the right count keeps the breaker from
   // under-counting (the real model-call rate could otherwise run ~2× the cap).
   const plannedCalls = override ? 1 : 2;
-  for (let i = 0; i < plannedCalls; i++) {
-    const breaker = globalRateLimit(OCR_GLOBAL_RATE_LIMIT);
-    if (!breaker.ok) {
-      return NextResponse.json(
-        { error: "rate_limited", retryAfterMs: breaker.resetMs },
-        { status: 429, headers: { "Retry-After": Math.ceil(breaker.resetMs / 1000).toString() } },
-      );
-    }
+  const userId = getUserId();
+  const breaker = sharedRateLimit(
+    OCR_GLOBAL_RATE_LIMIT,
+    [{ key: callerKey(req, userId), cfg: OCR_USER_RATE_LIMIT }],
+    plannedCalls,
+  );
+  if (!breaker.ok) {
+    return NextResponse.json(
+      {
+        error: "rate_limited",
+        message:
+          "Too many screenshots are being read right now. Please wait a few minutes, then try again.",
+        retryAfterMs: breaker.resetMs,
+      },
+      { status: 429, headers: { "Retry-After": Math.ceil(breaker.resetMs / 1000).toString() } },
+    );
   }
 
   // Filename + saved-at timestamp ride as CONTEXT for the model's as-of-date
@@ -194,7 +203,6 @@ async function readScreenshot(req: Request): Promise<NextResponse> {
   //
   // Count whatever was spent, in `finally` so a call that used tokens before a
   // later failure still counts.
-  const userId = getUserId();
   const acc = { input: 0, output: 0, costMicros: 0 };
   const onUsage = (u: OcrUsage) => {
     acc.input += u.inputTokens;

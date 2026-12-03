@@ -54,19 +54,20 @@ export interface RateLimitResult {
   resetMs: number;
 }
 
-export function rateLimit(key: string, cfg: RateLimitConfig): RateLimitResult {
+/** Count one request, or `cost` of them at once, unless that would pass the limit. */
+export function rateLimit(key: string, cfg: RateLimitConfig, cost = 1): RateLimitResult {
   const map = buckets();
   const id = `${cfg.scope}:${key}`;
   const now = Date.now();
-  const existing = map.get(id);
+  let existing = map.get(id);
 
   if (!existing || now - existing.windowStart >= cfg.windowMs) {
     if (!existing && map.size >= SWEEP_THRESHOLD) sweepExpired(map, now);
-    map.set(id, { count: 1, windowStart: now, windowMs: cfg.windowMs });
-    return { ok: true, remaining: cfg.limit - 1, resetMs: cfg.windowMs };
+    existing = { count: 0, windowStart: now, windowMs: cfg.windowMs };
+    map.set(id, existing);
   }
 
-  if (existing.count >= cfg.limit) {
+  if (existing.count + cost > cfg.limit) {
     // Once per caller, limit and window: a flood is one line, not a second flood.
     if (!existing.refused) {
       existing.refused = true;
@@ -79,7 +80,7 @@ export function rateLimit(key: string, cfg: RateLimitConfig): RateLimitResult {
     };
   }
 
-  existing.count += 1;
+  existing.count += cost;
   return {
     ok: true,
     remaining: cfg.limit - existing.count,
@@ -92,10 +93,10 @@ export function rateLimit(key: string, cfg: RateLimitConfig): RateLimitResult {
  * limits that count only some outcomes (e.g. failed sign-ins): check first,
  * call `rateLimit` only when the outcome should count.
  */
-export function isRateLimited(key: string, cfg: RateLimitConfig): boolean {
+export function isRateLimited(key: string, cfg: RateLimitConfig, cost = 1): boolean {
   const existing = buckets().get(`${cfg.scope}:${key}`);
-  if (!existing || Date.now() - existing.windowStart >= cfg.windowMs) return false;
-  return existing.count >= cfg.limit;
+  const count = !existing || Date.now() - existing.windowStart >= cfg.windowMs ? 0 : existing.count;
+  return count + cost > cfg.limit;
 }
 
 /**
@@ -165,7 +166,24 @@ export function callerKey(req: Request, userId: string | null): string {
  * replace — the per-IP limit and the deny-by-default auth gate.
  */
 export function globalRateLimit(cfg: RateLimitConfig): RateLimitResult {
-  return rateLimit("__all__", cfg);
+  return rateLimit(EVERYONE, cfg);
+}
+const EVERYONE = "__all__";
+
+/**
+ * Spend from a ceiling everyone shares, with a smaller limit on each caller's part
+ * of it, so no one caller can use it up for the rest. Counts against all of them or
+ * none: a refused request costs neither the caller nor everyone else.
+ */
+export function sharedRateLimit(
+  shared: RateLimitConfig,
+  parts: { key: string; cfg: RateLimitConfig }[],
+  cost = 1,
+): RateLimitResult {
+  const all = [...parts, { key: EVERYONE, cfg: shared }];
+  const full = all.find(({ key, cfg }) => isRateLimited(key, cfg, cost));
+  if (full) return rateLimit(full.key, full.cfg, cost);
+  return all.map(({ key, cfg }) => rateLimit(key, cfg, cost))[all.length - 1];
 }
 
 /**
@@ -177,6 +195,17 @@ export const OCR_GLOBAL_RATE_LIMIT: RateLimitConfig = {
   scope: "ocr-global",
   limit: Number(process.env.OCR_GLOBAL_LIMIT_PER_MIN) || 60,
   windowMs: 60_000,
+};
+
+/**
+ * One user's part of it: a fifth of what the ceiling allows over ten minutes. Ten
+ * minutes, not one, so a batch of screenshots can still go at full speed (60 of them
+ * by default, at two calls each).
+ */
+export const OCR_USER_RATE_LIMIT: RateLimitConfig = {
+  scope: "ocr-user",
+  limit: 2 * OCR_GLOBAL_RATE_LIMIT.limit,
+  windowMs: 10 * 60_000,
 };
 
 export const CHAT_RATE_LIMIT: RateLimitConfig = {
@@ -195,50 +224,15 @@ export const DEMO_CHAT_GLOBAL_RATE_LIMIT: RateLimitConfig = {
   windowMs: 60 * 60_000,
 };
 
+/** One address's part of it: four whole demos, a fifth of the hour's turns. */
+export const DEMO_CHAT_ADDRESS_RATE_LIMIT: RateLimitConfig = {
+  scope: "demo-chat-address",
+  limit: 40,
+  windowMs: 60 * 60_000,
+};
+
 export const AUTH_RATE_LIMIT: RateLimitConfig = {
   scope: "auth",
   limit: 10,
   windowMs: 60_000, // 10 auth attempts / minute / IP
-};
-
-/**
- * OAuth token endpoint, keyed by the grant being redeemed (the refresh token or
- * authorization code) instead of the caller's IP: a hosted MCP client such as
- * Claude refreshes every user's tokens from one shared range of server
- * addresses, so a per-IP limit would let users throttle each other.
- */
-export const OAUTH_TOKEN_RATE_LIMIT: RateLimitConfig = {
-  scope: "oauth-token",
-  limit: 20,
-  windowMs: 60_000,
-};
-
-/**
- * Per-IP limit on the token endpoints, checked before the process-wide ceiling
- * so one address can't spend the whole ceiling and lock every user out. High
- * enough for a hosted client's shared range serving all of this app's users.
- */
-export const OAUTH_TOKEN_IP_RATE_LIMIT: RateLimitConfig = {
-  scope: "oauth-token-ip",
-  limit: 300,
-  windowMs: 60_000,
-};
-
-/** Process-wide ceiling on token-endpoint calls, whatever key they use. */
-export const OAUTH_TOKEN_GLOBAL_RATE_LIMIT: RateLimitConfig = {
-  scope: "oauth-token-global",
-  limit: 600,
-  windowMs: 60_000,
-};
-
-/** Starting to connect an app (GET /oauth2/authorize), per address and in all. */
-export const OAUTH_AUTHORIZE_RATE_LIMIT: RateLimitConfig = {
-  scope: "oauth-authorize",
-  limit: 15,
-  windowMs: 60_000,
-};
-export const OAUTH_AUTHORIZE_GLOBAL_RATE_LIMIT: RateLimitConfig = {
-  scope: "oauth-authorize-global",
-  limit: 60,
-  windowMs: 60_000,
 };

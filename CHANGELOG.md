@@ -45,6 +45,10 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   Very long pasted text gets a clear message instead of being sent. Up to three
   replies or screenshots can be worked on at once, and the per-minute limits count
   each signed-in user, so people sharing a network don't use up each other's.
+- **One busy visitor can't use up a limit for everyone.** Connected apps, demo
+  messages and screenshot reading each have a ceiling shared by everyone, and each
+  person now gets only a part of it. Apps already in use keep connecting even when
+  many new ones are being added.
 - **The demo no longer reads screenshots.** Importing from a screenshot needs an
   account; everything else in the demo works as before. A demo ends after an idle
   hour, and all demos share an hourly ceiling for Advisor messages.
