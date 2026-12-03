@@ -50,7 +50,8 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   person now gets only a part of it. Apps already in use keep connecting even when
   many new ones are being added.
 - **The demo no longer reads screenshots.** Importing from a screenshot needs an
-  account; everything else in the demo works as before. A demo ends after an idle
+  account; everything else in the demo works as before. A demo's ten messages count
+  as they're sent, except one that can't be answered. A demo ends after an idle
   hour, and all demos share an hourly ceiling for Advisor messages.
 - **Price lookups follow what you hold.** Refreshing quotes covers your own
   holdings, US price charts cover listed stocks and ETFs, and exchange rates need

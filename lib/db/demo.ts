@@ -155,16 +155,19 @@ export function dropDemoSession(sessionId: string): void {
   map.delete(sessionId);
 }
 
-export function incrementChatTurn(sessionId: string): number {
+/**
+ * Take one of the session's chat turns, or null when none is left. Taken before the
+ * turn is worked on, so turns sent together can't all take the last one. Returns the
+ * call that gives it back, for a turn that asked no model anything.
+ */
+export function takeChatTurn(sessionId: string): (() => void) | null {
   const session = sessions().get(sessionId);
-  if (!session) return 0;
+  if (!session || session.chatTurnsUsed >= DEMO_CHAT_TURN_CAP) return null;
   session.chatTurnsUsed += 1;
   session.lastUsed = Date.now();
-  return session.chatTurnsUsed;
-}
-
-export function getChatTurnsUsed(sessionId: string): number {
-  return sessions().get(sessionId)?.chatTurnsUsed ?? 0;
+  return () => {
+    session.chatTurnsUsed -= 1;
+  };
 }
 
 export function demoSessionStats(): { count: number; ids: string[] } {
