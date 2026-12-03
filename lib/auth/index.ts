@@ -19,7 +19,10 @@ import { disconnectEverything } from "@/lib/mcp/connected-apps";
 import { MCP_SCOPES } from "@/lib/mcp/scopes";
 import { logSecurityEvent } from "@/lib/security-log";
 import {
+  PASSKEY_LOCKOUT_CODE,
+  PASSKEY_LOCKOUT_MESSAGE,
   shouldAdoptOnLink,
+  shouldBlockPasskeyRemoval,
   shouldBlockUnlink,
   shouldResetEmailOnUnlink,
   UNLINK_LOCKOUT_CODE,
@@ -43,13 +46,14 @@ function socialAccountCount(userId: string): number {
     .all().length;
 }
 
-/** Count the user's registered passkeys. */
-function passkeyCount(userId: string): number {
+/** The ids of the user's registered passkeys. */
+function passkeyIds(userId: string): string[] {
   return appDb
     .select({ id: passkeyTable.id })
     .from(passkeyTable)
     .where(eq(passkeyTable.userId, userId))
-    .all().length;
+    .all()
+    .map((row) => row.id);
 }
 
 function currentEmail(userId: string): string | undefined {
@@ -119,7 +123,21 @@ function blocksUnlinkLockout(account: { userId: string; providerId: string }): b
   return shouldBlockUnlink({
     isSocial: SOCIAL_PROVIDERS.includes(account.providerId),
     otherSocialCount: socialAccountCount(account.userId) - 1, // exclude the row being deleted
-    passkeyCount: passkeyCount(account.userId),
+    passkeyCount: passkeyIds(account.userId).length,
+  });
+}
+
+/**
+ * The same backstop for removing a passkey. The plugin deletes the row without
+ * running database hooks, so this is checked as the request comes in. An id that
+ * isn't the user's is left for the endpoint to refuse.
+ */
+function blocksPasskeyLockout(userId: string, passkeyId: unknown): boolean {
+  const ids = passkeyIds(userId);
+  if (!ids.some((id) => id === passkeyId)) return false;
+  return shouldBlockPasskeyRemoval({
+    otherPasskeyCount: ids.length - 1,
+    socialCount: socialAccountCount(userId),
   });
 }
 
@@ -299,6 +317,16 @@ export const auth = betterAuth({
           throw new APIError("FORBIDDEN", {
             code: NOT_FRESH_CODE,
             message: "Sign in again to continue.",
+          });
+        }
+        if (
+          current &&
+          ctx.path === "/passkey/delete-passkey" &&
+          blocksPasskeyLockout(current.user.id, (ctx.body as { id?: unknown } | undefined)?.id)
+        ) {
+          throw new APIError("BAD_REQUEST", {
+            code: PASSKEY_LOCKOUT_CODE,
+            message: PASSKEY_LOCKOUT_MESSAGE,
           });
         }
       }
