@@ -132,7 +132,7 @@ All tools run on the caller's data only. The read tools are marked
 
 | Tool | Returns |
 |---|---|
-| `read_portfolio` | Whole-book readout (value, allocation, drift from target, blended fee, concentration, cash drag, realized gains, income, money-weighted return) plus a per-portfolio breakdown; `portfolio` focuses one, `ticker` adds one fund's figures |
+| `read_portfolio` | Whole-book readout (value, allocation, drift from target, blended fee, concentration, cash drag, realized gains, income, money-weighted return) plus a per-portfolio breakdown; `portfolio` focuses one, `ticker` adds one fund's figures. The whole-book `trackingGapPp` is against the plan's target, each portfolio's against its own; `null` means no target is set |
 | `read_performance` | Value at the start and end of a `range`, total return, and the same-period SET and S&P 500 returns |
 | `read_plan` | The written plan (markdown) and its parsed sections |
 | `read_journal` | Journal entries with their ids, newest first (pinned lead), filtered by `kind`, `tag`, `since`; paged |
