@@ -5,7 +5,11 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useConfirmIdentity } from "@/components/ConfirmIdentity";
 import { PasskeyIcon, ProviderIcon } from "@/components/ProviderIcon";
 import { aaguidName } from "@/lib/auth/aaguid";
-import { UNLINK_LOCKOUT_CODE, unlinkLockoutMessage } from "@/lib/auth/account-rules";
+import {
+  PASSKEY_LOCKOUT_MESSAGE,
+  UNLINK_LOCKOUT_CODE,
+  unlinkLockoutMessage,
+} from "@/lib/auth/account-rules";
 import { clearDemoSession } from "@/lib/auth/clear-demo";
 import { authClient } from "@/lib/auth/client";
 import { needsConfirming } from "@/lib/auth/fresh-session";
@@ -298,9 +302,7 @@ export function AccountScreen({
 
   function handleDeletePasskey(id: string, name: string | undefined) {
     if (cannotRevokeLast) {
-      setActionError(
-        "This is your only way to sign in. Register another passkey before removing this one.",
-      );
+      setActionError(PASSKEY_LOCKOUT_MESSAGE);
       return;
     }
     const label = name ?? "this passkey";
@@ -316,6 +318,8 @@ export function AccountScreen({
         }
       } catch (e) {
         setActionError(e instanceof Error ? e.message : "Delete failed");
+        // A refused removal usually means this screen's view was stale.
+        await Promise.all([refreshLinkedAccounts(), passkeyState.refetch()]);
       } finally {
         setBusy(false);
       }

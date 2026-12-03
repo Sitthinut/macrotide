@@ -7,7 +7,7 @@ import {
   passkey as passkeyTable,
   user as userTable,
 } from "@/lib/db/schema";
-import { UNLINK_LOCKOUT_CODE } from "./account-rules";
+import { PASSKEY_LOCKOUT_CODE, UNLINK_LOCKOUT_CODE } from "./account-rules";
 import { auth } from "./index";
 import { isPlaceholderEmail, placeholderEmail } from "./placeholder-email";
 
@@ -43,11 +43,12 @@ async function userWithGoogle() {
   return { userId, google, headers: new Headers({ cookie }) };
 }
 
-function addPasskey(userId: string) {
+function addPasskey(userId: string): string {
+  const id = randomUUID();
   appDb
     .insert(passkeyTable)
     .values({
-      id: randomUUID(),
+      id,
       publicKey: "test-public-key",
       userId,
       credentialID: randomUUID(),
@@ -57,6 +58,11 @@ function addPasskey(userId: string) {
       createdAt: new Date(),
     })
     .run();
+  return id;
+}
+
+function passkeys(userId: string) {
+  return appDb.select().from(passkeyTable).where(eq(passkeyTable.userId, userId)).all();
 }
 
 function googleRows(userId: string) {
@@ -102,5 +108,53 @@ describe("unlinkAccount", () => {
     expect(googleRows(userId)).toHaveLength(0);
     const row = appDb.select().from(userTable).where(eq(userTable.id, userId)).get();
     expect(isPlaceholderEmail(row?.email)).toBe(true);
+  });
+});
+
+describe("deletePasskey", () => {
+  async function userWithPasskeyOnly() {
+    const who = await userWithGoogle();
+    appDb.delete(accountTable).where(eq(accountTable.id, who.google.id)).run();
+    return { ...who, passkeyId: addPasskey(who.userId) };
+  }
+
+  it("refuses to remove the only sign-in method, with the lockout code", async () => {
+    const { userId, passkeyId, headers } = await userWithPasskeyOnly();
+
+    await expect(
+      auth.api.deletePasskey({ body: { id: passkeyId }, headers }),
+    ).rejects.toMatchObject({
+      body: { code: PASSKEY_LOCKOUT_CODE, message: expect.stringMatching(/only way to sign in/) },
+    });
+    expect(passkeys(userId)).toHaveLength(1);
+  });
+
+  it("removes one while another remains", async () => {
+    const { userId, passkeyId, headers } = await userWithPasskeyOnly();
+    const other = addPasskey(userId);
+
+    await auth.api.deletePasskey({ body: { id: passkeyId }, headers });
+    expect(passkeys(userId).map((p) => p.id)).toEqual([other]);
+  });
+
+  it("removes the last one while Google is linked", async () => {
+    const { userId, headers } = await userWithGoogle();
+    const id = addPasskey(userId);
+
+    await auth.api.deletePasskey({ body: { id }, headers });
+    expect(passkeys(userId)).toHaveLength(0);
+  });
+
+  it("leaves someone else's passkey to the endpoint's own refusal", async () => {
+    const { headers } = await userWithPasskeyOnly();
+    const other = await userWithPasskeyOnly();
+
+    const err = await auth.api
+      .deletePasskey({ body: { id: other.passkeyId }, headers })
+      .then(() => null)
+      .catch((e: { body?: { code?: string } }) => e);
+    expect(err).not.toBeNull();
+    expect(err?.body?.code).not.toBe(PASSKEY_LOCKOUT_CODE);
+    expect(passkeys(other.userId)).toHaveLength(1);
   });
 });

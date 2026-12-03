@@ -116,6 +116,9 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   another Macrotide account); you now land back on Account with a plain
   explanation.
 
+- **Your last passkey can't be removed by mistake.** When it's your only way to
+  sign in, the server now refuses too, so a page left open on another device can't
+  lock you out.
 - **A refused provider unlink now says why.** Unlinking a provider that is your
   only way to sign in used to report success while leaving it linked; Account now
   shows the reason and refreshes its sign-in list. After an unlink, the Account

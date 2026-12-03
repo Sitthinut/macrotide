@@ -20,6 +20,18 @@ export function shouldBlockUnlink(opts: {
 }
 
 /**
+ * Block removing a passkey when it would strand the user the same way: it is their
+ * last one and no OAuth provider is linked. `otherPasskeyCount` excludes the one
+ * being removed.
+ */
+export function shouldBlockPasskeyRemoval(opts: {
+  otherPasskeyCount: number;
+  socialCount: number;
+}): boolean {
+  return opts.otherPasskeyCount <= 0 && opts.socialCount === 0;
+}
+
+/**
  * Adopt the just-linked provider's email when it's the account's *sole* OAuth
  * provider (passkey-first first link, or a re-link after unlinking the previous
  * one), or when the current email is still a placeholder. With a second provider
@@ -59,3 +71,8 @@ export function unlinkLockoutMessage(providerLabel?: string): string {
   const subject = providerLabel ?? "This provider";
   return `${subject} is your only way to sign in. Register a passkey before unlinking it.`;
 }
+
+/** The same guard's code and message when the last passkey is being removed. */
+export const PASSKEY_LOCKOUT_CODE = "PASSKEY_REMOVAL_WOULD_LOCK_OUT";
+export const PASSKEY_LOCKOUT_MESSAGE =
+  "This is your only way to sign in. Register another passkey before removing this one.";
