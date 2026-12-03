@@ -29,6 +29,9 @@ interface Props {
   returnHost: string | null;
   /** What the app asks for, with plain-language descriptions. */
   scopes: { scope: string; label: string }[];
+  /** Whether this user already lets this app add, and edit and delete. */
+  canAdd: boolean;
+  canEdit: boolean;
   userId: string;
   userName: string;
   /** False when the request names no registered app. */
@@ -50,6 +53,8 @@ export default function ConsentClient({
   appHost,
   returnHost,
   scopes,
+  canAdd,
+  canEdit,
   userId,
   userName,
   known,
@@ -57,11 +62,12 @@ export default function ConsentClient({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Changing data is opt-in on this screen, even when the app asks for it:
-  // adding is one tick, editing and deleting a second that needs the first.
+  // adding is one tick, editing and deleting a second that needs the first. Both start
+  // as the user left them for this app, so a first connection starts with neither.
   const asksWrite = scopes.some((s) => s.scope === MCP_WRITE_SCOPE);
   const asksEdit = asksWrite && scopes.some((s) => s.scope === MCP_EDIT_SCOPE);
-  const [allowWrite, setAllowWrite] = useState(false);
-  const [allowEdit, setAllowEdit] = useState(false);
+  const [allowWrite, setAllowWrite] = useState(asksWrite && canAdd);
+  const [allowEdit, setAllowEdit] = useState(asksEdit && canAdd && canEdit);
   const granted = scopes.filter(
     (s) =>
       (s.scope !== MCP_WRITE_SCOPE || allowWrite) &&

@@ -86,8 +86,9 @@ loses access on its next request. **Sign out everywhere** disconnects every app,
 revokes every key and stops broker sync, along with signing out your browsers.
 
 Connecting an app, connecting it again or creating a key asks you to confirm with
-your passkey or Google if you signed in more than a day ago. If the consent screen
-shows again for an app that could add or edit, tick those boxes again to keep that.
+your passkey or Google if you signed in more than a day ago. When the consent screen
+shows again for an app that can add or edit, those boxes start ticked; untick them to
+take that away.
 
 ## Troubleshooting
 

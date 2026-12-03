@@ -71,7 +71,8 @@ Macrotide is its own OAuth 2.1 authorization server (better-auth's `jwt` and
   its code without the consent screen if the user signed in within the last 24
   hours (logged as `app_reconnected`). With an older sign-in the consent screen
   shows again, and allowing it there asks to confirm with a passkey or Google;
-  `prompt=none` gets `interaction_required`.
+  `prompt=none` gets `interaction_required`. The add and edit boxes start as the
+  user's current approval of that app has them, and unticked for a new app.
 - **Consent:** `/oauth/consent` names the app by the host of its `client_id` URL
   next to the name it gives itself (both in the heading), lists what it asks for, and says where the
   browser returns.
