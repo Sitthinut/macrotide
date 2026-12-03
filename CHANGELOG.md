@@ -89,6 +89,10 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   first, then carries on. Reconnecting an app you already approved asks too, on
   the same screen that connects one, with what it can do now already ticked. "Sign out everywhere" now also ends your connected apps,
   API keys and broker sync, and signing out clears chat pictures from the browser.
+- **A large gap from your target is called significant.** The health headline
+  called any gap a small rebalance, even 40pp; from 10pp it now matches the drift
+  check and asks you to review the gaps before trading, since a similar fund with a
+  different code counts as off target. A shortfall reads as a positive number.
 - **Broker sync has size limits and saves all or nothing.** One sync can
   include up to 50 broker accounts, and each user can link up to 100 (accounts
   already linked keep syncing). The login label, account and fund names, order

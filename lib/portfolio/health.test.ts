@@ -344,9 +344,59 @@ describe("summarizeHealth", () => {
   it("flags large drift first, with rebalance moves in the body", () => {
     const h = computeHealth(holdings, TOTAL, targetMix);
     const s = summarizeHealth(h, "Balanced");
-    expect(s.tone).toBe("watch");
+    expect(s.tone).toBe("action"); // 15pp gap
     expect(s.title).toContain("off your Balanced target");
     expect(s.body).toContain("SCBS&P500");
+  });
+
+  // 50/50 target, held at (50 + gap)/(50 - gap): the tracking gap is `gap` pp.
+  function offBy(gap: number) {
+    const held = [
+      holding({ ticker: "EXAMPLE-FUND-A", value: 500 + gap * 10 }),
+      holding({ ticker: "EXAMPLE-FUND-B", value: 500 - gap * 10 }),
+    ];
+    const mix: MixSlice[] = [
+      { label: "Equity", pct: 50, ticker: "EXAMPLE-FUND-A", color: "var(--accent)" },
+      { label: "Bonds", pct: 50, ticker: "EXAMPLE-FUND-B", color: "#F4A434" },
+    ];
+    return computeHealth(held, 1000, mix);
+  }
+
+  it("calls a 40pp gap significant, never a small rebalance", () => {
+    const s = summarizeHealth(offBy(40), "Balanced");
+    expect(s.title).toBe("Your mix is 40.0pp off your Balanced target");
+    expect(s.body).toContain("significant");
+    expect(s.body).toContain("before trading");
+    expect(`${s.title} ${s.body} ${s.prompt}`).not.toMatch(/small rebalance/i);
+  });
+
+  it("never says small rebalance for a large gap spread too thin to name a sleeve", () => {
+    // 40 funds at a 2.5pp target, half 1pp over and half 1pp under: no sleeve
+    // passes the naming tolerance, yet the whole gap is 20pp.
+    const fund = (i: number) => `EXAMPLE-FUND-${i}`;
+    const funds = Array.from({ length: 40 }, (_, i) => i);
+    const held = funds.map((i) => holding({ ticker: fund(i), value: i < 20 ? 35 : 15 }));
+    const mix = funds.map((i) => ({ label: fund(i), pct: 2.5, ticker: fund(i), color: "#000" }));
+    const s = summarizeHealth(computeHealth(held, 1000, mix), "Balanced");
+    expect(s.title).toContain("20.0pp");
+    expect(s.body).toMatch(/^This is a significant gap\./);
+  });
+
+  it("keeps the small-rebalance wording from 5 to under 10pp", () => {
+    for (const gap of [5, 9.9]) {
+      const s = summarizeHealth(offBy(gap), "Balanced");
+      expect(s.tone).toBe("watch");
+      expect(s.body).toContain("A small rebalance brings you back in line.");
+      expect(s.body).not.toContain("significant");
+    }
+  });
+
+  it("states a shortfall as a positive number", () => {
+    for (const gap of [6, 40]) {
+      const s = summarizeHealth(offBy(gap), "Balanced");
+      expect(s.body).toContain(`trim EXAMPLE-FUND-A (+${gap.toFixed(1)}pp)`);
+      expect(s.body).toContain(`add to EXAMPLE-FUND-B (${gap.toFixed(1)}pp under)`);
+    }
   });
 
   it("flags concentration when a single fund dominates and drift is small", () => {

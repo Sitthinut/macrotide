@@ -62,7 +62,7 @@ import {
   orderFeeChecks,
   presentFeeChecks,
 } from "@/lib/portfolio/fee-creep-presentation";
-import { computeHealth, rebalanceHint, summarizeHealth } from "@/lib/portfolio/health";
+import { computeHealth, driftTone, rebalanceHint, summarizeHealth } from "@/lib/portfolio/health";
 import {
   holdingCategoryLabel,
   holdingGeography,
@@ -1340,6 +1340,7 @@ function PortfolioScreenInner({
   const hasHoldings = view.holdings.length > 0;
   const headline = summarizeHealth(health, targetModel?.name ?? null);
   const { trim, add } = rebalanceHint(health.drift);
+  const driftLevel = driftTone(health.trackingGapPp);
   const HEADLINE_TONE: Record<string, string> = {
     good: "var(--gain)",
     watch: "var(--amber)",
@@ -1894,15 +1895,17 @@ function PortfolioScreenInner({
                   <div
                     className="v"
                     style={{
-                      color: health.trackingGapPp >= 5 ? "var(--amber)" : "var(--gain)",
+                      color: driftLevel === "good" ? "var(--gain)" : "var(--amber)",
                     }}
                   >
                     {health.trackingGapPp.toFixed(1)}pp
                   </div>
                   <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 8 }}>
-                    {health.trackingGapPp >= 5
-                      ? "Off target — consider a rebalance"
-                      : "Closely tracking your target"}
+                    {driftLevel === "good"
+                      ? "Closely tracking your target"
+                      : driftLevel === "watch"
+                        ? "Off target — consider a rebalance"
+                        : "Significant gap — review before trading"}
                   </div>
                   <DriftBars data={health.drift} height={150} />
                 </>

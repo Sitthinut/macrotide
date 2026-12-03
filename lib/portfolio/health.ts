@@ -409,6 +409,20 @@ export function cashWeight(holdings: Holding[], totalValue: number): number {
 
 export type HealthTone = "good" | "watch" | "action";
 
+/** Tracking gap (pp) from which a small rebalance is worth suggesting. */
+const DRIFT_WATCH_PP = 5;
+/** Tracking gap (pp) from which the gap is significant. */
+const DRIFT_ACTION_PP = 10;
+
+/**
+ * The one set of drift bands: under 5pp good, 5 to under 10pp watch, 10pp and up
+ * action. Shared so the headline and the drift check can't disagree.
+ */
+export function driftTone(gapPp: number): HealthTone {
+  if (gapPp >= DRIFT_ACTION_PP) return "action";
+  return gapPp >= DRIFT_WATCH_PP ? "watch" : "good";
+}
+
 export interface HealthHeadline {
   tone: HealthTone;
   title: string;
@@ -442,18 +456,32 @@ export function rebalanceHint(drift: SleeveDrift[], tolerancePp = 1.5): Rebalanc
 export function summarizeHealth(health: HealthSignals, targetName: string | null): HealthHeadline {
   const { trackingGapPp, concentration: c, cashPct, blendedTer: ter, drift } = health;
 
-  if (targetName && trackingGapPp >= 5) {
+  const driftLevel = driftTone(trackingGapPp);
+  if (targetName && driftLevel !== "good") {
+    const gap = `${trackingGapPp.toFixed(1)}pp`;
     const { trim, add } = rebalanceHint(drift);
     const moves: string[] = [];
     if (trim) moves.push(`trim ${trim.ticker} (+${trim.drift.toFixed(1)}pp)`);
-    if (add) moves.push(`add to ${add.ticker} (${add.drift.toFixed(1)}pp under)`);
+    if (add) moves.push(`add to ${add.ticker} (${Math.abs(add.drift).toFixed(1)}pp under)`);
+    const title = `Your mix is ${gap} off your ${targetName} target`;
+    if (driftLevel === "action") {
+      // Drift matches exact fund codes, so a near-identical fund can inflate the
+      // gap: ask for a review rather than presenting it as trades to place.
+      const biggest = moves.length ? `Biggest gaps: ${moves.join(", ")}. ` : "";
+      return {
+        tone: driftLevel,
+        title,
+        body: `${biggest}This is a significant gap. Review the gaps before trading: a similar fund with a different code counts as off target.`,
+        prompt: `My portfolio is ${gap} off my ${targetName} target. Help me review the gaps before I trade.`,
+      };
+    }
     return {
-      tone: "watch",
-      title: `Your mix is ${trackingGapPp.toFixed(1)}pp off your ${targetName} target`,
+      tone: driftLevel,
+      title,
       body: moves.length
         ? `Biggest gaps: ${moves.join(", ")}. A small rebalance brings you back in line.`
         : "A small rebalance would bring you back in line with your target weights.",
-      prompt: `My portfolio has drifted ${trackingGapPp.toFixed(1)}pp from my ${targetName} target. Walk me through a rebalance.`,
+      prompt: `My portfolio has drifted ${gap} from my ${targetName} target. Walk me through a rebalance.`,
     };
   }
 
