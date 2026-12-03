@@ -2,6 +2,7 @@ import "server-only";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Connector } from "@macrotide/connector-sdk";
+import { parseConnectorManifest } from "./connector-manifest";
 
 // The server-only LOADER for a connector manifest — DATA only (no executable
 // code; the generic collector/parser live in @macrotide/connector-sdk and stay
@@ -19,35 +20,19 @@ import type { Connector } from "@macrotide/connector-sdk";
 
 export type { Connector };
 
-function str(v: unknown): string {
-  return typeof v === "string" ? v.trim() : "";
-}
+// Manifests are read on every request, so each problem is logged once.
+const reported = new Set<string>();
 
-/** Validate a parsed manifest into a Connector (or null if it lacks essentials). */
+/** The manifest as a Connector, or null (and a line saying which fields) when it isn't usable. */
 function toConnector(raw: unknown): Connector | null {
-  if (!raw || typeof raw !== "object") return null;
-  const o = raw as Record<string, unknown>;
-  const host = str(o.host);
-  const planPath = str(o.planPath);
-  const historyPath = str(o.historyPath);
-  // Pending orders are optional — a broker with no pending endpoint omits it.
-  const pendingPath = str(o.pendingPath);
-  if (!host || !planPath || !historyPath) return null;
-  const sourceTag = str(o.sourceTag) || "broker";
-  return {
-    id: str(o.id) || sourceTag,
-    displayName: str(o.displayName) || "your broker",
-    host,
-    planPath,
-    historyPath,
-    pendingPath: pendingPath || undefined,
-    sourceTag,
-    openUrl: str(o.openUrl) || undefined,
-    loginUrl: str(o.loginUrl) || undefined,
-    // Response-shape map (data-only); the SDK fills any gaps with its built-in
-    // defaults. Passed through verbatim — validated structurally by the SDK.
-    shape: o.shape && typeof o.shape === "object" ? (o.shape as Connector["shape"]) : undefined,
-  };
+  const parsed = parseConnectorManifest(raw);
+  if ("connector" in parsed) return parsed.connector;
+  const problems = parsed.problems.join(", ");
+  if (!reported.has(problems)) {
+    reported.add(problems);
+    console.warn(`[broker] connector manifest ignored, check: ${problems}`);
+  }
+  return null;
 }
 
 function fromFile(path: string): Connector | null {
@@ -157,6 +142,7 @@ function uniqueById(list: Connector[]): Connector[] {
 }
 
 function fromLegacyEnv(): Connector | null {
+  if (!process.env.BROKER_IMPORT_HOST?.trim()) return null;
   return toConnector({
     id: process.env.BROKER_IMPORT_SOURCE_TAG,
     displayName: process.env.BROKER_IMPORT_DISPLAY_NAME,
