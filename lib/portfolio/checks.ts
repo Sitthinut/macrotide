@@ -8,7 +8,7 @@
 // Pure and DB-free. The diversification check reuses assessConcentration so the
 // pill matches the look-through story exactly.
 
-import { assessConcentration, type HealthSignals, type HealthTone } from "./health";
+import { assessConcentration, driftTone, type HealthSignals, type HealthTone } from "./health";
 
 /** "none" = not applicable yet (e.g. drift with no target) → rendered as a CTA. */
 export type CheckStatus = HealthTone | "none";
@@ -33,15 +33,15 @@ function driftCheck(health: HealthSignals, targetName: string | null): NamedChec
     };
   }
   const gap = health.trackingGapPp;
-  const status: HealthTone = gap < 5 ? "good" : gap < 10 ? "watch" : "action";
+  const status = driftTone(gap);
   const reason =
     gap < 1
       ? `Within 1pp of your ${targetName} target — excellent tracking.`
-      : gap < 5
+      : status === "good"
         ? `${gap.toFixed(1)}pp off your ${targetName} target — review at your next rebalance.`
-        : gap < 10
+        : status === "watch"
           ? `${gap.toFixed(1)}pp off your ${targetName} target — a small rebalance brings you back in line.`
-          : `${gap.toFixed(1)}pp off your ${targetName} target — significant drift; rebalancing is worth it.`;
+          : `${gap.toFixed(1)}pp off your ${targetName} target — a significant gap; review the gaps before trading.`;
   return { key: "drift", label: "Drift", value: `${gap.toFixed(1)}pp off target`, status, reason };
 }
 

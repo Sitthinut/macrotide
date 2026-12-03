@@ -22,7 +22,7 @@
 // leads with a plain-language headline + named checks). It is kept for the
 // Advisor's internal reasoning and /api/analysis. See portfolio-health.md.
 
-import { assessConcentration, type HealthSignals } from "./health";
+import { assessConcentration, driftTone, type HealthSignals } from "./health";
 
 export interface ScoreComponent {
   key: "drift" | "fees" | "concentration" | "cash";
@@ -83,14 +83,15 @@ function driftScore(trackingGapPp: number, hasTarget: boolean): ScoreComponent {
     };
   }
   const score = Math.max(0, Math.round(DRIFT_MAX - trackingGapPp * 2));
+  const tone = driftTone(trackingGapPp);
   const detail =
     trackingGapPp < 1
       ? `Within 1 pp of target — excellent tracking.`
-      : trackingGapPp < 5
+      : tone === "good"
         ? `${trackingGapPp.toFixed(1)} pp off target — acceptable, review at next rebalance.`
-        : trackingGapPp < 10
+        : tone === "watch"
           ? `${trackingGapPp.toFixed(1)} pp off target — consider rebalancing soon.`
-          : `${trackingGapPp.toFixed(1)} pp off target — significant drift, rebalance recommended.`;
+          : `${trackingGapPp.toFixed(1)} pp off target — a significant gap, review the gaps before trading.`;
   return { key: "drift", label: "Drift from target", score, max: DRIFT_MAX, detail };
 }
 

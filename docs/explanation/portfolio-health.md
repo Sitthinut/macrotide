@@ -81,10 +81,15 @@ short reason string. Two correctness invariants hold across all of them:
 
 | Check | Value shown | Good / watch / act on… |
 | --- | --- | --- |
-| **Drift** | pp off your target mix | tracking gap vs the target model (no target → a "set a target" prompt, not a grade) |
+| **Drift** | pp off your target mix | tracking gap vs the target model: under 5pp good, 5 to under 10pp watch (a small rebalance), 10pp and up act (a significant gap to review before trading); no target → a "set a target" prompt, not a grade |
 | **Fees** | blended TER % | weighted expense ratio vs index-grade bands; unknown-fee holdings flagged, not scored |
 | **Diversification** | top fund % · top 3 % | single-fund size + underlying look-through (below) |
 | **Cash** | cash % | uninvested cash as a drag on long-term returns |
+
+Drift matches exact fund codes, so a near-identical fund under another code counts
+as off target and can overstate the gap. That is why a large gap asks for a review
+instead of presenting trades to place. The headline and the drift check read the
+same bands (`driftTone` in `lib/portfolio/health.ts`), so they can't disagree.
 
 Drift, fees, and cash are direct reads of signals macrotide already computed.
 Diversification is the one that needed a rethink.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Holding, MixSlice } from "@/lib/static/types";
 import { buildNamedChecks } from "./checks";
-import { computeHealth, type LookThrough } from "./health";
+import { computeHealth, type LookThrough, summarizeHealth } from "./health";
 
 function holding(partial: Partial<Holding> & { ticker: string; value: number }): Holding {
   return {
@@ -136,5 +136,41 @@ describe("buildNamedChecks", () => {
     // 80/20 vs 50/50 → 30pp overweight equity → action
     expect(drift?.status).toBe("action");
     expect(drift?.reason).toMatch(/Balanced/);
+  });
+
+  it("drift and the headline agree on the band at each edge", () => {
+    const mix: MixSlice[] = [
+      { label: "Eq", pct: 50, ticker: "A", color: "var(--accent)" },
+      { label: "Bond", pct: 50, ticker: "B", color: "#F4A434" },
+    ];
+    for (const [gap, tone, wording] of [
+      [5, "watch", /small rebalance/],
+      [9.9, "watch", /small rebalance/],
+      [10, "action", /significant gap.*before trading/i],
+    ] as const) {
+      const health = computeHealth(
+        [
+          holding({ ticker: "A", value: 500 + gap * 10 }),
+          holding({ ticker: "B", value: 500 - gap * 10 }),
+        ],
+        1000,
+        mix,
+      );
+      expect(health.trackingGapPp).toBe(gap);
+      const drift = find(buildNamedChecks(health, "Balanced"), "drift");
+      const headline = summarizeHealth(health, "Balanced");
+      expect(drift?.status).toBe(tone);
+      expect(headline.tone).toBe(tone);
+      expect(drift?.reason).toMatch(wording);
+      expect(headline.body).toMatch(wording);
+    }
+    // Below the first band the headline leaves drift alone, as the check reads good.
+    const health = computeHealth(
+      [holding({ ticker: "A", value: 549 }), holding({ ticker: "B", value: 451 })],
+      1000,
+      mix,
+    );
+    expect(find(buildNamedChecks(health, "Balanced"), "drift")?.status).toBe("good");
+    expect(summarizeHealth(health, "Balanced").title).not.toContain("off your");
   });
 });
