@@ -4,8 +4,8 @@ import { mcpEnabled } from "@/lib/auth/base-url";
 import { getSessionUser } from "@/lib/auth/session";
 import { appDb } from "@/lib/db/client";
 import { oauthClient } from "@/lib/db/schema";
-import { hostOf } from "@/lib/mcp/connected-apps";
-import { SCOPE_LABELS } from "@/lib/mcp/scopes";
+import { hostOf, liveGrant } from "@/lib/mcp/connected-apps";
+import { MCP_EDIT_SCOPE, MCP_WRITE_SCOPE, SCOPE_LABELS } from "@/lib/mcp/scopes";
 import ConsentClient from "./ConsentClient";
 
 // OAuth consent for an app connecting to the user's account (an MCP client).
@@ -50,12 +50,17 @@ export default async function ConsentPage({
     .sort((a, b) => Number(a === "offline_access") - Number(b === "offline_access"))
     .map((scope) => ({ scope, label: SCOPE_LABELS[scope] }));
 
+  // What this user lets this same app do now, so connecting it again keeps that.
+  const allowed = clientId ? liveGrant(user.id, clientId)?.scopes : undefined;
+
   return (
     <ConsentClient
       appName={client?.name ?? null}
       appHost={hostOf(clientId)}
       returnHost={hostOf(params.get("redirect_uri"))}
       scopes={scopes}
+      canAdd={allowed?.has(MCP_WRITE_SCOPE) ?? false}
+      canEdit={allowed?.has(MCP_EDIT_SCOPE) ?? false}
       userId={user.id}
       userName={user.name}
       known={Boolean(client)}
