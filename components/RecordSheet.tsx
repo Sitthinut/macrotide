@@ -248,6 +248,7 @@ function draftToRow(d: ReturnType<typeof parseTxnPaste>[number]): Row {
     englishName: d.englishName,
     units: d.units != null ? String(d.units) : "",
     price: d.pricePerUnit != null ? String(d.pricePerUnit) : "",
+    currentPrice: d.currentPrice != null ? String(d.currentPrice) : undefined,
     fee: d.fee != null ? String(d.fee) : "",
     amount: d.amount != null ? String(d.amount) : "",
     quoteSource: d.quoteSource,

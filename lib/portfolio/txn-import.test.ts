@@ -161,6 +161,137 @@ describe("parseTxnPaste", () => {
   });
 });
 
+describe("parseTxnPaste cost columns", () => {
+  const parse = (header: string, row: string) => parseTxnPaste(`${header}\n${row}`)[0];
+
+  it("reads a bare cost as the cost per unit, like the headerless format", () => {
+    const row = parse("symbol, units, cost", "EXAMPLE-FUND-A, 100, 25.00");
+    expect(row).toMatchObject({ ticker: "EXAMPLE-FUND-A", units: 100, pricePerUnit: 25 });
+    expect(row).toEqual(parseTxnPaste("EXAMPLE-FUND-A, 100, 25.00")[0]);
+    // Tabs (a spreadsheet paste), spaces, and any column order read the same.
+    expect(parse("symbol\tunits\tcost", "EXAMPLE-FUND-A\t100\t25")).toEqual(row);
+    expect(parse("symbol units cost", "EXAMPLE-FUND-A 100 25")).toEqual(row);
+    expect(parse("Cost,Units,Symbol", "25,100,EXAMPLE-FUND-A")).toEqual(row);
+  });
+
+  it("reads every per-unit wording as the cost per unit", () => {
+    for (const h of [
+      "Avg cost",
+      "Avg. Cost",
+      "Average cost",
+      "avg_cost",
+      "Unit cost",
+      "Cost/unit",
+      "Cost/Share",
+      "Cost per unit",
+      "Average cost per share",
+      "Average cost basis",
+      "Cost (THB)",
+      "Cost price",
+      "Cost NAV",
+    ]) {
+      const row = parse(`symbol,units,${h}`, "EXAMPLE-FUND-A,100,25");
+      expect(row.pricePerUnit, h).toBe(25);
+    }
+  });
+
+  it("reads a total cost as a total, and divides it by the units on a Balance", () => {
+    for (const h of [
+      "Total cost",
+      "Cost basis",
+      "Cost total",
+      "Cost (total)",
+      "Total cost basis",
+    ]) {
+      const row = parse(`symbol,units,${h}`, "EXAMPLE-FUND-A,100,2500");
+      expect(row.pricePerUnit, h).toBe(25);
+      expect(row.amount, h).toBe(2500);
+    }
+    // No units to divide by: no per-unit cost is made up.
+    expect(parse("symbol,cost basis", "EXAMPLE-FUND-A,2500").pricePerUnit).toBeNull();
+  });
+
+  it("on a Balance, cost is what was paid and price is today's, in either order", () => {
+    for (const [header, cells] of [
+      ["symbol,units,price,cost", "EXAMPLE-FUND-A,100,25,20"],
+      ["symbol,units,cost,price", "EXAMPLE-FUND-A,100,20,25"],
+      ["symbol,units,market price,average cost,market value", "EXAMPLE-FUND-A,100,25,20,2500"],
+      ["symbol,units,nav,cost nav", "EXAMPLE-FUND-A,100,25,20"],
+      ["symbol,units,price,cost basis", "EXAMPLE-FUND-A,100,25,2000"],
+    ]) {
+      expect(parse(header, cells), header).toMatchObject({ pricePerUnit: 20, currentPrice: 25 });
+    }
+  });
+
+  it("reads a bare cost that matches the row's own total as a total", () => {
+    for (const [header, cells] of [
+      ["symbol,units,price,cost", "EXAMPLE-FUND-A,100,25,2500"],
+      ["symbol,units,cost,total", "EXAMPLE-FUND-A,100,2500,2500"],
+      ["date,symbol,units,price,cost", "2024-01-05,EXAMPLE-FUND-A,100,25,2500"],
+    ]) {
+      expect(parse(header, cells).pricePerUnit, header).toBe(25);
+    }
+    expect(
+      parse("date,symbol,units,cost,amount", "2024-01-05,EXAMPLE-FUND-A,100,2500,2500"),
+    ).toMatchObject({ pricePerUnit: null, amount: 2500 });
+    // The trade's own price and fee still make its amount.
+    expect(
+      parse("date,symbol,units,price,fee,cost", "2024-01-05,EXAMPLE-FUND-A,100,25,10,2500").amount,
+    ).toBe(2510);
+  });
+
+  it("does not take today's price for a blank cost", () => {
+    const row = parse("symbol,units,cost,price", "EXAMPLE-FUND-A,100,,25");
+    expect(row.pricePerUnit).toBeNull();
+    expect(row.currentPrice).toBe(25);
+  });
+
+  it("on a dated purchase, cost stands in only for a missing price or amount", () => {
+    const dated = (cols: string, cells: string) =>
+      parse(`date,type,symbol,units,${cols}`, `2024-01-05,${cells}`);
+    expect(dated("cost", "buy,EXAMPLE-FUND-A,100,20")).toMatchObject({
+      pricePerUnit: 20,
+      amount: 2000,
+    });
+    expect(dated("cost basis", "buy,EXAMPLE-FUND-A,100,2000")).toMatchObject({
+      pricePerUnit: null,
+      amount: 2000,
+    });
+    for (const [cols, cells] of [
+      ["price,cost", "buy,EXAMPLE-FUND-A,100,25,20"],
+      ["cost,price", "buy,EXAMPLE-FUND-A,100,20,25"],
+      ["cost basis,price,amount", "buy,EXAMPLE-FUND-A,100,2000,25,2500"],
+    ]) {
+      const row = dated(cols, cells);
+      expect(row, cols).toMatchObject({ pricePerUnit: 25, amount: 2500 });
+      expect(row.currentPrice, cols).toBeUndefined();
+    }
+  });
+
+  it("never reads a sold fund's cost as its sale price or proceeds", () => {
+    const row = parse("date,type,symbol,units,cost", "2024-01-05,sell,EXAMPLE-FUND-A,100,20");
+    expect(row).toMatchObject({ kind: "sell", pricePerUnit: null, amount: null });
+    const both = parse(
+      "date,type,symbol,units,cost basis,amount",
+      "2024-01-05,sell,EXAMPLE-FUND-A,100,2000,2500",
+    );
+    expect(both).toMatchObject({ kind: "sell", pricePerUnit: null, amount: 2500 });
+  });
+
+  it("leaves other cost wordings and misaligned space-separated headers unmapped", () => {
+    for (const h of ["Cost %", "Transaction cost", "Book cost", "Cost currency"]) {
+      expect(parse(`symbol,units,${h}`, "EXAMPLE-FUND-A,100,25").pricePerUnit, h).toBeNull();
+    }
+    expect(parse("symbol units cost basis", "EXAMPLE-FUND-A 100 2500").pricePerUnit).toBeNull();
+  });
+
+  it("finds the header by a cost column alone", () => {
+    const rows = parseTxnPaste("fund code,avg cost\nEXAMPLE-FUND-A,25");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ ticker: "EXAMPLE-FUND-A", pricePerUnit: 25 });
+  });
+});
+
 describe("looksLikeTransactionHistory", () => {
   it("flags a repeated ticker as transaction-shaped", () => {
     expect(

@@ -40,6 +40,13 @@ inline before saving:
   symbol, units, price, amount, and fee (by header when present, else
   positionally). Best for a spreadsheet or brokerage export you already have in
   tabular form.
+  A **cost** (or avg cost, unit cost) column is what you paid **per unit**, like the
+  second number of a headerless row; **total cost** and **cost basis** are totals,
+  divided by the row's units on a Balance. A cost that matches the row's own total
+  (its amount, or units × price) is read as a total too. When a Balance has both a
+  cost and a price, the cost is your average cost and the price is the current price.
+  On a dated buy the price and amount columns win, and a sell never takes its cost
+  for the sale price.
 - **Screenshot (image OCR)** — drop one or more screenshots/photos. Each image is
   sent to a vision model via OpenRouter
   ([POST /api/import/image](../reference/api.md)), which returns **structured
