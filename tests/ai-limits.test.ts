@@ -30,6 +30,7 @@ vi.mock("ai", async (original) => ({
 
 import { POST as titleThread } from "@/app/api/chat/threads/[id]/title/route";
 import { POST as importImage } from "@/app/api/import/image/route";
+import { startAiWork } from "@/lib/ai/in-flight";
 import { compressContext } from "@/lib/ai/summarize";
 import { runWithDbContext } from "@/lib/db/context";
 import { appendMessage, createThread, getThread } from "@/lib/db/queries/chat";
@@ -164,6 +165,19 @@ describe("the calls around a chat", () => {
     await titleThread(new Request("http://localhost"), params(id));
     expect(state.modelCalls).toBe(0);
     expect(runWithDbContext(ctx, () => getThread(id)?.title)).toBe("How are my fees");
+  });
+
+  it("titles without a model while the user has enough running", async () => {
+    const ctx = user();
+    state.ctx = ctx;
+    const places = [1, 2, 3].map(() => startAiWork("alice", "background"));
+    const id = thread(ctx);
+    await titleThread(new Request("http://localhost"), params(id));
+    expect(state.modelCalls).toBe(0);
+    for (const release of places) release?.();
+    const next = thread(ctx);
+    await titleThread(new Request("http://localhost"), params(next));
+    expect(state.modelCalls).toBe(1);
   });
 
   it("counts the summary of a long chat", async () => {

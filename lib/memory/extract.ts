@@ -15,8 +15,10 @@
 //     injection layer filters them via INJECT_CONFIDENCE_THRESHOLD).
 import "server-only";
 import { generateText } from "ai";
+import { startAiWork } from "../ai/in-flight";
 import { dailyLimitReached, meterCall } from "../ai/meter";
 import { resolveExtractorProvider } from "../ai/provider";
+import { getUserId } from "../db/context";
 import { type ChatMessage, listMessages } from "../db/queries/chat";
 import {
   isCategory,
@@ -79,8 +81,8 @@ export interface ExtractionResult {
   summary: string;
   /** Rows persisted to user_preferences this run. */
   saved: SavedExtraction[];
-  /** Why we didn't run, when applicable: "no_provider" | "no_messages" | "model_error" | "no_facts". */
-  skipped?: "no_provider" | "no_messages" | "daily_limit" | "model_error" | "no_facts";
+  /** Why we didn't run, when applicable. */
+  skipped?: "no_provider" | "no_messages" | "daily_limit" | "busy" | "model_error" | "no_facts";
   /** Provider label for telemetry. */
   provider: string;
   /**
@@ -215,6 +217,8 @@ export async function extractSessionPreferences(
   // unadvanced so the next close re-extracts — but an in-session retry captures the
   // facts now instead of waiting.
   const MAX_ATTEMPTS = 3;
+  const done = startAiWork(getUserId(), "background");
+  if (!done) return { ...base, skipped: "busy" }; // read at the next close, as above
   let parsed: { summary: string; facts: unknown[] } | null = null;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS && !parsed; attempt++) {
     try {
@@ -231,6 +235,7 @@ export async function extractSessionPreferences(
       // transport / model error — retry (re-roll the chain)
     }
   }
+  done();
   if (!parsed) return { ...base, skipped: "model_error" };
 
   const summary = parsed.summary.trim().slice(0, MAX_SUMMARY_CHARS);

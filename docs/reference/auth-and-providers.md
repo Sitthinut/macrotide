@@ -111,7 +111,7 @@ issuer derive from `PUBLIC_APP_URL`. Full detail: [mcp.md](./mcp.md).
    resolveDemoProvider()   resolveOwnerProvider()
    DEMO_OPENROUTER_API_KEY OPENROUTER_API_KEY
    defaults: openrouter/free   defaults: openrouter/auto
-   capped at 10 turns      no cap, IP-rate-limited
+   capped at 10 turns      no cap, rate-limited
 ```
 
 ### Why one provider
@@ -285,7 +285,9 @@ good value is served stale rather than blanked.
 
 ## Rate limiting
 
-`/api/chat` is IP-rate-limited at **20 requests/minute** regardless of demo / owner status. Demo sessions add a **10-turn-per-session** cap on top. Both are in-memory; replace with Upstash/Redis when you go multi-instance.
+`/api/chat` is limited to **20 requests/minute** and `/api/import/image` to **10/minute**, per signed-in user (per address without one, as in the demo). A user can have **3** of those running at once, and 3 titles or memory extractions beside them ([lib/ai/in-flight.ts](../../lib/ai/in-flight.ts)): the daily caps are checked before a call and counted after it, so this bounds how far requests sent together can pass them. Demo sessions add a **10-turn-per-session** cap on top. All are in-memory; replace with Upstash/Redis when you go multi-instance.
+
+Limits by address count an IPv6 /64 as one visitor, and an IPv4 address written as IPv6 as that IPv4 address (`clientIp` in [lib/api/rate-limit.ts](../../lib/api/rate-limit.ts)).
 
 `/mcp` is limited to **120 calls/minute per user** (not per IP). Auth POSTs are limited to 10/minute per IP, except the OAuth token and revocation endpoints, which get 300/minute per IP, a process-wide ceiling of 600/minute, and 20/minute per grant being redeemed: hosted MCP clients refresh every user's tokens from one shared range of server addresses. The OAuth plugin's own per-IP limits on those two paths are switched off for the same reason. On `/mcp`, an IP whose presented credentials fail 30 times in a minute is refused for the rest of that minute. The in-memory limiter sweeps expired windows, so keys a caller chooses (a grant) can't grow it without bound.
 

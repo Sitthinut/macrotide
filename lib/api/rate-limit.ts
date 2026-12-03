@@ -99,12 +99,12 @@ export function isRateLimited(key: string, cfg: RateLimitConfig): boolean {
 }
 
 /**
- * Extract a stable IP from request headers. Honors common reverse-proxy
+ * The visitor's address from request headers, as sent. Honors common reverse-proxy
  * headers (X-Forwarded-For, X-Real-IP, CF-Connecting-IP) and falls back to
- * a generic key when none are present. Trusts only the first hop — we
+ * a generic value when none are present. Trusts only the first hop — we
  * assume Caddy/nginx in front when deployed.
  */
-export function clientIp(req: Request): string {
+export function clientAddress(req: Request): string {
   const cf = req.headers.get("cf-connecting-ip");
   if (cf) return cf;
   const xfwd = req.headers.get("x-forwarded-for");
@@ -112,6 +112,48 @@ export function clientIp(req: Request): string {
   const xreal = req.headers.get("x-real-ip");
   if (xreal) return xreal;
   return "local";
+}
+
+/** The eight numbers of an IPv6 address, or null when it isn't one. */
+function ipv6Groups(address: string): number[] | null {
+  const bare = address.replace(/^\[(.*)\]$/, "$1").replace(/%.*$/, "");
+  if (!bare.includes(":") || !/^[0-9a-f:.]+$/i.test(bare)) return null;
+  let host: string;
+  try {
+    host = new URL(`http://[${bare}]/`).hostname.slice(1, -1); // one spelling, all hex
+  } catch {
+    return null;
+  }
+  const [head, tail] = host.split("::").map((part) => (part ? part.split(":") : []));
+  const zeros = tail ? Array<string>(8 - head.length - tail.length).fill("0") : [];
+  return [...head, ...zeros, ...(tail ?? [])].map((group) => Number.parseInt(group, 16));
+}
+
+/**
+ * One key per visitor for limits counted by address. An IPv6 user holds a whole
+ * /64 and can send from any address in it, so it counts as one; an IPv4 address
+ * written as IPv6 (`::ffff:192.0.2.1`) counts as that IPv4 address.
+ */
+export function clientIp(req: Request): string {
+  const address = clientAddress(req);
+  const groups = ipv6Groups(address);
+  if (!groups) return address;
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+    return [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff].join(".");
+  }
+  return `${groups
+    .slice(0, 4)
+    .map((g) => g.toString(16))
+    .join(":")}::/64`;
+}
+
+/**
+ * The key for a limit on what someone may use: the user when signed in, wherever
+ * they connect from, so people behind one address don't use up each other's. Else
+ * the address.
+ */
+export function callerKey(req: Request, userId: string | null): string {
+  return userId === null ? clientIp(req) : `user:${userId}`;
 }
 
 /**
@@ -140,7 +182,7 @@ export const OCR_GLOBAL_RATE_LIMIT: RateLimitConfig = {
 export const CHAT_RATE_LIMIT: RateLimitConfig = {
   scope: "chat",
   limit: 20,
-  windowMs: 60_000, // 20 chat turns / minute / IP for owner; demo has its own 10/session cap
+  windowMs: 60_000, // 20 chat turns / minute / user (a demo: per address, and 10 a session)
 };
 
 /**

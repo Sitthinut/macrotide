@@ -1,8 +1,10 @@
 import { generateText } from "ai";
 import { NextResponse } from "next/server";
+import { startAiWork } from "@/lib/ai/in-flight";
 import { dailyLimitReached, meterCall } from "@/lib/ai/meter";
 import { resolveTitleProvider } from "@/lib/ai/provider";
 import { withDb } from "@/lib/api/with-db";
+import { getUserId } from "@/lib/db/context";
 import { getThread, listMessages, renameThread } from "@/lib/db/queries/chat";
 
 export const runtime = "nodejs";
@@ -57,7 +59,9 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
 
     let title = fallback;
     const provider = resolveTitleProvider();
-    if (provider.ready && provider.model && firstAssistant && !dailyLimitReached()) {
+    const model = provider.ready && firstAssistant && !dailyLimitReached() ? provider.model : null;
+    const done = model ? startAiWork(getUserId(), "background") : null;
+    if (model && firstAssistant && done) {
       const userContent = `User asked: ${firstUser.content.slice(0, 800)}\n\nAdvisor replied: ${firstAssistant.content.slice(0, 800)}\n\nTitle:`;
       // Two attempts: a title runs on every first turn and the cost is ~zero
       // (free tier), so a light retry re-rolls a transient error or an empty/garbage
@@ -66,7 +70,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
       for (let attempt = 1; attempt <= 2; attempt++) {
         try {
           const result = await generateText({
-            model: provider.model,
+            model,
             temperature: attempt === 1 ? 0.2 : 0.5,
             maxOutputTokens: 32,
             system: SYSTEM_PROMPT,
@@ -84,6 +88,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
           // need a perfect title to function, and the user can always rename it.
         }
       }
+      done();
     }
 
     const row = renameThread(id, title);

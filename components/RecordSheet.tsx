@@ -590,7 +590,10 @@ export function RecordSheet({
     if (!res.ok) {
       const problem = (await res.json().catch(() => null)) as ImportProblem | null;
       // Not about the picture, so "try a sharper one" would be wrong.
-      const known = problem?.error === "not_in_demo" || problem?.error === "daily_limit";
+      const known =
+        problem?.error === "not_in_demo" ||
+        problem?.error === "daily_limit" ||
+        problem?.error === "ai_busy";
       throw new ImportRefused(known && problem?.message ? problem.message : UNREADABLE);
     }
     const body = (await res.json()) as {

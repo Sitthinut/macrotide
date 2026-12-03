@@ -8,6 +8,7 @@ import {
   streamText,
   type ToolSet,
   type UIMessage,
+  type UIMessageStreamWriter,
 } from "ai";
 import { NextResponse } from "next/server";
 import {
@@ -42,6 +43,7 @@ import {
   type TurnImage,
   VISION_TOOL_DIRECTIVE,
 } from "@/lib/advisor/vision-tool";
+import { startAiWork } from "@/lib/ai/in-flight";
 import {
   resolveDemoProvider,
   resolveOwnerProvider,
@@ -52,7 +54,7 @@ import {
 import { compressContext, estimateTokens } from "@/lib/ai/summarize";
 import {
   CHAT_RATE_LIMIT,
-  clientIp,
+  callerKey,
   DEMO_CHAT_GLOBAL_RATE_LIMIT,
   globalRateLimit,
   rateLimit,
@@ -315,8 +317,34 @@ const VISION_DISABLED_STUB =
   "Reading images in chat isn't enabled on this deployment yet. Use Add to portfolio → Images to " +
   "import holdings from a screenshot.";
 
+/** What a request holds while it is answered. */
+interface Turn {
+  /** Give back the user's place among their running AI requests. */
+  release: () => void;
+  /** Set once a reply streams, which outlives the handler and then releases itself. */
+  streaming: boolean;
+}
+
+type StreamAnswer = (options: { writer: UIMessageStreamWriter }) => Promise<void>;
+
+/**
+ * `answer`, releasing `turn` when it ends. The SDK runs it to its end even if the
+ * reader leaves, so the place is held for as long as model calls are being made.
+ */
+function untilDone(turn: Turn, answer: StreamAnswer): StreamAnswer {
+  return async (options) => {
+    turn.streaming = true;
+    try {
+      await answer(options);
+    } finally {
+      turn.release();
+    }
+  };
+}
+
 interface AdvisorStreamOptions {
   ctx: DbContext;
+  turn: Turn;
   path: "demo" | "tiered" | "owner";
   model: LanguageModel;
   system: string;
@@ -352,7 +380,7 @@ interface AdvisorStreamOptions {
 // See docs/explanation/advisor-context.md.
 function streamAdvisorResponse(opts: AdvisorStreamOptions): Response {
   const stream = createUIMessageStream({
-    execute: async ({ writer }) => {
+    execute: untilDone(opts.turn, async ({ writer }) => {
       // Run one generation, merge it into the response stream, and collect its
       // outputs. A provider error (free tier) rejects the await chain — we catch
       // it here so the turn can be retried instead of dead-ending. `useTools`
@@ -521,7 +549,7 @@ function streamAdvisorResponse(opts: AdvisorStreamOptions): Response {
         }
         if (text.trim()) opts.persist(text, modelId, cardsToPersist);
       });
-    },
+    }),
     onError: (err) => {
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`[advisor] stream error (${opts.path}): ${msg}`);
@@ -538,21 +566,29 @@ function streamAdvisorResponse(opts: AdvisorStreamOptions): Response {
 export async function POST(req: Request) {
   const foreign = foreignWriteRefusal(req);
   if (foreign) return foreign;
-  // IP-keyed rate limit — separate from the per-session demo turn cap; this
-  // catches noisy clients regardless of whether they're owner or demo.
-  const ip = clientIp(req);
-  const rl = rateLimit(ip, CHAT_RATE_LIMIT);
-  if (!rl.ok) {
-    return NextResponse.json(
-      { error: "rate_limited", retryAfterMs: rl.resetMs },
-      {
-        status: 429,
-        headers: { "Retry-After": Math.ceil(rl.resetMs / 1000).toString() },
-      },
-    );
+  const turn: Turn = { release: () => {}, streaming: false };
+  try {
+    return await answerTurn(req, turn);
+  } finally {
+    if (!turn.streaming) turn.release();
   }
+}
 
+async function answerTurn(req: Request, turn: Turn): Promise<Response> {
   return await withDb(async (ctx) => {
+    const signedIn = getUserId();
+    // Separate from the per-session demo turn cap; this catches noisy clients
+    // regardless of whether they're signed in or demo.
+    const rl = rateLimit(callerKey(req, signedIn), CHAT_RATE_LIMIT);
+    if (!rl.ok) {
+      return NextResponse.json(
+        { error: "rate_limited", retryAfterMs: rl.resetMs },
+        {
+          status: 429,
+          headers: { "Retry-After": Math.ceil(rl.resetMs / 1000).toString() },
+        },
+      );
+    }
     // Who this is comes from the context alone, so a signed-in user with a
     // leftover demo cookie still gets their own limits.
     const demoId = ctx.isDemo ? ctx.sessionId : undefined;
@@ -561,6 +597,14 @@ export async function POST(req: Request) {
         `You've used all ${DEMO_CHAT_TURN_CAP} demo chat turns. Sign up to keep chatting — your demo data won't carry over.`,
       );
     }
+
+    const release = startAiWork(signedIn, "turn");
+    if (!release) {
+      return stubResponse(
+        "Advisor is still working on your other requests. Please wait for one to finish, then send this again.",
+      );
+    }
+    turn.release = release;
 
     // Read only now: a caller without a session never gets a body parsed.
     const parsed = await readJsonBody(req, MAX_CHAT_BODY_BYTES);
@@ -760,6 +804,7 @@ export async function POST(req: Request) {
       };
       return streamAdvisorResponse({
         ctx,
+        turn,
         path: "demo",
         model,
         system,
@@ -844,6 +889,7 @@ export async function POST(req: Request) {
       };
       return streamAdvisorResponse({
         ctx,
+        turn,
         path: "tiered",
         model,
         system,
@@ -913,6 +959,7 @@ export async function POST(req: Request) {
     };
     return streamAdvisorResponse({
       ctx,
+      turn,
       path: "owner",
       model,
       system,
