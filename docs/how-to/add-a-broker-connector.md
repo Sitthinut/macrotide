@@ -55,6 +55,10 @@ Copy [`.connectors/example.json`](../../.connectors/example.json) to
 }
 ```
 
+`host` is a bare host name, the paths start with a single `/`, and the links and
+`apiBase` are `https://` addresses. A manifest that breaks one of these is ignored,
+and the server log names the field.
+
 Then set `BROKER_CONNECTOR_PATH=.connectors/acme.json` (or host the JSON and use
 `BROKER_CONNECTOR_URL`). See the [configuration reference](../reference/configuration.md#one-click-broker-import).
 
