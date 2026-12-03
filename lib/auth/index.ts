@@ -274,7 +274,11 @@ export const auth = betterAuth({
   //   - the password ones: there is no password sign-in (see emailAndPassword);
   //   - `/get-access-token` and `/refresh-token` hand out the user's Google token;
   //   - the consent ones bypass lib/mcp/connected-apps.ts, which also deletes the
-  //     tokens a grant issued.
+  //     tokens a grant issued;
+  //   - the public-client and end-session ones fetch the metadata document of any app
+  //     a caller names, outside the limits in lib/mcp/oauth-limits.ts. The consent
+  //     page reads the stored client itself, and without `openid` no app signs out
+  //     through here.
   disabledPaths: [
     "/token",
     "/sign-in/email",
@@ -284,6 +288,10 @@ export const auth = betterAuth({
     "/refresh-token",
     "/oauth2/delete-consent",
     "/oauth2/update-consent",
+    "/oauth2/public-client",
+    "/oauth2/public-client-prelogin",
+    "/oauth2/end-session",
+    "/oauth2/end-session/confirm",
   ],
   // The limiter and session records read the visitor's address from the header the
   // proxy in front sets, as lib/api/rate-limit.ts does. An IPv6 user holds a whole

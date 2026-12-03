@@ -61,6 +61,8 @@ describe("endpoints the app never uses", () => {
       "/token",
       "/oauth2/delete-consent",
       "/oauth2/update-consent",
+      "/oauth2/public-client-prelogin",
+      "/oauth2/end-session/confirm",
     ]) {
       expect((await post(path, {})).status, path).toBe(404);
     }
