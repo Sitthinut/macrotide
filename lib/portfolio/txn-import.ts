@@ -140,6 +140,9 @@ export interface TxnDraftRow {
   /** POSITIVE THB magnitude the user sees; the server applies the sign. */
   amount: number | null;
   fee: number | null;
+  /** A Balance's current price per unit, when a pasted file has it beside a cost
+   *  column (`pricePerUnit` then holds the average cost). */
+  currentPrice?: number;
   quoteSource: QuoteSource;
   /** True when no usable amount could be derived — the user must enter one. */
   needsAmount: boolean;
@@ -314,8 +317,9 @@ export function rowValidity(
  * Parse pasted text / CSV into draft transaction rows. Tolerant of comma, tab,
  * or whitespace delimiters and an optional header row; columns map by header
  * name when a header is present, else positionally as
- * `date, type, ticker, units, price, amount, fee`. Lines it can't make sense of
- * are skipped — the confirmation table is the final gate.
+ * `date, type, ticker, units, price, amount, fee`. A cost column is read by
+ * {@link costColumn}. Lines it can't make sense of are skipped — the confirmation
+ * table is the final gate.
  */
 export function parseTxnPaste(text: string): TxnDraftRow[] {
   const lines = text
@@ -330,14 +334,24 @@ export function parseTxnPaste(text: string): TxnDraftRow[] {
 
   // Header detection: first line has a known column word and no obvious numbers.
   const headerCells = split(lines[0]).map((c) => c.toLowerCase());
-  const hasHeader = headerCells.some((c) => HEADER_WORDS.has(c)) && !/\d/.test(lines[0]);
+  const hasHeader =
+    headerCells.some((c) => HEADER_WORDS.has(c) || costColumn(c) !== null) && !/\d/.test(lines[0]);
   const colMap = hasHeader ? buildColumnMap(headerCells) : null;
+  // Split on spaces, a two-word header ("cost basis") takes two columns and its
+  // values one, so a bare "cost" there can't be trusted.
+  if (colMap && delim === "ws" && lines.length > 1 && split(lines[1]).length < headerCells.length) {
+    colMap.cost = undefined;
+    colMap.costTotal = undefined;
+  }
 
   const rows: TxnDraftRow[] = [];
   for (let i = hasHeader ? 1 : 0; i < lines.length; i++) {
     const cells = split(lines[i]);
     const draft = colMap ? rowFromColumns(cells, colMap) : rowPositional(cells);
-    if (draft?.ticker) rows.push(normalizeTxnDraft(draft));
+    if (!draft?.ticker) continue;
+    const row = normalizeTxnDraft(draft);
+    if (draft.currentPrice !== undefined) row.currentPrice = draft.currentPrice;
+    rows.push(row);
   }
   return rows;
 }
@@ -402,11 +416,43 @@ interface ColumnMap {
   price?: number;
   amount?: number;
   fee?: number;
+  /** Cost per unit. */
+  cost?: number;
+  /** Total cost of the row. */
+  costTotal?: number;
+}
+
+/**
+ * What a cost header states: the cost of one unit, or of the whole row. A bare
+ * "cost" is per unit: it sits where the headerless format reads a price, and a
+ * Balance's one cost field is its average cost. "Cost basis" is a total (units ×
+ * average cost). Any other wording ("book cost", "cost %") is left unmapped.
+ */
+function costColumn(header: string): "unit" | "total" | null {
+  const h = header
+    .replace(/[\s._/():"'฿$-]+/g, " ")
+    .replace(/ (thb|usd|baht)\b/g, "")
+    .trim();
+  if (/^(total cost( basis)?|cost (total|amount|value)|cost basis( total)?)$/.test(h)) {
+    return "total";
+  }
+  return /^((avg|average) )?((unit|share) )?cost( basis| price| nav)?( (per )?(unit|share))?$/.test(
+    h,
+  )
+    ? "unit"
+    : null;
 }
 
 function buildColumnMap(header: string[]): ColumnMap {
   const map: ColumnMap = {};
   header.forEach((cell, i) => {
+    const cost = costColumn(cell);
+    if (cost === "unit") {
+      map.cost ??= i;
+      return;
+    }
+    // A "total cost" column also fills the amount below, as any total does.
+    if (cost === "total") map.costTotal ??= i;
     if (/date/.test(cell)) map.date ??= i;
     else if (/type|kind|action|side/.test(cell)) map.type ??= i;
     else if (/ticker|symbol|fund|code/.test(cell)) map.ticker ??= i;
@@ -422,7 +468,7 @@ function rowFromColumns(cells: string[], map: ColumnMap): Partial<TxnDraftRow> |
   const at = (i?: number) => (i === undefined ? undefined : cells[i]);
   const ticker = at(map.ticker)?.trim();
   if (!ticker) return null;
-  return {
+  const row = {
     tradeDate: at(map.date) ?? "",
     kind: parseKind(at(map.type)),
     ticker,
@@ -431,6 +477,50 @@ function rowFromColumns(cells: string[], map: ColumnMap): Partial<TxnDraftRow> |
     amount: coerce(at(map.amount)),
     fee: coerce(at(map.fee)),
   };
+  if (map.cost === undefined && map.costTotal === undefined) return row;
+  return withCost(row, coerce(at(map.cost)), coerce(at(map.costTotal)));
+}
+
+/** The same figure, allowing for a rounded unit price. */
+const sameFigure = (a: number, b: number) => Math.abs(a - b) <= Math.abs(b) * 0.005;
+
+/**
+ * Place a row's cost figures beside what its other columns gave. A per-unit cost
+ * that matches the row's own total (its amount, or units × price) is that total.
+ *  - A dated row is a trade: its own price and amount win, and cost stands in for
+ *    them only on a purchase (what a fund cost is not what it sold for).
+ *  - An undated row is a Balance: cost is the average cost paid, and a price
+ *    beside it is today's.
+ */
+function withCost<
+  T extends {
+    tradeDate: string;
+    kind: TxnKind;
+    units: number | null;
+    pricePerUnit: number | null;
+    amount: number | null;
+  },
+>(row: T, unitCost: number | null, totalCost: number | null): T & { currentPrice?: number } {
+  const { units, pricePerUnit: price, amount } = row;
+  const isTotal =
+    unitCost !== null &&
+    ((amount !== null && sameFigure(unitCost, amount)) ||
+      (units !== null && price !== null && sameFigure(unitCost, units * price)));
+  const cost = isTotal ? null : unitCost;
+  const total = totalCost ?? (isTotal ? unitCost : null);
+
+  if (normalizeDate(row.tradeDate) !== "") {
+    if (row.kind !== "buy" && row.kind !== "reinvest") return row;
+    return {
+      ...row,
+      pricePerUnit: price ?? cost,
+      amount: amount ?? (price === null ? total : null),
+    };
+  }
+  // Dividing by a unit count read from the same row is exact, not a NAV estimate.
+  const fromTotal =
+    total !== null && units !== null && units > 0 ? Number((total / units).toPrecision(12)) : null;
+  return { ...row, pricePerUnit: cost ?? fromTotal, currentPrice: price ?? undefined };
 }
 
 // Positional fallback: pull the date, a kind keyword, a ticker, and up to three

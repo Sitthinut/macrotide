@@ -119,6 +119,10 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   model with a malformed body, returns a clear validation error instead of a
   server error, and a model created or edited with a malformed allocation is
   refused rather than stored. The server assigns each new model's id.
+- **A pasted or CSV cost column is no longer dropped.** "Cost" and "avg cost" are
+  read as what you paid per unit, "cost basis" and "total cost" as totals. When a
+  holding has both a cost and a price, the cost becomes its average cost and the
+  price its current price.
 - **Removed an unused settings endpoint, and broker sync details are kept per
   account.** The generic key-value settings API is gone (nothing in the app used
   it). The broker login name shown in Settings and the broker's account order in
