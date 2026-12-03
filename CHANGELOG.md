@@ -68,6 +68,9 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   structured line per request and per event such as a sign-in, a new API key or a
   connected app, without search terms, message content or credentials. The
   Privacy page says what is kept and for how long.
+- **Sign-in can't be turned off on a public address.** With `AUTH_DISABLED=1`, a
+  production server starts only when its address is on your own machine or private
+  network, over plain HTTP too.
 - **Signing up and signing in accept only what the app offers.** An account is
   created with a passkey or with Google, and sign-in endpoints no screen uses are
   off. Starting to connect an app is rate limited, and an app nobody approved

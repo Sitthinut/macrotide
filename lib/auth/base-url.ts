@@ -11,7 +11,10 @@ export function mcpResource(): string {
   return `${baseURL()}${MCP_PATH}`;
 }
 
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/** Whether a URL's hostname is this machine itself. */
+export function isLoopback(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "[::1]" || /^127(\.\d{1,3}){3}$/.test(hostname);
+}
 
 /**
  * Why the MCP resource URL can't be served, or null when it can. MCP OAuth
@@ -29,8 +32,7 @@ export function mcpResourceProblem(resource = mcpResource()): string | null {
   if (url.username || url.password) return "PUBLIC_APP_URL must not contain credentials";
   if (resource.includes("?") || resource.includes("#"))
     return "PUBLIC_APP_URL must not contain a query or fragment";
-  const loopback = LOOPBACK.has(url.hostname) || /^127(\.\d{1,3}){3}$/.test(url.hostname);
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(url.hostname)))
     return "PUBLIC_APP_URL must use HTTPS (plain HTTP only on localhost)";
   return null;
 }
