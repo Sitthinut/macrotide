@@ -65,7 +65,7 @@ import { readJsonBody } from "@/lib/api/read-json-body";
 import { foreignWriteRefusal } from "@/lib/api/same-origin";
 import { withDb } from "@/lib/api/with-db";
 import { type DbContext, getUserId, runWithDbContext } from "@/lib/db/context";
-import { DEMO_CHAT_TURN_CAP, getChatTurnsUsed, incrementChatTurn } from "@/lib/db/demo";
+import { DEMO_CHAT_TURN_CAP, takeChatTurn } from "@/lib/db/demo";
 import {
   appendMessage,
   type ChatAttachmentMeta,
@@ -357,6 +357,8 @@ function resolveDemoTurn(
 interface Turn {
   /** Give back the user's place among their running AI requests. */
   release: () => void;
+  /** Give back a demo's turn. Gone once a model is asked, since then it was used. */
+  refund?: () => void;
   /** Set once a reply streams, which outlives the handler and then releases itself. */
   streaming: boolean;
 }
@@ -606,6 +608,7 @@ export async function POST(req: Request) {
   try {
     return await answerTurn(req, turn);
   } finally {
+    turn.refund?.();
     if (!turn.streaming) turn.release();
   }
 }
@@ -628,10 +631,14 @@ async function answerTurn(req: Request, turn: Turn): Promise<Response> {
     // Who this is comes from the context alone, so a signed-in user with a
     // leftover demo cookie still gets their own limits.
     const demoId = ctx.isDemo ? ctx.sessionId : undefined;
-    if (demoId && getChatTurnsUsed(demoId) >= DEMO_CHAT_TURN_CAP) {
-      return stubResponse(
-        `You've used all ${DEMO_CHAT_TURN_CAP} demo chat turns. Sign up to keep chatting — your demo data won't carry over.`,
-      );
+    if (demoId) {
+      const refund = takeChatTurn(demoId);
+      if (!refund) {
+        return stubResponse(
+          `You've used all ${DEMO_CHAT_TURN_CAP} demo chat turns. Sign up to keep chatting — your demo data won't carry over.`,
+        );
+      }
+      turn.refund = refund;
     }
 
     const release = startAiWork(signedIn, "turn");
@@ -765,6 +772,7 @@ async function answerTurn(req: Request, turn: Turn): Promise<Response> {
         );
       }
     }
+    turn.refund = undefined; // models are asked from here on
 
     // Context-budget compression. When the assembled input crosses
     // ~80% of the model's context budget, fold older turns into a summary and
@@ -812,11 +820,10 @@ async function answerTurn(req: Request, turn: Turn): Promise<Response> {
       console.info(`[advisor] reasoning gate → medium (${reasoningDecision.signals.join(",")})`);
     }
 
-    if (demoId && demo) {
+    if (demo) {
       const visionTools: ToolSet = demo.vision
         ? createVisionTools({ images: turnImages, vision: demo.vision })
         : {};
-      incrementChatTurn(demoId);
       const finalThreadId = threadId;
       const tools = {
         ...createMemoryTools({ userId }),

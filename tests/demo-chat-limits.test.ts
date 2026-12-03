@@ -2,13 +2,13 @@
 // demo cookie changes nothing for a signed-in user, and it checks every limit
 // before the first model call.
 
+import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DbContext } from "@/lib/db/context";
 
 const state = vi.hoisted(() => ({
   ctx: null as unknown,
   summaries: 0,
-  demoTurns: 0,
   model: null as unknown,
 }));
 
@@ -40,17 +40,13 @@ vi.mock("@/lib/ai/provider", async (original) => ({
   ...(await original<typeof import("@/lib/ai/provider")>()),
   resolveDemoProvider: () => ({ ready: Boolean(state.model), model: state.model, label: "test" }),
 }));
-vi.mock("@/lib/db/demo", async (original) => ({
-  ...(await original<typeof import("@/lib/db/demo")>()),
-  getChatTurnsUsed: () => state.demoTurns,
-}));
 
 import { POST } from "@/app/api/chat/route";
 import { runWithDbContext } from "@/lib/db/context";
 import { DEMO_CHAT_TURN_CAP } from "@/lib/db/demo";
 import { recordUsage } from "@/lib/db/queries/usage";
 import { makeTestDbContext } from "@/tests/db-helpers";
-import { replyAfter } from "@/tests/reply-model";
+import { REPLY_TEXT, replyAfter } from "@/tests/reply-model";
 
 let ip = 0;
 /** One message, from a new address unless one is given. */
@@ -79,12 +75,22 @@ function user(): DbContext {
   return ctx;
 }
 
+/** Be a new demo visitor. (The session's own database is the context's here.) */
+function demo() {
+  const sessionId = randomUUID();
+  state.ctx = makeTestDbContext({ isDemo: true, sessionId });
+  const session = { chatTurnsUsed: 0, lastUsed: 0 };
+  const store = globalThis as { __macrotideDemoSessions?: Map<string, unknown> };
+  store.__macrotideDemoSessions ??= new Map();
+  store.__macrotideDemoSessions.set(sessionId, session);
+  return session;
+}
+
 beforeEach(() => {
   (globalThis as { __macrotideRateBuckets?: Map<string, unknown> }).__macrotideRateBuckets?.clear();
   state.model = replyAfter();
   state.ctx = null;
   state.summaries = 0;
-  state.demoTurns = 0;
 });
 
 describe("chat limits", () => {
@@ -98,10 +104,24 @@ describe("chat limits", () => {
     expect(state.summaries, "no model call before the limit").toBe(0);
   });
 
-  it("a demo session stops at its turns", async () => {
-    state.demoTurns = DEMO_CHAT_TURN_CAP;
-    state.ctx = makeTestDbContext({ isDemo: true, sessionId: "demo" });
-    expect(await (await chat(say("hello"))).text()).toContain("demo chat turns");
+  it("a demo session stops at its turns, even when they are sent together", async () => {
+    demo();
+    const sent = Array.from({ length: DEMO_CHAT_TURN_CAP + 5 }, () => chat(say("hello")));
+    const replies = await Promise.all((await Promise.all(sent)).map((res) => res.text()));
+    expect(replies.filter((t) => t.includes(REPLY_TEXT))).toHaveLength(DEMO_CHAT_TURN_CAP);
+    expect(replies.filter((t) => t.includes("demo chat turns"))).toHaveLength(5);
+  });
+
+  it("a demo turn counts only once a model is asked", async () => {
+    const session = demo();
+    expect((await chat([])).status).toBe(400);
+    expect(await (await chat(say("x".repeat(300_000)))).text()).toContain("too much text");
+    state.model = null;
+    expect(await (await chat(say("hello"))).text()).toContain("isn't configured");
+    expect(session.chatTurnsUsed).toBe(0);
+    state.model = replyAfter();
+    await (await chat(say("hello"))).text();
+    expect(session.chatTurnsUsed).toBe(1);
   });
 
   it("a wall of text is refused instead of sent", async () => {
@@ -118,9 +138,6 @@ describe("chat limits", () => {
 
 describe("the turns all demos share", () => {
   const BUSY = "very busy";
-  const demo = () => {
-    state.ctx = makeTestDbContext({ isDemo: true, sessionId: "demo" });
-  };
 
   it("aren't spent on a message that can't be answered", async () => {
     demo();
@@ -134,22 +151,25 @@ describe("the turns all demos share", () => {
       expect(await (await chat(picture)).text()).toContain("isn't available in the demo");
       expect(await (await chat(say("x".repeat(300_000)))).text()).toContain("too much text");
     }
-    expect(await (await chat(say("hello"))).text()).toContain("Your fees are low.");
+    expect(await (await chat(say("hello"))).text()).toContain(REPLY_TEXT);
   });
 
   it("leave most to others when one address takes all it can", async () => {
-    demo();
+    const session = demo();
     const limits = globalThis as { __macrotideRateBuckets?: Map<string, unknown> };
     let answered = 0;
     for (let i = 0; i < 60; i++) {
       limits.__macrotideRateBuckets?.delete("chat:203.0.113.9"); // the per-minute limit
+      session.chatTurnsUsed = 0;
       const text = await (await chat(say("hello"), "203.0.113.9")).text();
       if (!text.includes(BUSY)) answered += 1;
     }
     expect(answered).toBe(40);
     for (let i = 0; i < 160; i++) {
+      session.chatTurnsUsed = 0;
       expect(await (await chat(say("hello"))).text(), String(i)).not.toContain(BUSY);
     }
+    session.chatTurnsUsed = 0;
     expect(await (await chat(say("hello"))).text()).toContain(BUSY);
   });
 });
