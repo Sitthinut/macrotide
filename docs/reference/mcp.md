@@ -44,6 +44,9 @@ Macrotide is its own OAuth 2.1 authorization server (better-auth's `jwt` and
   `client/rotate-secret`) refuse every caller (`clientPrivileges` denies all).
   The consent screen and Connected apps show an app's host only from a URL
   `client_id`, never from its self-declared `client_uri`.
+  An approval belongs to the `client_id` URL, so it stays when the app changes its
+  document (a new name, a new return address): whoever controls that URL is the
+  app the user approved.
 - **HTTPS required:** the resource URL must be HTTPS (plain HTTP only on
   localhost). When `PUBLIC_APP_URL` doesn't qualify, the OAuth plugins aren't
   loaded, `/mcp` and the consent page answer 404, and Account hides Connected
@@ -68,7 +71,10 @@ Macrotide is its own OAuth 2.1 authorization server (better-auth's `jwt` and
   browser returns.
 - **Tokens:** access tokens are signed JWTs, audience-bound to the endpoint URL,
   valid 15 minutes. Refresh tokens last 30 days from last use and rotate on every
-  refresh; reusing a spent one revokes that grant's refresh tokens.
+  refresh. Repeating the same refresh within 30 seconds gets the same answer again,
+  new refresh token included, for an app whose reply got lost; a different request
+  with it is refused. Reusing a spent token after that revokes the grant's refresh
+  tokens.
 
 ### What every request must pass
 
