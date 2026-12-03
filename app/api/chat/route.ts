@@ -510,9 +510,16 @@ function streamAdvisorResponse(opts: AdvisorStreamOptions): Response {
       // render survives reload — even on a memory-only turn that has no cards.
       const cardsToPersist: TurnCards | null = parts.length > 0 ? { ...cards, parts } : cards;
 
+      // Count the turn before saving it: saving fails when the chat was deleted
+      // while it streamed, and the tokens are spent either way. Nor does a failed
+      // count lose the reply.
       runWithDbContext(opts.ctx, () => {
+        try {
+          opts.recordUsageFor?.({ inputTokens, outputTokens, modelId });
+        } catch (e) {
+          console.error(`[advisor] could not count a turn's usage (${opts.path})`, e);
+        }
         if (text.trim()) opts.persist(text, modelId, cardsToPersist);
-        opts.recordUsageFor?.({ inputTokens, outputTokens, modelId });
       });
     },
     onError: (err) => {

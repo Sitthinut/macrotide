@@ -41,7 +41,8 @@ cut: this section is sliced into a dated/versioned heading and a fresh
 - **AI use is counted everywhere, and checked before it starts.** Chat titles,
   summaries of long chats and memory notes now count against the daily limit
   along with chat and screenshot import, and the limit is checked before any of
-  them runs. Very long pasted text gets a clear message instead of being sent.
+  them runs. A reply counts even if its chat is deleted while it's being written.
+  Very long pasted text gets a clear message instead of being sent.
 - **The demo no longer reads screenshots.** Importing from a screenshot needs an
   account; everything else in the demo works as before. A demo ends after an idle
   hour, and all demos share an hourly ceiling for Advisor messages.
