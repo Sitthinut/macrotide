@@ -1621,9 +1621,12 @@ textarea.sheet-input {
 /* Uniform modal-footer button height. Placed AFTER the `.btn` rules so the
    descendant selector stays non-descending in specificity. Floors every footer
    button to one height — ghost / primary / danger all match regardless of label,
-   so the footer row never looks ragged. */
+   so the footer row never looks ragged. The vertical padding is a little under
+   `.btn`'s, so a ghost button's border still fits inside that height. */
 .modal-footer .btn {
   min-height: 40px;
+  padding-top: 9px;
+  padding-bottom: 9px;
 }
 
 /* Hero */
