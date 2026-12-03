@@ -68,6 +68,9 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   structured line per request and per event such as a sign-in, a new API key or a
   connected app, without search terms, message content or credentials. The
   Privacy page says what is kept and for how long.
+- **The documented Caddy setup passes on only addresses it checked.** If you run
+  Macrotide behind Caddy, copy the updated `reverse_proxy` block from the deploy
+  guide.
 - **Sign-in can't be turned off on a public address.** With `AUTH_DISABLED=1`, a
   production server starts only when its address is on your own machine or private
   network, over plain HTTP too.

@@ -345,7 +345,12 @@ Point an A record at the server, then:
 sudo tee /etc/caddy/Caddyfile > /dev/null <<'EOF'
 macrotide.yourdomain.com {
     encode gzip
-    reverse_proxy 127.0.0.1:3000
+    reverse_proxy 127.0.0.1:3000 {
+        # Only Cloudflare may say these, and it isn't in front here. Without them the
+        # app reads the visitor's address from X-Forwarded-For, which Caddy sets.
+        header_up -CF-Connecting-IP
+        header_up -CF-IPCountry
+    }
 
     # Hide server fingerprint
     header -Server
@@ -357,6 +362,11 @@ macrotide.yourdomain.com {
 EOF
 sudo systemctl reload caddy
 ```
+
+Rate limits and the security log go by the visitor's address, so the proxy in front
+must be the one that sets it. If you do put Cloudflare's proxy in front of this VM,
+keep its headers by removing the two `header_up` lines, and let only
+[Cloudflare's addresses](https://www.cloudflare.com/ips/) reach ports 80 and 443.
 
 Caddy obtains a Let's Encrypt cert on first request. Verify:
 
@@ -808,6 +818,7 @@ Before sharing the URL with anyone:
 - [ ] Rate limit (`/api/chat` 20 RPM) still in place
 - [ ] ufw deny-incoming + 22/80/443 only
 - [ ] HTTPS only (Caddy auto-cert + HSTS header)
+- [ ] The proxy in front sets the visitor's address itself: Caddy drops `CF-Connecting-IP` (step 5), or only Cloudflare can reach the server
 - [ ] `.env.local` is `chmod 600` and owned by the service user
 - [ ] Legal pages reviewed; `OPERATOR_NAME` / `CONTACT_EMAIL` / `LEGAL_JURISDICTION` set as desired
 - [ ] Off-site backup configured (restic / rclone / borg)
