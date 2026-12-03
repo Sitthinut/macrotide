@@ -28,6 +28,33 @@ export const replyAfter = (gate: Promise<void> = Promise.resolve()): MockLanguag
     },
   });
 
+/**
+ * A model that reads the plan first, for 1000 tokens, and then never answers. It
+ * stops when told to, as a real provider does, unless it is `deaf`.
+ */
+export const stuckModel = (deaf = false): MockLanguageModelV3 => {
+  let calls = 0;
+  return new MockLanguageModelV3({
+    doStream: async ({ abortSignal }) => {
+      calls += 1;
+      if (calls > 1) {
+        return new Promise((_, reject) => {
+          if (!deaf) abortSignal?.addEventListener("abort", () => reject(abortSignal.reason));
+        });
+      }
+      const finish = REPLY[REPLY.length - 1];
+      return {
+        stream: convertArrayToReadableStream<Part>([
+          { type: "tool-call", toolCallId: "1", toolName: "read_plan", input: "{}" },
+          finish.type === "finish"
+            ? { ...finish, finishReason: { unified: "tool-calls", raw: "tool_calls" } }
+            : finish,
+        ]),
+      };
+    },
+  });
+};
+
 /** A promise and the call that settles it. */
 export function gate(): { promise: Promise<void>; open: () => void } {
   let open = () => {};

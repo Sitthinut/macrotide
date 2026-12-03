@@ -39,6 +39,8 @@ vi.mock("@ai-sdk/openai-compatible", () => ({
   createOpenAICompatible: vi.fn(() => (modelId: string) => ({ modelId })),
 }));
 
+import { generateText } from "ai";
+import { HELPER_TIMEOUT_MS } from "@/lib/ai/in-flight";
 import {
   dateFromFilename,
   deriveRow,
@@ -186,6 +188,18 @@ describe("extractHoldingsFromImage — primary/fallback chain", () => {
     callQueue.push({ text: "K-WORLDX 12485 units" });
     const result = await extractHoldingsFromImage(fakeImage);
     expect(result.text).toBe("K-WORLDX 12485 units");
+  });
+
+  it("uses the fallback when the primary doesn't answer in time", async () => {
+    callQueue.push({
+      throw: Object.assign(new Error("The operation timed out"), { name: "TimeoutError" }),
+    });
+    callQueue.push({ text: "K-WORLDX 12485 units" });
+    vi.mocked(generateText).mockClear();
+    const result = await extractHoldingsFromImage(fakeImage);
+    expect(result.text).toBe("K-WORLDX 12485 units");
+    for (const [options] of vi.mocked(generateText).mock.calls)
+      expect(options.timeout).toBe(HELPER_TIMEOUT_MS);
   });
 
   it("does NOT auto-fallback when the operator pins a single-model OCR_MODELS (respects intent)", async () => {

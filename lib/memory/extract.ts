@@ -15,7 +15,7 @@
 //     injection layer filters them via INJECT_CONFIDENCE_THRESHOLD).
 import "server-only";
 import { generateText } from "ai";
-import { startAiWork } from "../ai/in-flight";
+import { HELPER_TIMEOUT_MS, startAiWork } from "../ai/in-flight";
 import { dailyLimitReached, meterCall } from "../ai/meter";
 import { resolveExtractorProvider } from "../ai/provider";
 import { getUserId } from "../db/context";
@@ -226,6 +226,7 @@ export async function extractSessionPreferences(
         model: provider.model,
         temperature: attempt === 1 ? 0.1 : 0.4,
         maxOutputTokens: 700,
+        timeout: HELPER_TIMEOUT_MS,
         system: EXTRACTION_SYSTEM_PROMPT,
         messages: [{ role: "user", content: userContent }],
       });

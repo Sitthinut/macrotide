@@ -2,6 +2,7 @@ import "server-only";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { ExtractedTxnRow } from "@macrotide/connector-sdk";
 import { generateText } from "ai";
+import { HELPER_TIMEOUT_MS } from "@/lib/ai/in-flight";
 import type { QuoteSource } from "@/lib/market/sources";
 
 /**
@@ -312,6 +313,7 @@ async function transcribe(apiKey: string, modelId: string, input: OcrInput): Pro
       model,
       temperature: 0,
       maxOutputTokens: 4096,
+      timeout: HELPER_TIMEOUT_MS,
       system: SYSTEM_PROMPT,
       messages: [
         {
@@ -383,6 +385,7 @@ async function extractWith(
       model,
       temperature: 0,
       maxOutputTokens: 4096,
+      timeout: HELPER_TIMEOUT_MS,
       messages: [
         {
           role: "user",
@@ -514,6 +517,7 @@ async function classifyWith(
       model,
       temperature: 0,
       maxOutputTokens: 120,
+      timeout: HELPER_TIMEOUT_MS,
       messages: [
         {
           role: "user",
@@ -633,6 +637,7 @@ async function extractTxnWith(
       model,
       temperature: 0,
       maxOutputTokens: 4096,
+      timeout: HELPER_TIMEOUT_MS,
       messages: [
         {
           role: "user",
@@ -835,6 +840,7 @@ export class OcrProviderUnavailableError extends Error {
 function isProviderError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
   const name = (err as { name?: string }).name ?? "";
+  if (name === "TimeoutError") return true; // it didn't answer: try the next one
   if (!name.startsWith("AI_")) return false;
   if (name === "AI_NoObjectGeneratedError") return false;
   const msg = (err as { message?: string }).message ?? "";

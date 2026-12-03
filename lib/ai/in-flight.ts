@@ -14,8 +14,22 @@ export type AiWork = "turn" | "background";
 const MAX_RUNNING = 3;
 
 /**
- * A place is given back when its work ends, in every outcome. This is the backstop
- * for a call that never ends: longer than any real reply takes.
+ * Longest a chat reply may take, all its steps, tools and retries together. The
+ * slowest model measured for the Advisor (docs/explanation/inference-strategy.md)
+ * averaged just over three minutes on its hardest questions; the ones in use take
+ * well under one.
+ */
+export const REPLY_TIMEOUT_MS = 5 * 60_000;
+
+/**
+ * Longest one short call around a chat may take (a summary, a title, memory notes,
+ * reading a picture). Work that makes several in a row makes at most four.
+ */
+export const HELPER_TIMEOUT_MS = 90_000;
+
+/**
+ * A place is given back when its work ends, in every outcome, and the timeouts above
+ * end it well before this. The backstop for anything they don't cover.
  */
 const STALE_MS = 10 * 60_000;
 

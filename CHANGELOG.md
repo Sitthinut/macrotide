@@ -44,7 +44,8 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   them runs. A reply counts even if its chat is deleted while it's being written.
   Very long pasted text gets a clear message instead of being sent. Up to three
   replies or screenshots can be worked on at once, and the per-minute limits count
-  each signed-in user, so people sharing a network don't use up each other's.
+  each signed-in user, so people sharing a network don't use up each other's. A
+  reply that never comes is stopped after five minutes, and the chat says so.
 - **One busy visitor can't use up a limit for everyone.** Connected apps, demo
   messages and screenshot reading each have a ceiling shared by everyone, and each
   person now gets only a part of it. Apps already in use keep connecting even when

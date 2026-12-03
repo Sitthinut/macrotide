@@ -25,6 +25,7 @@ import {
   type UIMessage,
 } from "ai";
 import { z } from "zod";
+import { HELPER_TIMEOUT_MS } from "@/lib/ai/in-flight";
 import { isImageFilePart, isObj } from "./image-turn";
 
 /** One attached image's decoded bytes + its media type, ready for a vision call. */
@@ -176,12 +177,14 @@ export function createVisionTools(deps: VisionToolDeps): ToolSet {
           .optional()
           .describe("1-based index when several images are attached; omit to examine all of them."),
       }),
-      execute: async ({ question, imageIndex }) => {
+      execute: async ({ question, imageIndex }, { abortSignal }) => {
         const picked = selectImages(images, imageIndex);
         if (picked.length === 0) return { observation: "No image is attached to this message." };
         const model = escalate && looksVisualReasoning(question) ? escalate : vision;
         const res = await generateText({
           model,
+          abortSignal,
+          timeout: HELPER_TIMEOUT_MS,
           messages: [
             {
               role: "user",
