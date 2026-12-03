@@ -14,7 +14,7 @@ Macrotide follows the **secure-by-default** principle, one of [Saltzer & Schroed
 
 | Setting | Default | Why |
 | --- | --- | --- |
-| Passkey auth | required | Dashboard refuses to render until a passkey login. Set `AUTH_DISABLED=1` to opt out (local dev only). |
+| Passkey auth | required | Dashboard refuses to render until a passkey login. Set `AUTH_DISABLED=1` to opt out (local dev only); a production server refuses to start with it on a public address. |
 | Demo session | not started | Per-visit opt-in. Each session gets its own in-memory SQLite, swept after 1h idle. |
 | OpenRouter key | unset | Chat returns a stub message. A fresh checkout has no API credentials to leak. |
 | In-chat image upload (demo) | off | Demo sessions can't attach chat images unless `DEMO_VISION` is set. Owner/free use `VISION_CHAT_MODELS`; set it to `off` to disable inline chat vision entirely. |
