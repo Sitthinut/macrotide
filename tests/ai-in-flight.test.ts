@@ -35,9 +35,11 @@ vi.mock("@/lib/portfolio/ocr", async (original) => ({
 
 import { POST as chatPost } from "@/app/api/chat/route";
 import { POST as importImage } from "@/app/api/import/image/route";
-import { startAiWork } from "@/lib/ai/in-flight";
+import { HELPER_TIMEOUT_MS, REPLY_TIMEOUT_MS, startAiWork } from "@/lib/ai/in-flight";
+import { runWithDbContext } from "@/lib/db/context";
+import { getTodayUsage } from "@/lib/db/queries/usage";
 import { makeTestDbContext } from "@/tests/db-helpers";
-import { gate, replyAfter } from "@/tests/reply-model";
+import { gate, replyAfter, stuckModel } from "@/tests/reply-model";
 
 const BUSY = "still working on your other requests";
 const PNG = Buffer.from(
@@ -156,6 +158,60 @@ describe("AI requests running at once", () => {
       expect(startAiWork("carol", "background"), "its own count").not.toBeNull();
       vi.advanceTimersByTime(11 * 60_000);
       expect(startAiWork("carol", "turn")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("a reply that never comes", () => {
+  /** Take over the reply's own deadline. */
+  function deadline() {
+    const controller = new AbortController();
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+      ms === REPLY_TIMEOUT_MS ? controller.signal : real(ms),
+    );
+    return { pass: () => controller.abort(new DOMException("timed out", "TimeoutError")) };
+  }
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("is ended, counted and explained, and gives the place back", async () => {
+    const time = deadline();
+    const model = stuckModel();
+    state.model = model;
+    const res = await chat();
+    await vi.waitFor(() => expect(model.doStreamCalls).toHaveLength(2));
+    expect(free("alice")).toBe(2);
+    time.pass();
+    expect(await res.text()).toContain("Something interrupted that reply");
+    expect(free("alice")).toBe(3);
+    // The step that finished counts; nothing is tried again after the deadline.
+    expect(runWithDbContext(state.ctx as DbContext, () => getTodayUsage("alice").total)).toBe(1000);
+    expect(model.doStreamCalls).toHaveLength(2);
+  });
+
+  it("gives the place back even when the model won't stop", async () => {
+    const time = deadline();
+    const model = stuckModel(true);
+    state.model = model;
+    await chat();
+    await vi.waitFor(() => expect(model.doStreamCalls).toHaveLength(2));
+    time.pass();
+    await vi.waitFor(() => expect(free("alice")).toBe(3));
+  });
+
+  it("is given up on well before its place is", () => {
+    vi.useFakeTimers();
+    try {
+      for (let i = 0; i < 3; i++) startAiWork("dave", "turn");
+      // A summary and a reply; or a picture read twice by each of two models.
+      vi.advanceTimersByTime(
+        Math.max(HELPER_TIMEOUT_MS + REPLY_TIMEOUT_MS, 4 * HELPER_TIMEOUT_MS) + 60_000,
+      );
+      expect(startAiWork("dave", "turn")).toBeNull();
     } finally {
       vi.useRealTimers();
     }

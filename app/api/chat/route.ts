@@ -43,7 +43,7 @@ import {
   type TurnImage,
   VISION_TOOL_DIRECTIVE,
 } from "@/lib/advisor/vision-tool";
-import { startAiWork } from "@/lib/ai/in-flight";
+import { REPLY_TIMEOUT_MS, startAiWork } from "@/lib/ai/in-flight";
 import {
   resolveDemoProvider,
   resolveOwnerProvider,
@@ -319,6 +319,9 @@ const VISION_DISABLED_STUB =
   "Reading images in chat isn't enabled on this deployment yet. Use Add to portfolio → Images to " +
   "import holdings from a screenshot.";
 
+const INTERRUPTED =
+  "Something interrupted that reply — your dashboard and notes are unaffected. Please try again.";
+
 const TOO_LONG_STUB =
   "That's too much text for one message. Please shorten it, or start a new chat.";
 
@@ -419,6 +422,16 @@ interface AdvisorStreamOptions {
 function streamAdvisorResponse(opts: AdvisorStreamOptions): Response {
   const stream = createUIMessageStream({
     execute: untilDone(opts.turn, async ({ writer }) => {
+      // One deadline for everything below. A model call or tool that doesn't stop
+      // when told to isn't waited for either.
+      const deadline = AbortSignal.timeout(REPLY_TIMEOUT_MS);
+      const timedOut = new Promise<never>((_, reject) => {
+        deadline.addEventListener("abort", () => reject(deadline.reason), { once: true });
+      });
+      timedOut.catch(() => {}); // also when nothing is being waited for
+      // Counted as each step ends, so a reply cut short still counts what it used.
+      const spent = { inputTokens: 0, outputTokens: 0, modelId: null as string | null };
+
       // Run one generation, merge it into the response stream, and collect its
       // outputs. A provider error (free tier) rejects the await chain — we catch
       // it here so the turn can be retried instead of dead-ending. `useTools`
@@ -435,6 +448,7 @@ function streamAdvisorResponse(opts: AdvisorStreamOptions): Response {
         // never reaches the user; only its structured memory result is captured.
         silent = false,
       ) => {
+        if (deadline.aborted) return { ok: false as const };
         const gen = streamText({
           model: opts.model,
           system: opts.system,
@@ -446,17 +460,20 @@ function streamAdvisorResponse(opts: AdvisorStreamOptions): Response {
           // runs a single step — emit the tool call, no follow-on generation.
           stopWhen: force ? stepCountIs(1) : stepCountIs(5),
           maxOutputTokens: opts.maxOutputTokens,
+          abortSignal: deadline,
+          onStepFinish: ({ usage, response }) => {
+            spent.inputTokens += usage.inputTokens ?? 0;
+            spent.outputTokens += usage.outputTokens ?? 0;
+            spent.modelId = response.modelId ?? spent.modelId;
+          },
         });
         if (!silent) writer.merge(gen.toUIMessageStream());
         try {
-          const [text, steps, finishReason, response, usage] = await Promise.all([
-            gen.text,
-            gen.steps,
-            gen.finishReason,
-            gen.response,
-            gen.totalUsage,
+          const [text, steps, finishReason, response] = await Promise.race([
+            Promise.all([gen.text, gen.steps, gen.finishReason, gen.response]),
+            timedOut,
           ]);
-          return { ok: true as const, text, steps, finishReason, response, usage };
+          return { ok: true as const, text, steps, finishReason, response };
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
           console.warn(`[advisor] generation error (${opts.path}): ${msg}`);
@@ -475,8 +492,6 @@ function streamAdvisorResponse(opts: AdvisorStreamOptions): Response {
 
       let text = "";
       let modelId: string | null = null;
-      let inputTokens = 0;
-      let outputTokens = 0;
       let cards: TurnCards | null = null;
       // The turn's prose + memory indicators in order, persisted on the row so
       // the interleaved render survives reload (see buildParts / TurnCards.parts).
@@ -488,8 +503,6 @@ function streamAdvisorResponse(opts: AdvisorStreamOptions): Response {
         text = joinStepText(a.steps) || a.text;
         parts = buildParts(a.steps);
         modelId = a.response.modelId ?? null;
-        inputTokens = a.usage.inputTokens ?? 0;
-        outputTokens = a.usage.outputTokens ?? 0;
         // Lift the turn's propose_* card payloads so they persist on the row and
         // survive reload / other devices (previously browser-only).
         cards = extractCards(a.steps);
@@ -513,8 +526,6 @@ function streamAdvisorResponse(opts: AdvisorStreamOptions): Response {
             // memory indicators it emitted and append the recovered prose after.
             parts = [...parts.filter((p) => p.type === "memory"), { type: "text", text: rec.text }];
             modelId = rec.response.modelId ?? modelId;
-            inputTokens += rec.usage.inputTokens ?? 0;
-            outputTokens += rec.usage.outputTokens ?? 0;
             console.warn(`[advisor] recovered empty turn (${opts.path}) via follow-up`);
           }
         }
@@ -548,8 +559,6 @@ function streamAdvisorResponse(opts: AdvisorStreamOptions): Response {
               true, // silent — capture the write, don't show the redo
             );
             if (redo.ok) {
-              inputTokens += redo.usage.inputTokens ?? 0;
-              outputTokens += redo.usage.outputTokens ?? 0;
               const landed = redo.steps.some((s) =>
                 s.toolCalls.some((c) => MEMORY_WRITE_TOOLS.has(c.toolName)),
               );
@@ -581,17 +590,25 @@ function streamAdvisorResponse(opts: AdvisorStreamOptions): Response {
       // count lose the reply.
       runWithDbContext(opts.ctx, () => {
         try {
-          opts.recordUsageFor?.({ inputTokens, outputTokens, modelId });
+          opts.recordUsageFor?.({ ...spent, modelId: modelId ?? spent.modelId });
         } catch (e) {
           console.error(`[advisor] could not count a turn's usage (${opts.path})`, e);
         }
         if (text.trim()) opts.persist(text, modelId, cardsToPersist);
       });
+
+      // As text, since that is what the chat shows.
+      if (deadline.aborted && !text.trim()) {
+        console.warn(`[advisor] reply timed out (${opts.path})`);
+        writer.write({ type: "text-start", id: "interrupted" });
+        writer.write({ type: "text-delta", id: "interrupted", delta: `\n\n${INTERRUPTED}` });
+        writer.write({ type: "text-end", id: "interrupted" });
+      }
     }),
     onError: (err) => {
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`[advisor] stream error (${opts.path}): ${msg}`);
-      return "Something interrupted that reply — your dashboard and notes are unaffected. Please try again.";
+      return INTERRUPTED;
     },
   });
 

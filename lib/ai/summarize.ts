@@ -15,6 +15,7 @@
 // invisibly.
 import "server-only";
 import { generateText, type ModelMessage } from "ai";
+import { HELPER_TIMEOUT_MS } from "./in-flight";
 import { meterCall } from "./meter";
 import { resolveExtractorProvider } from "./provider";
 
@@ -118,6 +119,7 @@ async function defaultSummarize(older: ModelMessage[]): Promise<string> {
       model: provider.model,
       temperature: 0.2,
       maxOutputTokens: 512,
+      timeout: HELPER_TIMEOUT_MS,
       system: SUMMARIZATION_SYSTEM_PROMPT,
       messages: [{ role: "user", content: `Conversation so far:\n\n${transcript}\n\nSummary:` }],
     });

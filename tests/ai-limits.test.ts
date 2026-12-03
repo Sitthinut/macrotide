@@ -4,7 +4,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DbContext } from "@/lib/db/context";
 
-const state = vi.hoisted(() => ({ ctx: null as unknown, modelCalls: 0 }));
+const state = vi.hoisted(() => ({
+  ctx: null as unknown,
+  modelCalls: 0,
+  timeouts: [] as unknown[],
+}));
 
 vi.mock("@/lib/api/with-db", async () => {
   const { runWithDbContext } = await import("@/lib/db/context");
@@ -18,8 +22,9 @@ vi.mock("@/lib/api/with-db", async () => {
 });
 vi.mock("ai", async (original) => ({
   ...(await original<typeof import("ai")>()),
-  generateText: async () => {
+  generateText: async ({ timeout }: { timeout?: number }) => {
     state.modelCalls += 1;
+    state.timeouts.push(timeout);
     return {
       text: "A short title",
       usage: { inputTokens: 700, outputTokens: 300 },
@@ -30,7 +35,7 @@ vi.mock("ai", async (original) => ({
 
 import { POST as titleThread } from "@/app/api/chat/threads/[id]/title/route";
 import { POST as importImage } from "@/app/api/import/image/route";
-import { startAiWork } from "@/lib/ai/in-flight";
+import { HELPER_TIMEOUT_MS, startAiWork } from "@/lib/ai/in-flight";
 import { compressContext } from "@/lib/ai/summarize";
 import { runWithDbContext } from "@/lib/db/context";
 import { appendMessage, createThread, getThread } from "@/lib/db/queries/chat";
@@ -76,6 +81,7 @@ function upload(ip: string, onRead?: () => void): Request {
 beforeEach(() => {
   state.ctx = null;
   state.modelCalls = 0;
+  state.timeouts = [];
   vi.stubEnv("OPENROUTER_API_KEY", "test-key");
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -154,6 +160,7 @@ describe("the calls around a chat", () => {
     const id = thread(ctx);
     await titleThread(new Request("http://localhost"), params(id));
     expect(runWithDbContext(ctx, () => getThread(id)?.title)).toBe("A short title");
+    expect(state.timeouts).toEqual([HELPER_TIMEOUT_MS]);
     expect(runWithDbContext(ctx, () => getTodayUsage("alice").total)).toBe(1000);
   });
 
@@ -188,6 +195,7 @@ describe("the calls around a chat", () => {
     }));
     const out = await runWithDbContext(ctx, () => compressContext(long));
     expect(out.compressed).toBe(true);
+    expect(state.timeouts).toEqual([HELPER_TIMEOUT_MS]);
     expect(runWithDbContext(ctx, () => getTodayUsage("alice").total)).toBe(1000);
   });
 });

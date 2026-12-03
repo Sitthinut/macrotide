@@ -285,7 +285,7 @@ good value is served stale rather than blanked.
 
 ## Rate limiting
 
-`/api/chat` is limited to **20 requests/minute** and `/api/import/image` to **10/minute**, per signed-in user (per address without one, as in the demo). A user can have **3** of those running at once, and 3 titles or memory extractions beside them ([lib/ai/in-flight.ts](../../lib/ai/in-flight.ts)): the daily caps are checked before a call and counted after it, so this bounds how far requests sent together can pass them. Demo sessions add a **10-turn-per-session** cap on top. All are in-memory; replace with Upstash/Redis when you go multi-instance.
+`/api/chat` is limited to **20 requests/minute** and `/api/import/image` to **10/minute**, per signed-in user (per address without one, as in the demo). A user can have **3** of those running at once, and 3 titles or memory extractions beside them ([lib/ai/in-flight.ts](../../lib/ai/in-flight.ts)): the daily caps are checked before a call and counted after it, so this bounds how far requests sent together can pass them. A reply is ended after **5 minutes** in all and a shorter call after **90 seconds**, so one that never answers gives its place back. Demo sessions add a **10-turn-per-session** cap on top. All are in-memory; replace with Upstash/Redis when you go multi-instance.
 
 Limits by address count an IPv6 /64 as one visitor, and an IPv4 address written as IPv6 as that IPv4 address (`clientIp` in [lib/api/rate-limit.ts](../../lib/api/rate-limit.ts)).
 

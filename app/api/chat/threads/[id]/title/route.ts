@@ -1,6 +1,6 @@
 import { generateText } from "ai";
 import { NextResponse } from "next/server";
-import { startAiWork } from "@/lib/ai/in-flight";
+import { HELPER_TIMEOUT_MS, startAiWork } from "@/lib/ai/in-flight";
 import { dailyLimitReached, meterCall } from "@/lib/ai/meter";
 import { resolveTitleProvider } from "@/lib/ai/provider";
 import { withDb } from "@/lib/api/with-db";
@@ -73,6 +73,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
             model,
             temperature: attempt === 1 ? 0.2 : 0.5,
             maxOutputTokens: 32,
+            timeout: HELPER_TIMEOUT_MS,
             system: SYSTEM_PROMPT,
             messages: [{ role: "user", content: userContent }],
           });
