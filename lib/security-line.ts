@@ -12,6 +12,7 @@ export type SecurityEvent =
   | "provider_linked"
   | "provider_unlinked"
   | "app_connected"
+  | "app_reconnected"
   | "app_disconnected"
   | "api_key_created"
   | "api_key_revoked"

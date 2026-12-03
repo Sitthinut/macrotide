@@ -71,7 +71,8 @@ cut: this section is sliced into a dated/versioned heading and a fresh
 - **"Confirm it's you" before anything that gives lasting access.** If you signed
   in more than a day ago, adding or removing a passkey, linking or unlinking
   Google, creating an API key or connecting an app asks for your passkey or Google
-  first, then carries on. "Sign out everywhere" now also ends your connected apps,
+  first, then carries on. Reconnecting an app you already approved asks too, on
+  the same screen that connects one. "Sign out everywhere" now also ends your connected apps,
   API keys and broker sync, and signing out clears chat pictures from the browser.
 - **Broker sync has size limits and saves all or nothing.** One sync can
   include up to 50 broker accounts, and each user can link up to 100 (accounts

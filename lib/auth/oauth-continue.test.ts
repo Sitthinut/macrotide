@@ -39,6 +39,11 @@ describe("oauthContinueUrl", () => {
     expect(params.has("max_age")).toBe(false);
   });
 
+  it("drops prompt=create, which would loop for a signed-in user", () => {
+    const url = oauthContinueUrl(new URLSearchParams(`${signed}&prompt=create`));
+    expect(new URLSearchParams(url?.split("?")[1]).has("prompt")).toBe(false);
+  });
+
   it("always targets a same-origin path", () => {
     const url = oauthContinueUrl(new URLSearchParams(signed));
     expect(url?.startsWith("/")).toBe(true);
