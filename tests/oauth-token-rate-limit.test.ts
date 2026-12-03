@@ -15,7 +15,9 @@ vi.mock("@better-auth/cimd/node", () => ({
 }));
 
 import { GET, POST } from "@/app/api/auth/[...all]/route";
+import { auth } from "@/lib/auth";
 import { baseURL } from "@/lib/auth/base-url";
+import { placeholderEmail } from "@/lib/auth/placeholder-email";
 import { appDb } from "@/lib/db/client";
 import { oauthClient, oauthConsent, oauthRefreshToken, user } from "@/lib/db/schema";
 
@@ -185,6 +187,27 @@ describe("connecting an app nobody has approved", () => {
         ).then(limited);
       expect(await until(15, call), String(n)).toBe(10);
     }
+  });
+
+  it("can't have an app's document fetched any other way", async () => {
+    const { headers } = await auth.api.signUpEmail({
+      body: { email: placeholderEmail(), name: "A", password: randomUUID() },
+      returnHeaders: true,
+    });
+    const cookie = headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
+    for (const path of ["public-client", "end-session", "get-client"]) {
+      const clientId = encodeURIComponent(`https://${path}.example/app.json`);
+      const res = await GET(
+        new Request(`${baseURL()}/api/auth/oauth2/${path}?client_id=${clientId}`, {
+          headers: { cookie, "x-real-ip": "203.0.113.50" },
+        }),
+      );
+      expect(res.status, path).toBeGreaterThanOrEqual(400);
+    }
+    expect(fetched.urls).toEqual([]);
   });
 
   it("refuses what can't name an app without spending anyone's part", async () => {

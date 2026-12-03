@@ -42,6 +42,7 @@ Macrotide is its own OAuth 2.1 authorization server (better-auth's `jwt` and
   dynamic client registration is off, and the plugin's client-admin endpoints
   (`/oauth2/create-client`, `update-client`, `get-clients`, `delete-client`,
   `client/rotate-secret`) refuse every caller (`clientPrivileges` denies all).
+  The plugin's public-client lookup and sign-out endpoints are off.
   The consent screen and Connected apps show an app's host only from a URL
   `client_id`, never from its self-declared `client_uri`.
   An approval belongs to the `client_id` URL, so it stays when the app changes its
