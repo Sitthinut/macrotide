@@ -72,6 +72,45 @@ describe("portfolioModelText", () => {
     expect(t).not.toContain("warn"); // tone dropped
   });
 
+  it("names the target beside the gap: the plan's for the whole book, its own when scoped", () => {
+    const whole = portfolioModelText(PORTFOLIO);
+    expect(whole).toContain("Drift vs the plan's target (Bogle 3-Fund (Global)): ");
+    expect(whole).toContain("whole-portfolio tracking gap 6.2pp");
+
+    const scoped = portfolioModelText({
+      ...PORTFOLIO,
+      scope: { bucketId: "tax", name: "Tax", typeLabel: "SSF" },
+    });
+    expect(scoped).toContain("Drift vs this portfolio's target (Bogle 3-Fund (Global)): ");
+    expect(scoped).toContain("; tracking gap 6.2pp");
+    expect(scoped).not.toMatch(/the plan's|whole-portfolio/);
+  });
+
+  it("says no target is set instead of claiming the mix is on target", () => {
+    const none = {
+      ...PORTFOLIO,
+      targetModel: null,
+      targetTer: null,
+      drift: [],
+      trackingGapPp: null,
+    };
+    const whole = portfolioModelText(none);
+    expect(whole).toContain("Drift: not measured, no target is set in the plan.");
+    const scoped = portfolioModelText({
+      ...none,
+      scope: { bucketId: "tax", name: "Tax", typeLabel: "SSF" },
+    });
+    expect(scoped).toContain("Drift: not measured, no target is set for this portfolio.");
+    for (const t of [whole, scoped]) {
+      expect(t).not.toMatch(/on target|gap/i);
+    }
+  });
+
+  it("still reports sleeves on target when a target is set and met", () => {
+    const t = portfolioModelText({ ...PORTFOLIO, drift: [], trackingGapPp: 0 });
+    expect(t).toContain("all sleeves on target; whole-portfolio tracking gap 0pp.");
+  });
+
   it("is substantially smaller than the raw JSON the model used to see", () => {
     const shaped = estimateTokens(portfolioModelText(PORTFOLIO));
     const raw = estimateTokens(JSON.stringify({ ok: true, ...PORTFOLIO }));
@@ -189,6 +228,8 @@ describe("portfolioModelText", () => {
     expect(t).toContain("Per-portfolio breakdown:");
     expect(t).toContain("Core (Free): ฿600,000 (60% of total), +9.2% money-weighted");
     expect(t).toContain("Tax (SSF): ฿400,000 (40% of total), +1.3% money-weighted");
+    expect(t).toContain("Equity 90%, gap 2.1pp vs its Bogle 3-Fund (Global) target, fee 0.2%");
+    expect(t).toContain("Bond 80%, no target set, fee 0.5%");
   });
 
   it("names the portfolio in the head when scoped to one", () => {

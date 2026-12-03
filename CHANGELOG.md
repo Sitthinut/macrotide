@@ -93,6 +93,10 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   called any gap a small rebalance, even 40pp; from 10pp it now matches the drift
   check and asks you to review the gaps before trading, since a similar fund with a
   different code counts as off target. A shortfall reads as a positive number.
+- **No target set is no longer reported as a 0pp gap.** The Advisor and connected
+  apps are told that no target is set instead of "on target", and each gap names
+  the target it is measured against: the plan's for the whole portfolio, its own
+  for a single one.
 - **Broker sync has size limits and saves all or nothing.** One sync can
   include up to 50 broker accounts, and each user can link up to 100 (accounts
   already linked keep syncing). The login label, account and fund names, order

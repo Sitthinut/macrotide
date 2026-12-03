@@ -115,11 +115,6 @@ export interface PortfolioOutput {
 
 export function portfolioModelText(o: PortfolioOutput): string {
   if (!o.hasHoldings) return o.message;
-  const drift =
-    o.drift
-      .filter((d) => Math.abs(d.drift) >= 0.1)
-      .map((d) => `${d.ticker ?? d.label} ${num(d.drift, { sign: true })}pp`)
-      .join(", ") || "all sleeves on target";
   const top = o.concentration.top;
   // A scoped readout names the one portfolio; the aggregate stays "Portfolio".
   const head = o.scope ? `"${o.scope.name}" portfolio` : "Portfolio";
@@ -127,10 +122,8 @@ export function portfolioModelText(o: PortfolioOutput): string {
     `${head} ฿${o.totalValue.toLocaleString()} (${o.baseCurrency}); target model: ${o.targetModel ?? "none set"}.`,
     `By class: ${o.byClass.map((c) => `${c.label} ${c.pct}%`).join(", ")}.`,
     `By region: ${o.byRegion.map((c) => `${c.label} ${c.pct}%`).join(", ")}.`,
-    `Drift vs target: ${drift}.`,
-    `Blended fee ${o.blendedTer}%${o.targetTer != null ? ` (target ${o.targetTer}%)` : ""}${
-      o.trackingGapPp != null ? `; tracking gap ${o.trackingGapPp}pp` : ""
-    }.`,
+    driftLine(o),
+    `Blended fee ${o.blendedTer}%${o.targetTer != null ? ` (target ${o.targetTer}%)` : ""}.`,
     `Concentration: ${top ? `largest ${top.ticker} ${top.pct}%` : "n/a"}, top-3 ${o.concentration.top3Pct}%, ${o.concentration.holdingCount} holdings; cash ${o.cashPct}%.`,
     concentrationLine(o.concentration),
     ledgerLine(o.ledger),
@@ -141,6 +134,30 @@ export function portfolioModelText(o: PortfolioOutput): string {
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+/**
+ * Per-sleeve drift and the tracking gap, naming the target they're measured
+ * against. The whole book is scored against the plan's target, a scoped readout
+ * against that portfolio's own.
+ */
+function driftLine(o: PortfolioOutput): string {
+  if (!o.targetModel) {
+    return o.scope
+      ? "Drift: not measured, no target is set for this portfolio."
+      : "Drift: not measured, no target is set in the plan.";
+  }
+  const sleeves =
+    o.drift
+      .filter((d) => Math.abs(d.drift) >= 0.1)
+      .map((d) => `${d.ticker ?? d.label} ${num(d.drift, { sign: true })}pp`)
+      .join(", ") || "all sleeves on target";
+  const against = `${o.scope ? "this portfolio's" : "the plan's"} target (${o.targetModel})`;
+  const gap =
+    o.trackingGapPp != null
+      ? `; ${o.scope ? "" : "whole-portfolio "}tracking gap ${o.trackingGapPp}pp`
+      : "";
+  return `Drift vs ${against}: ${sleeves}${gap}.`;
 }
 
 /**
@@ -157,7 +174,11 @@ function byBucketLines(rows: BucketSummary[] | undefined): string | null {
         ? `${num(b.irrPct, { pct: true, sign: true })} money-weighted`
         : "return n/a";
     const cls = b.topClass ? `${b.topClass.label} ${b.topClass.pct}%` : "no allocation";
-    const gap = b.trackingGapPp != null ? `, gap ${b.trackingGapPp}pp` : "";
+    const gap = !b.targetModel
+      ? ", no target set"
+      : b.trackingGapPp != null
+        ? `, gap ${b.trackingGapPp}pp vs its ${b.targetModel} target`
+        : "";
     return `- ${b.name}${b.typeLabel ? ` (${b.typeLabel})` : ""}: ฿${b.totalValue.toLocaleString()} (${b.pctOfTotal}% of total), ${ret}; ${cls}${gap}, fee ${b.blendedTer}%, cash ${b.cashPct}%.`;
   });
   return `Per-portfolio breakdown:\n${lines.join("\n")}`;

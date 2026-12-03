@@ -5,10 +5,11 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { freshMarketDb } from "@/tests/db-helpers";
 import { runWithDbContext } from "../db/context";
-import { createBucket } from "../db/queries/buckets";
+import { createBucket, updateBucket } from "../db/queries/buckets";
 import { upsertFund } from "../db/queries/funds";
 import { listHoldings } from "../db/queries/holdings";
 import { listJournalEntries } from "../db/queries/journal";
+import { createModelPortfolio } from "../db/queries/models";
 import { getPlan, upsertPlan } from "../db/queries/plan";
 import { createHoldingViaLedger } from "../db/queries/project-holdings";
 import { upsertFundQuote } from "../db/queries/quotes";
@@ -18,6 +19,7 @@ import { upsertUsSecurities } from "../db/queries/us-securities";
 import * as schema from "../db/schema";
 import { persistPlanEdit } from "../portfolio/apply-plan-edit";
 import { quoteCacheKey } from "../portfolio/derive-rows";
+import { type PortfolioOutput, portfolioModelText } from "./shape";
 import { createAdvisorTools } from "./tools";
 
 function freshDb() {
@@ -246,6 +248,74 @@ describe("advisor tools — read_portfolio per-portfolio (Wave 1)", () => {
     expect(tax?.pctOfTotal).toBe(40);
     // Per-bucket blended fee uses only that bucket's holdings (Tax = 0.5%).
     expect(tax?.blendedTer).toBeCloseTo(0.5, 3);
+  });
+
+  describe("tracking gap", () => {
+    // Targets half VOO, half a fund nobody holds. The book is VOO 600 / K-TAX 400:
+    // VOO is 10pp over and K-TAX 40pp over, so the whole-portfolio gap is 50pp.
+    const seedTarget = () =>
+      createModelPortfolio({
+        id: "half-half",
+        name: "Half and Half",
+        builtIn: false,
+        allocation: [
+          { label: "US", pct: 50, ticker: "VOO", color: "#000" },
+          { label: "Bonds", pct: 50, ticker: "EXAMPLE-FUND-A", color: "#fff" },
+        ],
+      });
+
+    async function read(
+      setup: () => void,
+      args: { portfolio?: string } = {},
+    ): Promise<{ out: PortfolioOutput; text: string }> {
+      const out = (await withFresh(async () => {
+        await seedTwoBuckets();
+        setup();
+        return run(createAdvisorTools({ userId: null }).read_portfolio, args);
+      })) as PortfolioOutput;
+      return { out, text: portfolioModelText(out) };
+    }
+
+    it("a plan target without per-portfolio targets scores only the whole portfolio", async () => {
+      const { out, text } = await read(() => {
+        seedTarget();
+        upsertPlan({ markdown: "# Plan", selectedModelId: "half-half" });
+      });
+      expect(out.trackingGapPp).toBe(50);
+      expect(out.byBucket?.map((b) => b.trackingGapPp)).toEqual([null, null]);
+      expect(text).toContain("vs the plan's target (Half and Half)");
+      expect(text).toContain("whole-portfolio tracking gap 50pp");
+      expect(text.match(/no target set/g)).toHaveLength(2);
+      expect(text).not.toMatch(/gap 0pp/);
+    });
+
+    it("a per-portfolio target without a plan target scores only that portfolio", async () => {
+      const setup = () => {
+        seedTarget();
+        updateBucket("core", { targetModelId: "half-half" });
+      };
+      const { out, text } = await read(setup);
+      expect(out.trackingGapPp).toBeNull();
+      expect(Object.fromEntries(out.byBucket?.map((b) => [b.name, b.trackingGapPp]) ?? [])).toEqual(
+        { Core: 50, Tax: null },
+      );
+      expect(text).toContain("no target is set in the plan");
+      expect(text).toContain("gap 50pp vs its Half and Half target");
+
+      const core = await read(setup, { portfolio: "Core" });
+      expect(core.out.trackingGapPp).toBe(50);
+      expect(core.text).toContain("vs this portfolio's target (Half and Half)");
+    });
+
+    it("no target anywhere gives null gaps and never says on target", async () => {
+      for (const args of [{}, { portfolio: "Tax" }]) {
+        const { out, text } = await read(() => {}, args);
+        expect(out.trackingGapPp).toBeNull();
+        for (const b of out.byBucket ?? []) expect(b.trackingGapPp).toBeNull();
+        expect(text).toMatch(/no target is set/);
+        expect(text).not.toMatch(/on target|gap 0pp/i);
+      }
+    });
   });
 
   it("scopes to one portfolio by name — its own holdings, no byBucket", async () => {

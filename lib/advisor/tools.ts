@@ -192,7 +192,7 @@ async function buildReadout(
       target: round(d.target, 1),
       drift: round(d.drift, 1),
     })),
-    trackingGapPp: health.trackingGapPp,
+    trackingGapPp: target ? health.trackingGapPp : null,
     blendedTer: round(health.blendedTer, 3),
     targetTer: health.targetTer,
     concentration: {
@@ -269,7 +269,7 @@ async function buildBucketSummary(
     topClass: health.byClass[0]
       ? { label: health.byClass[0].label, pct: round(health.byClass[0].pct, 1) }
       : null,
-    trackingGapPp: health.trackingGapPp,
+    trackingGapPp: target ? health.trackingGapPp : null,
     blendedTer: round(health.blendedTer, 3),
     topHolding: health.concentration.top
       ? { ticker: health.concentration.top.ticker, pct: round(health.concentration.top.pct, 1) }
