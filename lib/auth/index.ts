@@ -305,11 +305,14 @@ export const auth = betterAuth({
         });
       }
       // better-auth asks for a recent sign-in itself when a passkey is added or a
-      // provider unlinked. These give, or take away, a way in just the same.
+      // provider unlinked. These give, or take away, a way in just the same. The app
+      // never calls `continue`, which carries on with a signed request that may have
+      // been let through while the sign-in was still recent.
       const accepts = (ctx.body as { accept?: unknown } | undefined)?.accept === true;
       if (
         ctx.path === "/link-social" ||
         ctx.path === "/passkey/delete-passkey" ||
+        ctx.path === "/oauth2/continue" ||
         (ctx.path === "/oauth2/consent" && accepts)
       ) {
         const current = await getSessionFromCtx(ctx);

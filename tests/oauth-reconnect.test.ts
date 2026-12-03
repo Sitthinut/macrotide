@@ -31,7 +31,7 @@ const { oauthContinueUrl } = await import("@/lib/auth/oauth-continue");
 const { placeholderEmail } = await import("@/lib/auth/placeholder-email");
 const { appDb } = await import("@/lib/db/client");
 const { session: sessionTable } = await import("@/lib/db/schema");
-const { MCP_READ_SCOPE } = await import("@/lib/mcp/scopes");
+const { MCP_READ_SCOPE, MCP_WRITE_SCOPE } = await import("@/lib/mcp/scopes");
 
 const origin = baseURL();
 const verifier = randomBytes(32).toString("base64url");
@@ -213,6 +213,26 @@ describe("an older sign-in", () => {
       }
     });
     expect(logged.map((l) => l.event)).not.toContain("app_reconnected");
+  });
+
+  it("can't carry on with a request let through while the sign-in was recent", async () => {
+    const { cookie, userId } = await connected(1);
+    // Asks for more than was approved, so it reaches the consent screen, cleared.
+    const more = `${scope} ${MCP_WRITE_SCOPE}`;
+    const consent = await authorizeGet(cookie, request({ scope: more }));
+    expect(consent.pathname).toBe("/oauth/consent");
+    const oauth_query = consent.search.slice(1);
+    const answer = await call(cookie, "/oauth2/consent", {
+      accept: true,
+      oauth_query,
+      scope: more,
+    });
+    expect((await target(answer)).searchParams.get("code")).toBeTruthy();
+
+    age(userId, 25);
+    const res = await call(cookie, "/oauth2/continue", { postLogin: true, oauth_query });
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("SESSION_NOT_FRESH");
   });
 
   it("reconnects in one pass once the user confirms, and the code works", async () => {
