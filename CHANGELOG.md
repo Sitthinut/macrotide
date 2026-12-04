@@ -87,8 +87,11 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   in more than a day ago, adding or removing a passkey, linking or unlinking
   Google, creating an API key or connecting an app asks for your passkey or Google
   first, then carries on. Reconnecting an app you already approved asks too, on
-  the same screen that connects one, with what it can do now already ticked. "Sign out everywhere" now also ends your connected apps,
-  API keys and broker sync, and signing out clears chat pictures from the browser.
+  the same screen that connects one, with what it can do now already ticked. Showing
+  the broker sync install link asks as well, since whoever has that link can add
+  orders to your account; a sync you already installed keeps running. "Sign out
+  everywhere" now also ends your connected apps, API keys and broker sync, and
+  signing out clears chat pictures from the browser.
 - **A large gap from your target is called significant.** The health headline
   called any gap a small rebalance, even 40pp; from 10pp it now matches the drift
   check and asks you to review the gaps before trading, since a similar fund with a

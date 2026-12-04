@@ -195,8 +195,9 @@ a synthetic export with your field names, asserting the parsed rows) and run:
 npm test -- packages/connector-sdk     # parser + collector emit
 ```
 
-Then install the userscript (the Connect wizard's install link) and run it once
-on the broker's order page — a first real sync proves the live shape end-to-end.
+Then install the userscript (the Connect wizard's install link, which asks you to
+confirm with your passkey or Google if you signed in more than a day ago) and run it
+once on the broker's order page — a first real sync proves the live shape end-to-end.
 Re-running should report **0 inserted** (everything deduped).
 
 ## Updating a connector
