@@ -18,22 +18,6 @@ export function useBuckets() {
   return useResource<Bucket[]>("/api/buckets");
 }
 
-/** Broker import config for the UI (display name + install/open/login URLs).
- *  `error` present (or no displayName) ⇒ no broker configured → hide the UI. */
-export interface BrokerConfig {
-  token?: string;
-  displayName?: string;
-  accountLabel?: string | null;
-  installUrl?: string;
-  openUrl?: string | null;
-  loginUrl?: string | null;
-  error?: string;
-}
-
-export function useBrokerConfig() {
-  return useResource<BrokerConfig>("/api/import/broker/token");
-}
-
 /** One configured connector, for the multi-broker picker / grouped list. */
 export interface BrokerConnectorInfo {
   id: string;
@@ -43,7 +27,6 @@ export interface BrokerConnectorInfo {
   host: string;
   openUrl: string | null;
   loginUrl: string | null;
-  installUrl: string;
 }
 
 /** All configured connectors (empty array ⇒ none configured). */

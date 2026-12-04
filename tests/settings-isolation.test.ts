@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/api/with-db", () => ({
   withDb: <T>(fn: () => T | Promise<T>) => fn(),
 }));
+vi.mock("@/lib/auth/session", () => ({ hasFreshSession: async () => true }));
 vi.mock("@/lib/portfolio/connector", () => ({
   getConnector: async () => ({
     id: "example",

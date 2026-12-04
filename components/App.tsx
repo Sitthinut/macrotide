@@ -342,13 +342,15 @@ export function App({ isDemo }: { isDemo: boolean }) {
     navigate("account");
   }, [navigate]);
   // Coming back from confirming with Google (ConfirmIdentity): reopen the screen
-  // the user was on.
+  // the user was on. In the broker wizard that is always its install step.
+  const [connectAtInstall, setConnectAtInstall] = useState(false);
   useEffect(() => {
     const url = new URL(window.location.href);
     const open = url.searchParams.get("open");
-    if (open !== "account" && open !== "connected-apps") return;
+    if (open !== "account" && open !== "connected-apps" && open !== "connect") return;
     url.searchParams.delete("open");
     window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    setConnectAtInstall(open === "connect");
     navigate(open);
   }, [navigate]);
   // ... and if they came back as another account, stop rather than carry on as it.
@@ -367,7 +369,10 @@ export function App({ isDemo }: { isDemo: boolean }) {
   };
   // The broker-connect wizard is a drill-in; navigate() captures the screen it
   // was opened from so Back returns there.
-  const openConnect = () => navigate("connect");
+  const openConnect = () => {
+    setConnectAtInstall(false);
+    navigate("connect");
+  };
   const [pendingPrompt, setPendingPrompt] = useState<SeedPrompt | null>(null);
   // Deep-link target for the Journal screen's subtab (e.g. the chat memory
   // chip's "view in Memory" chevron). Cleared once JournalScreen applies it.
@@ -971,7 +976,13 @@ export function App({ isDemo }: { isDemo: boolean }) {
       return <AdminScreen onBack={goBack} />;
     }
     if (screen === "connect") {
-      return <ConnectBrokerScreen onBack={goBack} onOrganize={() => navigate("settings")} />;
+      return (
+        <ConnectBrokerScreen
+          onBack={goBack}
+          onOrganize={() => navigate("settings")}
+          startAtInstall={connectAtInstall}
+        />
+      );
     }
     return null;
   };

@@ -1,7 +1,8 @@
 // A recent sign-in, for the few actions that give someone a lasting way in: adding
-// or removing a passkey, linking or unlinking Google, creating an API key and
-// connecting an app. A session lasts 30 days, so one left open or copied could
-// otherwise be turned into access that outlives it.
+// or removing a passkey, linking or unlinking Google, creating an API key,
+// connecting an app, and showing or replacing the broker import token. A session
+// lasts 30 days, so one left open or copied could otherwise be turned into access
+// that outlives it.
 
 /** How long after signing in those actions work without confirming again. */
 export const FRESH_AGE_SECONDS = 24 * 60 * 60;

@@ -9,8 +9,10 @@
 // contextual. Management of synced accounts lives in Settings → Connections.
 
 import QRCode from "qrcode";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useConfirmIdentity } from "@/components/ConfirmIdentity";
 import { Icon } from "@/components/Icon";
+import { needsConfirming } from "@/lib/auth/fresh-session";
 import { fmtRelativeDate } from "@/lib/format";
 import {
   type DeviceOS,
@@ -51,15 +53,24 @@ const STEP_TITLES = [
 export interface ConnectBrokerScreenProps {
   onBack: () => void;
   onOrganize: () => void;
+  /** Open on the install step: where confirming with Google was started from. */
+  startAtInstall?: boolean;
 }
 
-export function ConnectBrokerScreen({ onBack, onOrganize }: ConnectBrokerScreenProps) {
+export function ConnectBrokerScreen({
+  onBack,
+  onOrganize,
+  startAtInstall = false,
+}: ConnectBrokerScreenProps) {
   const [configured, setConfigured] = useState<boolean | null>(null);
   // The configured brokers — shown as "open" links in the last step (one install
   // covers them all, so there's nothing to pick).
   const [connectors, setConnectors] = useState<ConnectorOption[] | null>(null);
   const [cfg, setCfg] = useState<Config | null>(null);
-  const [step, setStep] = useState(1);
+  // The server wants a more recent sign-in before it shows the install link.
+  const [locked, setLocked] = useState(false);
+  const identity = useConfirmIdentity(() => "/?open=connect");
+  const [step, setStep] = useState(startAtInstall ? 2 : 1);
   const [os, setOs] = useState<DeviceOS>("desktop");
   const [showAllApps, setShowAllApps] = useState(false);
   const [qr, setQr] = useState<string | null>(null);
@@ -110,6 +121,7 @@ export function ConnectBrokerScreen({ onBack, onOrganize }: ConnectBrokerScreenP
   // Already connected a broker? Skip straight to the "open your broker" step
   // (the manager + script are installed) so its per-broker links are right there.
   useEffect(() => {
+    if (startAtInstall) return;
     let alive = true;
     (async () => {
       try {
@@ -124,27 +136,34 @@ export function ConnectBrokerScreen({ onBack, onOrganize }: ConnectBrokerScreenP
     return () => {
       alive = false;
     };
-  }, []);
+  }, [startAtInstall]);
 
-  // Load the token + the one global install URL (broker-independent).
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      try {
-        const res = await fetch("/api/import/broker/token");
-        if (!alive || res.status === 404) return;
-        const body = (await res.json()) as Partial<Config>;
-        if (body.token && body.installUrl) {
-          setCfg({ token: body.token, installUrl: body.installUrl });
-        }
-      } catch {
-        // leave cfg null; the install link still works once loaded
+  // Load the token + the one global install URL (broker-independent). Resolves to
+  // false when the user has to confirm who they are first.
+  const loadInstall = useCallback(async (): Promise<boolean> => {
+    try {
+      const res = await fetch("/api/import/broker/token");
+      const body = (await res.json()) as Partial<Config>;
+      if (needsConfirming(body)) {
+        setLocked(true);
+        return false;
       }
-    })();
-    return () => {
-      alive = false;
-    };
+      if (body.token && body.installUrl) {
+        setCfg({ token: body.token, installUrl: body.installUrl });
+        setLocked(false);
+      }
+    } catch {
+      // leave cfg null; the install link still works once loaded
+    }
+    return true;
   }, []);
+  useEffect(() => {
+    loadInstall();
+  }, [loadInstall]);
+
+  const showInstall = async () => {
+    if (!(await loadInstall())) identity.ask(loadInstall);
+  };
 
   useEffect(() => {
     if (step !== 2 || !cfg || qr) return;
@@ -373,28 +392,36 @@ export function ConnectBrokerScreen({ onBack, onOrganize }: ConnectBrokerScreenP
                         </div>
                       )}
 
-                      {n === step && n === 2 && cfg && (
+                      {n === step && n === 2 && (cfg || locked) && (
                         <div className="import-step__body">
                           <p className="import-hint">
                             Add the Macrotide userscript to your manager:
                           </p>
                           <div className="import-actions">
-                            <a
-                              className="btn ghost sm"
-                              style={{
-                                gap: 4,
-                                borderColor: "var(--accent)",
-                                color: "var(--accent)",
-                              }}
-                              href={cfg.installUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              <Icon name="download" size={12} /> Install userscript
-                            </a>
-                            <button type="button" className="btn ghost sm" onClick={copyScript}>
-                              {copied ? "Copied ✓" : "Copy script"}
-                            </button>
+                            {cfg ? (
+                              <>
+                                <a
+                                  className="btn ghost sm"
+                                  style={{
+                                    gap: 4,
+                                    borderColor: "var(--accent)",
+                                    color: "var(--accent)",
+                                  }}
+                                  href={cfg.installUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  <Icon name="download" size={12} /> Install userscript
+                                </a>
+                                <button type="button" className="btn ghost sm" onClick={copyScript}>
+                                  {copied ? "Copied ✓" : "Copy script"}
+                                </button>
+                              </>
+                            ) : (
+                              <button type="button" className="btn ghost sm" onClick={showInstall}>
+                                Show install link
+                              </button>
+                            )}
                           </div>
                           {qr && (
                             <div className="import-qr-block">
@@ -502,6 +529,7 @@ export function ConnectBrokerScreen({ onBack, onOrganize }: ConnectBrokerScreenP
           </>
         )}
       </div>
+      {identity.dialog}
     </div>
   );
 }
