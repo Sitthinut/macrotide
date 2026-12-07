@@ -12,44 +12,39 @@
   "timezone": "Asia/Bangkok",
   "schedule": ["before 6am on monday"],
   "prConcurrentLimit": 5,
-  "platformAutomerge": true,
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
     "schedule": ["at any time"],
     "minimumReleaseAge": null,
-    "automerge": true
+    "labels": ["security"]
   },
   "lockFileMaintenance": {
     "enabled": true,
-    "schedule": ["before 6am on monday"]
+    "schedule": ["* 0-5 1 * *"]
   },
   "packageRules": [
     {
-      "description": "Auto-merge patch/minor/pin/digest once CI is green",
-      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
-      "automerge": true
+      "description": "Nothing merges by itself: a maintainer lands each update after CI passes",
+      "matchPackageNames": ["*"],
+      "automerge": false
     },
     {
-      "description": "Group dev tooling into one PR",
-      "matchPackageNames": [
-        "typescript",
-        "simple-git-hooks",
-        "lint-staged",
-        "@biomejs/**",
-        "@types/**"
-      ],
-      "groupName": "dev-tooling"
+      "description": "One PR for every minor, patch, pin and digest update, kept up to date in place, so updates never pile up",
+      "matchPackageNames": ["*"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
+      "groupName": "all non-major dependencies",
+      "groupSlug": "all-minor-patch"
     },
     {
-      "description": "better-auth pins its @better-auth/* packages to its exact version (peer deps), so they only resolve when bumped together. Auth changes can pass typecheck/build and still break sign-in, so a human merges them",
+      "description": "better-auth pins its @better-auth/* packages to its exact version (peer deps), so they only resolve when bumped together. Auth changes can pass typecheck/build and still break sign-in, so they get their own PR",
       "matchPackageNames": ["better-auth", "@better-auth/**"],
       "groupName": "better-auth",
-      "automerge": false
+      "groupSlug": "better-auth"
     },
     {
-      "description": "Majors get their own PR for manual review (no automerge)",
+      "description": "Majors wait on the Dependency Dashboard until a maintainer ticks one, then get their own PR",
       "matchUpdateTypes": ["major"],
-      "automerge": false
+      "dependencyDashboardApproval": true
     }
   ]
 }
