@@ -1,7 +1,7 @@
 import "server-only";
 import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { BASE_CURRENCY, inferHoldingCurrency } from "@/lib/market/currency";
-import { buildFxConverter } from "@/lib/market/fx";
+import { buildFxConverter, fxRatesForHoldings } from "@/lib/market/fx";
 import { quoteCacheKey, tickerKey } from "@/lib/market/sources";
 import { demoHoldingSeries } from "@/lib/mock/demo-history-read";
 import { type LedgerTxn, type PositionCheckpoint, reduceLots } from "@/lib/portfolio/lots";
@@ -132,6 +132,12 @@ export interface PortfolioSeriesResult {
    * row with no NAV anywhere); surfaced rather than silently dropped.
    */
   unpriced: string[];
+  /**
+   * Today's rate into baht for each held foreign currency ("1 USD, in THB"); THB
+   * omitted. The client's holdings snapshot values foreign holdings with it, at
+   * the same rate the server-side readers use. Absent for an empty book.
+   */
+  fxRates?: Record<string, number>;
 }
 
 const EMPTY_CASH_DECOMP: CashDecomp = {
@@ -365,6 +371,8 @@ export async function getPortfolioSeries(
   const heldTickers = Array.from(new Set(allHoldings.map((h) => h.ticker)));
   const hasDistributingHolding = holdsDistributingFund(marketDb, heldTickers);
   if (ledger.length === 0) return { ...EMPTY_RESULT, hasDistributingHolding };
+  // Started now, awaited at the end: it overlaps the fold below.
+  const fxRatesToday = fxRatesForHoldings(allHoldings);
 
   // Facts-only rows → fold-ready events (derive value-only Balance units at
   // tradeDate NAV; drop anchors that stay unresolved) — the same pre-pass the
@@ -458,7 +466,9 @@ export async function getPortfolioSeries(
     if (r.tradeDate >= since && r.tradeDate <= today) dateSet.add(r.tradeDate);
   }
   const dates = Array.from(dateSet).sort();
-  if (dates.length === 0) return { ...EMPTY_RESULT, hasDistributingHolding };
+  if (dates.length === 0) {
+    return { ...EMPTY_RESULT, hasDistributingHolding, fxRates: await fxRatesToday };
+  }
 
   // Native-currency → THB converter for the shared dates. THB-only books need
   // no rates; the converter degrades gracefully if a rate is cold (rateOn →
@@ -723,6 +733,7 @@ export async function getPortfolioSeries(
     hasDistributingHolding,
     estimatedThrough,
     unpriced: Array.from(unpriced).sort(),
+    fxRates: await fxRatesToday,
   };
 }
 

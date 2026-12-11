@@ -7,6 +7,7 @@ import type { JournalEntry } from "@/lib/db/queries/journal";
 import type { ModelPortfolio as DbModelPortfolio } from "@/lib/db/queries/models";
 import type { FundQuote } from "@/lib/db/queries/quotes";
 import { fmtRelativeDate } from "@/lib/format";
+import { BASE_CURRENCY, inferHoldingCurrency } from "@/lib/market/currency";
 import { quoteCacheKey } from "@/lib/market/sources";
 import type {
   AggregatePortfolio,
@@ -43,7 +44,14 @@ function quotesByTicker(quotes: FundQuote[]): Map<string, FundQuote> {
   return m;
 }
 
-function holdingFromDb(h: DbHolding, quotes: Map<string, FundQuote>): Holding {
+/**
+ * Today's FX into baht by currency: `{ USD: 33.8 }` = "1 USD, in THB". THB needs
+ * no entry. Built server-side by `fxRatesForHoldings` (lib/market/fx.ts), the same
+ * source the value series and the ledger analytics convert with.
+ */
+export type FxRates = Readonly<Record<string, number>>;
+
+function holdingFromDb(h: DbHolding, quotes: Map<string, FundQuote>, fxRates?: FxRates): Holding {
   // Prefer the source-namespaced lookup. Falls back to the bare ticker for
   // backward compatibility with cache entries written before quoteSource
   // existed.
@@ -52,23 +60,40 @@ function holdingFromDb(h: DbHolding, quotes: Map<string, FundQuote>): Holding {
   const q = h.navTicker
     ? quotes.get(quoteCacheKey(h.quoteSource, h.navTicker))
     : (quotes.get(quoteCacheKey(h.quoteSource, h.ticker)) ?? quotes.get(h.ticker));
-  // Cash is priced at 1.0 in its own currency (no NAV). Like every other foreign
-  // holding in this snapshot, its native value is summed without FX conversion —
-  // the FX-aware figure is the All-chart series (getPortfolioSeries). THB cash,
-  // the common case, is exact either way.
-  // A class whose code a different fund took and whose own NAV isn't cached yet
-  // takes the same stand-in as the analytics (last recorded price, then average
-  // cost); anything else without a quote keeps the average-cost fallback.
-  const standIn = h.navTicker
-    ? retiredFallbackPrice(h.recordedPrice, h.avgCost != null ? h.avgCost * h.units : null, h.units)
-        ?.price
-    : undefined;
-  const nav = h.quoteSource === "cash" ? 1 : (q?.nav ?? standIn ?? h.avgCost ?? 0);
-  const value = h.units * nav;
   // Cost basis is unknown for an uncosted opening/snapshot (ADR 0004). Keep
   // `cost` at 0 then, but flag it so gain figures degrade rather than mislead.
+  // The ledger fold carries basis in THB (a trade's THB amount; a cash account's
+  // native balance at its trade-date rate), so `cost` is baht for every holding.
   const costKnown = h.avgCost != null;
   const cost = (h.avgCost ?? 0) * h.units;
+  // Cash is priced at 1.0 in its own currency (no NAV); a quoted holding at its
+  // NAV, which the provider reports in the holding's NATIVE currency. Either is
+  // converted to baht at today's rate, like the All chart (getPortfolioSeries)
+  // and the ledger analytics. Without a rate the value falls back to the THB
+  // cost basis, never to the native figure read as baht.
+  const nativePrice = h.quoteSource === "cash" ? 1 : q?.nav;
+  let nav: number;
+  let value: number;
+  if (nativePrice != null) {
+    const currency = inferHoldingCurrency(h.quoteSource, h.ticker, h.currency);
+    const rate = currency === BASE_CURRENCY ? 1 : fxRates?.[currency];
+    nav = nativePrice;
+    value = rate != null ? h.units * nativePrice * rate : cost;
+  } else {
+    // No quote. A class whose code a different fund took and whose own NAV isn't
+    // cached yet takes the same stand-in as the analytics (last recorded price,
+    // then average cost); anything else keeps the average-cost fallback. Both are
+    // THB per unit already, so no FX applies.
+    const standIn = h.navTicker
+      ? retiredFallbackPrice(
+          h.recordedPrice,
+          h.avgCost != null ? h.avgCost * h.units : null,
+          h.units,
+        )?.price
+      : undefined;
+    nav = standIn ?? h.avgCost ?? 0;
+    value = h.units * nav;
+  }
   const assetClass = ASSET_CLASSES.includes(h.assetClass as AssetClass)
     ? (h.assetClass as AssetClass)
     : "unknown";
@@ -251,8 +276,9 @@ export function adaptBucket(
   rawNetInvested?: { date: string; value: number }[],
   rawCashDecomp?: RawCashDecomp,
   rawNetInvestedForReturn?: { date: string; value: number }[],
+  fxRates?: FxRates,
 ): Portfolio {
-  const holdings = bucketHoldings.map((h) => holdingFromDb(h, quotes));
+  const holdings = bucketHoldings.map((h) => holdingFromDb(h, quotes, fxRates));
   const totalValue = holdings.reduce((s, h) => s + h.value, 0);
   const initialInvestment = holdings.reduce((s, h) => s + h.cost, 0);
 
@@ -299,6 +325,7 @@ export function adaptPortfolios(
   holdings: DbHolding[],
   quotes: FundQuote[],
   series?: SeriesBundle,
+  fxRates?: FxRates,
 ): Portfolio[] {
   const byTicker = quotesByTicker(quotes);
   return buckets.map((b) =>
@@ -310,6 +337,7 @@ export function adaptPortfolios(
       series?.netInvestedByBucket?.[b.id],
       series?.cashDecompByBucket?.[b.id],
       series?.netInvestedForReturnByBucket?.[b.id],
+      fxRates,
     ),
   );
 }

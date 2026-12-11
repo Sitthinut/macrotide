@@ -31,6 +31,7 @@ import { getPortfolioSeries } from "../db/queries/series";
 import { listTransactionsForBuckets, type Transaction } from "../db/queries/transactions";
 import { findUsSecurities } from "../db/queries/us-securities";
 import { BENCHMARK_TR_OPTIONS, getBenchmarkReturnPct } from "../market/benchmarks";
+import { fxRatesForHoldings } from "../market/fx";
 import { QUOTE_SOURCES } from "../market/sources";
 import { cleanUsSecurityName } from "../market/us-security-name";
 import { adaptModelPortfolio, adaptPortfolios } from "../portfolio/adapter";
@@ -334,7 +335,14 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       const buckets = listBuckets();
       const holdings = listHoldings();
       const quotes = listFundQuotes(listHeldQuoteKeys());
-      const portfolios = adaptPortfolios(buckets, holdings, quotes);
+      // Foreign holdings (cash included) value in baht at today's rate.
+      const portfolios = adaptPortfolios(
+        buckets,
+        holdings,
+        quotes,
+        undefined,
+        await fxRatesForHoldings(holdings),
+      );
 
       // Lifetime ledger analytics mirror the History/Position screens' KPI cards
       // so a spoken answer matches what the user sees (computeTransactionAnalytics

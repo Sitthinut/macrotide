@@ -14,13 +14,14 @@ import { listHeldQuoteKeys, listHoldings } from "@/lib/db/queries/holdings";
 import { listModelPortfolios } from "@/lib/db/queries/models";
 import { getPlan } from "@/lib/db/queries/plan";
 import { listFundQuotes } from "@/lib/db/queries/quotes";
+import { fxRatesForHoldings } from "@/lib/market/fx";
 import { adaptAggregate, adaptModelPortfolios, adaptPortfolios } from "@/lib/portfolio/adapter";
 import { computeHealth } from "@/lib/portfolio/health";
 import { computeLookThrough } from "@/lib/portfolio/look-through";
 import { scorePortfolio } from "@/lib/portfolio/score";
 
 export async function GET() {
-  return withDb(() => {
+  return withDb(async () => {
     // ── 1. Resolve all user data from the DB ─────────────────────────────
     const buckets = listBuckets();
     const dbHoldings = listHoldings();
@@ -29,7 +30,13 @@ export async function GET() {
     const plan = getPlan();
 
     // ── 2. Build adapted view (holdings with live NAV values) ────────────
-    const portfolios = adaptPortfolios(buckets, dbHoldings, quotes);
+    const portfolios = adaptPortfolios(
+      buckets,
+      dbHoldings,
+      quotes,
+      undefined,
+      await fxRatesForHoldings(dbHoldings),
+    );
     const aggregate = adaptAggregate(portfolios);
 
     // ── 3. Resolve target model (plan.selectedModelId, if any) ───────────

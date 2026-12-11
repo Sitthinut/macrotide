@@ -133,6 +133,8 @@ export interface PortfolioSeriesResponse {
   hasDistributingHolding: boolean;
   /** Latest plotted date partly valued from trade-implied prices (estimate caption). */
   estimatedThrough: string | null;
+  /** Today's FX into baht by held foreign currency ("1 USD, in THB"); THB omitted. */
+  fxRates?: Record<string, number>;
 }
 
 export function usePortfolioSeries(range: SeriesRange = "6mo") {

@@ -12,16 +12,20 @@ import { withDb } from "@/lib/api/with-db";
 import { listBuckets } from "@/lib/db/queries/buckets";
 import { listHeldQuoteKeys, listHoldings } from "@/lib/db/queries/holdings";
 import { listFundQuotes } from "@/lib/db/queries/quotes";
+import { fxRatesForHoldings } from "@/lib/market/fx";
 import { adaptAggregate, adaptPortfolios } from "@/lib/portfolio/adapter";
 import { computeLookThrough } from "@/lib/portfolio/look-through";
 
 export async function GET(req: NextRequest) {
   const bucket = req.nextUrl.searchParams.get("bucket");
-  return withDb(() => {
+  return withDb(async () => {
+    const dbHoldings = listHoldings();
     const portfolios = adaptPortfolios(
       listBuckets(),
-      listHoldings(),
+      dbHoldings,
       listFundQuotes(listHeldQuoteKeys()),
+      undefined,
+      await fxRatesForHoldings(dbHoldings),
     );
     const scoped =
       bucket && bucket !== "all" ? portfolios.filter((p) => p.id === bucket) : portfolios;

@@ -9,11 +9,11 @@
 // which merges it onto these rows before writing. Keep the DB I/O out of here.
 //
 // Currency note: avgCost is THB cost basis per unit (the ledger's signed THB
-// `amount` is the authoritative money field). For THB-denominated funds — the
-// overwhelming majority here — this equals the historical native avg cost. A
-// directly-held foreign ticker carries the same native-vs-THB display nuance the
-// snapshot adapter already had; the analytics path (transaction-analytics) does
-// the proper FX conversion.
+// `amount` is the authoritative money field; a cash account's native balance is
+// carried at its trade-date `fxToThb`). For THB-denominated funds — the
+// overwhelming majority here — this equals the historical native avg cost. Units
+// stay native; the readers convert a foreign holding's VALUE to THB at today's
+// rate (the snapshot adapter, the value series, transaction-analytics).
 
 import { type CostBasisMethod, foldTickerCase, type LedgerTxn, reduceLots } from "./lots";
 

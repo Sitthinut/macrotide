@@ -15,6 +15,11 @@ cut: this section is sliced into a dated/versioned heading and a fresh
 
 ### Added
 
+- **Foreign holdings read in baht everywhere.** A cash account or security in
+  another currency is valued at today's rate in the holdings list, the health
+  checks and the portfolio the Advisor and connected apps read, matching the
+  value chart, and its cost is in baht at the trade-date rate. Before, these
+  summed a foreign figure as if it were baht ($1 = ฿1).
 - **Connect your own apps over MCP.** Claude, Claude Code, Codex and other MCP
   apps can read your portfolio, performance, plan and journal, and search funds,
   after you sign in and approve them on a consent screen. Each app sees only

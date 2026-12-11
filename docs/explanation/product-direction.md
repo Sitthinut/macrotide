@@ -246,10 +246,6 @@ do.
   goals / wealth-path planner ([#36](https://github.com/users/Sitthinut/projects/2)),
   which will sit on top as a read-only overlay referencing accounts rather than a
   money container. The account-scope earmark is the forward-fit hook for it.
-- **No FX for non-baht cash yet, and no Advisor cash import.** Cash is THB-only
-  for now (the currency/FX plumbing is in place but the rate fetch and currency
-  picker are deferred), and the Advisor's chat import is fund-only — recording a
-  cash balance by chat is a later add. Both are tracked on the board.
 
 ## References
 

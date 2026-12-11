@@ -42,6 +42,8 @@ function toProjectionEvent(r: Transaction): ProjectionEvent {
     units: r.units,
     pricePerUnit: r.pricePerUnit,
     amount: r.amount,
+    // A cash account's basis is carried in THB at its rows' trade-date rate.
+    fxToThb: r.fxToThb,
     createdAt: r.createdAt,
     quoteSource: r.quoteSource,
     englishName: r.englishName,
@@ -209,6 +211,11 @@ export function rebuildHoldingsForBucket(bucketId: string): void {
             quoteSource: p.quoteSource,
             englishName: p.englishName || prev.englishName,
             source: p.source ?? prev.source,
+            // A cash account's currency follows its ledger, so a ticker re-recorded
+            // as cash (or in another currency) isn't valued at a stale one.
+            ...(p.quoteSource === "cash"
+              ? { currency: cashCurrency.get(tickerKey(p.ticker)) ?? null }
+              : {}),
             acquiredOn: prev.acquiredOn ?? p.acquiredOn,
             // Only (re)bind when the current ticker resolves; never wipe a renamed
             // fund's anchor with the now-stale ticker's miss.

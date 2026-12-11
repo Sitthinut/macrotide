@@ -94,10 +94,13 @@ describe("adaptPortfolios", () => {
 });
 
 describe("adaptAggregate", () => {
-  it("totals units × nav across portfolios", () => {
-    const portfolios = adaptPortfolios([sampleBucket], [sampleHolding], [sampleQuote]);
+  it("totals units × nav × today's FX across portfolios", () => {
+    // VWRA quotes in USD: 10 units × $120 × ฿30.
+    const portfolios = adaptPortfolios([sampleBucket], [sampleHolding], [sampleQuote], undefined, {
+      USD: 30,
+    });
     const agg = adaptAggregate(portfolios);
-    expect(agg.totalValue).toBe(1200);
+    expect(agg.totalValue).toBe(36_000);
   });
 
   it("derives asOf from the aggregate series' latest date across buckets", () => {
@@ -125,5 +128,70 @@ describe("portfolio asOf tracks the data date, not the bucket edit time", () => 
   it("is empty when the portfolio has no priced history", () => {
     expect(adaptBucket(edited, [], new Map(), undefined).asOf).toBe("");
     expect(adaptBucket(edited, [], new Map(), []).asOf).toBe("");
+  });
+});
+
+describe("foreign holdings in baht", () => {
+  const thbFund = {
+    ...sampleHolding,
+    id: 2,
+    ticker: "EXAMPLE-FUND-A",
+    quoteSource: "thai_mutual_fund",
+    units: 100,
+    avgCost: 10,
+  };
+  const thbFundQuote = { ...sampleQuote, ticker: "thai_mutual_fund:EXAMPLE-FUND-A", nav: 12 };
+  // A USD cash account: 1,000 native dollars, basis carried in THB at the
+  // trade-date rate (฿32/USD) by the ledger fold.
+  const usdCash = {
+    ...sampleHolding,
+    id: 3,
+    ticker: "Example USD account",
+    englishName: "Example USD account",
+    assetClass: "cash",
+    quoteSource: "cash",
+    currency: "USD",
+    units: 1000,
+    avgCost: 32,
+  };
+  const fx = { USD: 35 };
+
+  it("values a foreign cash account at 1.0 × today's rate, with cost in baht", () => {
+    const [p] = adaptPortfolios([sampleBucket], [usdCash], [], undefined, fx);
+    const h = p.holdings[0];
+    expect(h.nav).toBe(1);
+    expect(h.value).toBe(35_000);
+    expect(h.cost).toBe(32_000);
+    expect(p.totalValue).toBe(35_000);
+    expect(p.initialInvestment).toBe(32_000);
+  });
+
+  it("values a foreign security at NAV × today's rate and leaves THB funds unconverted", () => {
+    const [p] = adaptPortfolios(
+      [sampleBucket],
+      [sampleHolding, thbFund],
+      [sampleQuote, thbFundQuote],
+      undefined,
+      fx,
+    );
+    const byTicker = new Map(p.holdings.map((h) => [h.ticker, h]));
+    expect(byTicker.get("VWRA")?.value).toBe(10 * 120 * 35);
+    expect(byTicker.get("EXAMPLE-FUND-A")?.value).toBe(1200);
+    expect(p.totalValue).toBe(10 * 120 * 35 + 1200);
+  });
+
+  it("never reads a native figure as baht when today's rate is missing", () => {
+    // No USD rate: fall back to the THB cost basis instead of $1 = ฿1.
+    const [p] = adaptPortfolios([sampleBucket], [usdCash, sampleHolding], [sampleQuote]);
+    const byTicker = new Map(p.holdings.map((h) => [h.ticker, h]));
+    expect(byTicker.get("Example USD account")?.value).toBe(32_000);
+    expect(byTicker.get("VWRA")?.value).toBe(1000);
+  });
+
+  it("keeps THB cash exact with no rate at all", () => {
+    const thbCash = { ...usdCash, currency: "THB", avgCost: 1 };
+    const [p] = adaptPortfolios([sampleBucket], [thbCash], []);
+    expect(p.holdings[0].value).toBe(1000);
+    expect(p.holdings[0].cost).toBe(1000);
   });
 });

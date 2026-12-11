@@ -381,6 +381,51 @@ describe("reduceLots — cash holdings (issue #149)", () => {
     expect(pos?.avgCost).toBeCloseTo(1, 9);
   });
 
+  it("carries a foreign account's basis in THB at each row's trade-date rate", () => {
+    // $1,000 at ฿30, then $500 at ฿34 → basis ฿47,000 on $1,500 (avg ฿31.33/USD).
+    const r = reduceLots([
+      tx({
+        ticker: CASH,
+        kind: "deposit",
+        units: 1000,
+        amount: -30_000,
+        fxToThb: 30,
+        tradeDate: "2024-01-01",
+      }),
+      tx({
+        ticker: CASH,
+        kind: "deposit",
+        units: 500,
+        amount: -17_000,
+        fxToThb: 34,
+        tradeDate: "2024-02-01",
+      }),
+      // A withdraw removes basis at the running average, not at that day's rate.
+      tx({
+        ticker: CASH,
+        kind: "withdraw",
+        units: 300,
+        amount: 10_500,
+        fxToThb: 35,
+        tradeDate: "2024-03-01",
+      }),
+    ]);
+    const pos = r.positions.find((p) => p.ticker === CASH);
+    expect(pos?.units).toBeCloseTo(1200, 9);
+    expect(pos?.costBasis).toBeCloseTo((47_000 / 1500) * 1200, 6);
+    expect(r.realized).toEqual([]);
+  });
+
+  it("a foreign cash_balance anchors its basis at the trade-date rate", () => {
+    const r = reduceLots([
+      tx({ ticker: CASH, kind: "cash_balance", units: 2000, amount: 0, fxToThb: 33.5 }),
+    ]);
+    const pos = r.positions.find((p) => p.ticker === CASH);
+    expect(pos?.units).toBeCloseTo(2000, 9);
+    expect(pos?.avgCost).toBeCloseTo(33.5, 9);
+    expect(pos?.costBasis).toBeCloseTo(67_000, 6);
+  });
+
   it("does not let cash contribute to a fund position in the same ledger", () => {
     const r = reduceLots([
       tx({ kind: "buy", units: 10, amount: -1000, tradeDate: "2024-01-01" }),

@@ -105,7 +105,7 @@ export function usePortfolioView(range: SeriesRange = "6mo") {
   const portfolios = useMemo(
     () =>
       buckets && holdings
-        ? adaptPortfolios(buckets, holdings, effectiveQuotes, series ?? undefined)
+        ? adaptPortfolios(buckets, holdings, effectiveQuotes, series ?? undefined, series?.fxRates)
         : null,
     [buckets, holdings, effectiveQuotes, series],
   );

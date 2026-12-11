@@ -1,6 +1,6 @@
 # Cash
 
-*Last updated: 2026-07-01*
+*Last updated: 2026-12-11*
 
 How Macrotide tracks real cash — bank balances, parked sale proceeds, dry
 powder — as a first-class part of the portfolio, and how it keeps cash from
@@ -70,10 +70,14 @@ nets on the date, no "transfer" row (facts-only).
 ### Valuation: 1.0 × FX
 
 A cash account values at **1.0 in its own currency**, folded by `reduceLots` from
-**native** units (the account-currency amount, avg cost 1) like any other
-position, then converted to baht through the **same single `fx.rateOn` source**
-the rest of the app uses — never a second FX path, so cash and funds can't
-disagree on a rate. A **non-THB account** is fully supported: the Add/Record
+**native** units (the account-currency amount) like any other position, then
+converted to baht through the **same single `fx.rateOn` source** the rest of the
+app uses — never a second FX path, so cash and funds can't disagree on a rate.
+Every reader converts: the holdings snapshot (the holdings list, the health
+checks, the Advisor's and the connector's `read_portfolio`), the value chart and
+the ledger analytics, so a foreign account, like a foreign-listed security, reads
+the same baht figure everywhere. Its **cost basis** is carried in baht too, at
+each row's trade-date rate (a withdraw removes it at the running average). A **non-THB account** is fully supported: the Add/Record
 entry form carries a **currency picker** and auto-fills the **trade-date FX rate**
 (from the keyless Frankfurter cache via `/api/fx`, editable), stored as `fxToThb`
 on the row. The native balance rides in `units`; the trade-date rate values the

@@ -92,8 +92,10 @@ export interface LedgerTxn {
   /** Signed THB cash flow; magnitude is the basis (buy) or proceeds (sell). */
   amount: number;
   /**
-   * Trade-date FX rate (native → THB). Read by the settlement-cash fold to value a
-   * `cash_balance` assertion in THB (`units × fxToThb`); 1 for THB. Ignored elsewhere.
+   * Trade-date FX rate (native → THB); 1 for THB. Read only for cash rows: the
+   * settlement-cash fold values a `cash_balance` assertion in THB (`units × fxToThb`),
+   * and this fold carries a cash account's basis in THB at that rate. Trades ignore
+   * it (their THB `amount` already folds in the rate).
    */
   fxToThb?: number | null;
   /**
@@ -408,12 +410,14 @@ export function reduceLots(
       }
       case "deposit": {
         // Cash into a bank account — a position add at face: `units` is the amount
-        // in the account's NATIVE currency (e.g. 100 for $100), avg cost 1, so the
-        // value series prices it units × 1 × FX. NOT added to net-invested: cash
-        // contribution rides the settlement-cash external-flow fold (in THB), not
-        // the fund cost-basis timeline.
+        // in the account's NATIVE currency (e.g. 100 for $100), so the value series
+        // prices it units × 1 × FX. Its basis is that amount in THB at the
+        // trade-date rate (`cashFx`), so a foreign account's cost is baht like every
+        // other position's and an FX move reads as gain. NOT added to net-invested:
+        // cash contribution rides the settlement-cash external-flow fold (in THB),
+        // not the fund cost-basis timeline.
         const units = txn.units ?? 0;
-        if (units > 0) applyBuy(method, avg, fifo, ticker, units, units, true);
+        if (units > 0) applyBuy(method, avg, fifo, ticker, units, units * cashFx(txn), true);
         break;
       }
       case "withdraw": {
@@ -428,9 +432,10 @@ export function reduceLots(
       case "cash_balance": {
         // Absolute restatement of a cash balance (the cash analogue of a fund
         // Balance): units = the asserted NATIVE balance (resolved upstream for a
-        // value-only row), priced at 1. Resets the position; never touches net-invested.
+        // value-only row), at a THB basis of the trade-date rate per unit. Resets the
+        // position; never touches net-invested.
         const units = txn.units ?? 0;
-        applyAnchor(method, avg, fifo, ticker, units, units > 0 ? 1 : null, units > 0);
+        applyAnchor(method, avg, fifo, ticker, units, units > 0 ? cashFx(txn) : null, units > 0);
         costKnown.set(ticker, true);
         break;
       }
@@ -509,6 +514,12 @@ function priorAvgCost(
   const s = avg.get(ticker);
   if (!s || s.units <= UNIT_EPSILON) return null;
   return s.basis / s.units;
+}
+
+/** A cash row's trade-date rate (native → THB); 1 for THB or a missing/invalid rate. */
+function cashFx(txn: LedgerTxn): number {
+  const fx = txn.fxToThb;
+  return fx != null && Number.isFinite(fx) && fx > 0 ? fx : 1;
 }
 
 function applyBuy(

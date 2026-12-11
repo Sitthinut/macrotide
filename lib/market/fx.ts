@@ -1,6 +1,6 @@
 import "server-only";
 import { getCachedSeries } from "./cache";
-import { BASE_CURRENCY } from "./currency";
+import { BASE_CURRENCY, inferHoldingCurrency } from "./currency";
 import type { SeriesRange } from "./providers/types";
 
 const MS_PER_DAY = 86_400_000;
@@ -143,6 +143,32 @@ export async function fxRateOn(currency: string, date: string): Promise<number |
   if (!c || c === BASE_CURRENCY) return 1;
   const fx = await buildFxConverter([c], rangeForDate(date), [date]);
   return fx.rateOn(c, date);
+}
+
+/**
+ * Today's rate for every foreign currency a set of holdings is denominated in:
+ * `{ USD: 33.8 }` = "1 USD, in THB". THB is omitted (it needs none), and so is a
+ * currency whose rate can't be resolved, so the snapshot adapter can tell a
+ * missing rate from a real one. Built on the same `buildFxConverter` the value
+ * series and the ledger analytics use, so the three agree on a rate.
+ */
+export async function fxRatesForHoldings(
+  holdings: readonly { quoteSource: string; ticker: string; currency?: string | null }[],
+  date: string = new Date().toISOString().slice(0, 10),
+): Promise<Record<string, number>> {
+  const currencies = new Set<string>();
+  for (const h of holdings) {
+    const c = inferHoldingCurrency(h.quoteSource, h.ticker, h.currency);
+    if (c !== BASE_CURRENCY) currencies.add(c);
+  }
+  if (currencies.size === 0) return {};
+  const fx = await buildFxConverter(currencies, "1mo", [date]);
+  const out: Record<string, number> = {};
+  for (const c of currencies) {
+    const rate = fx.rateOn(c, date);
+    if (rate !== null && rate > 0) out[c] = rate;
+  }
+  return out;
 }
 
 /** Fetch the USD→`currency` daily series via Frankfurter and forward-fill it. */
