@@ -13,7 +13,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as schema from "../db/schema";
 import { PORTFOLIOS } from "./data";
 import { DEMO_CASH, seedDemoData } from "./demo-seed";
@@ -135,7 +135,22 @@ describe("seedDemoData (app-only demo DB)", () => {
     expect(reserved.every((r) => r.purpose)).toBe(true);
   });
 
-  it("the three most-recent ledger rows are a cash/fund mix (two fund dividends, then cash)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // The history fixture re-dates to end on the day the seed runs, so the seed's
+  // own dates must move with it: on any day, the story keeps the order it was
+  // written in. Checked today and on days well past the fixture.
+  it.each([
+    ["today", null],
+    ["a year on", "2027-12-11"],
+    ["three years on", "2029-07-01"],
+  ])("the three most-recent ledger rows are a cash/fund mix (two fund dividends, then cash), %s", (_label, day) => {
+    if (day) {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(`${day}T12:00:00Z`));
+    }
     const { sqlite, db } = freshDb();
     seedDemoData(db);
 

@@ -63,6 +63,15 @@ function addDays(dateIso: string, days: number): string {
 }
 
 /**
+ * Re-date a fixed demo date by the same whole-day delta as the fixture, so a
+ * seeded event written against the fixture (a cash balance, a dividend, a journal
+ * entry) keeps its place relative to the re-dated trades and prices at any date.
+ */
+export function redateDemoDate(dateIso: string): string {
+  return addDays(dateIso, redateDelta());
+}
+
+/**
  * Decode compact tuples → { date, value }[], RE-DATED so the fixture's latest
  * point lands on TODAY (every point shifts by the same whole-day delta). This
  * keeps the demo looking current at ANY date with no quarterly refresh, while

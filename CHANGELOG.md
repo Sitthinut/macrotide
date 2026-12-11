@@ -1329,6 +1329,11 @@ cut: this section is sliced into a dated/versioned heading and a fresh
 
 ### Fixed
 
+- **The demo's cash and dividends move with its history.** The demo's cash
+  balances, dividends and journal dates now shift by the same days as its
+  re-dated price history, so its trades never drift past them and "Recently
+  recorded" keeps its cash and fund mix at any date.
+
 - **A hung market-data provider no longer stalls quotes or the Advisor.** Every
   upstream fetch (the FX, index, stock and Thai fund providers) now gives up after
   10 seconds and the chain moves on to the next provider; Yahoo no longer retries a

@@ -25,10 +25,13 @@ import {
 import type * as appSchema from "../db/schema/app";
 import { inferHoldingCurrency } from "../market/currency";
 import { MODEL_PORTFOLIOS, PORTFOLIOS, USER_GOALS, USER_JOURNAL, USER_PLAN } from "./data";
-import { demoHoldingSeries } from "./demo-history-read";
+import { demoHoldingSeries, redateDemoDate } from "./demo-history-read";
 
 type Db = ReturnType<typeof drizzle<typeof appSchema>>;
-const REFERENCE_TODAY = new Date("2026-05-21T00:00:00Z");
+// Every fixed date in this file is written against the history fixture and moved
+// with it at seed time (redateDemoDate): the fixture's trades re-date to end
+// today, so a date left fixed would drift past them as the calendar moves.
+const REFERENCE_TODAY = "2026-05-21";
 
 // Most demo seed holdings are Thai mutual funds; a few are direct US positions.
 const DEMO_QUOTE_SOURCE = "thai_mutual_fund" as const;
@@ -73,7 +76,7 @@ function storyLegs(
   const nav = (ticker: string) => demoHoldingSeries(`${DEMO_QUOTE_SOURCE}:${ticker}`);
   const series = nav(h.ticker);
   // No fixture series → a plain dated buy; the chart prices it from the trade.
-  const FALLBACK_START = "2022-06-01";
+  const FALLBACK_START = redateDemoDate("2022-06-01");
   const start = series?.[0]?.date ?? FALLBACK_START;
   const single: StoryLeg[] = [{ kind: "buy", tradeDate: start, units: h.units, amount: -h.cost }];
   if (portfolioIndex !== 0 || !series || series.length < 12) return single;
@@ -137,7 +140,8 @@ function storyLegs(
   return single;
 }
 
-function parseRelativeDate(text: string, today = REFERENCE_TODAY): string {
+function parseRelativeDate(text: string): string {
+  const today = new Date(`${redateDemoDate(REFERENCE_TODAY)}T00:00:00Z`);
   const rel = text.match(/^(\d+)\s+(day|days|week|weeks|month|months)\s+ago$/i);
   if (rel) {
     const n = Number.parseInt(rel[1], 10);
@@ -150,7 +154,9 @@ function parseRelativeDate(text: string, today = REFERENCE_TODAY): string {
   const abs = text.match(/^(\d{1,2})\s+(\w{3,})\s+(\d{4})$/);
   if (abs) {
     const parsed = new Date(`${abs[1]} ${abs[2]} ${abs[3]} UTC`);
-    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+    if (!Number.isNaN(parsed.getTime())) {
+      return `${redateDemoDate(parsed.toISOString().slice(0, 10))}T00:00:00.000Z`;
+    }
   }
   return today.toISOString();
 }
@@ -253,7 +259,7 @@ function seedDemoCash(db: Db, now: string): void {
           englishName: acct.name,
           quoteSource: "cash",
           kind: ev.kind,
-          tradeDate: ev.date,
+          tradeDate: redateDemoDate(ev.date),
           units,
           pricePerUnit: null,
           amount,
@@ -309,7 +315,7 @@ function seedDemoRecentDividends(db: Db, now: string): void {
         englishName: d.holding.name,
         quoteSource: DEMO_QUOTE_SOURCE,
         kind: "dividend",
-        tradeDate: d.date,
+        tradeDate: redateDemoDate(d.date),
         units: null,
         pricePerUnit: null,
         amount: d.amount,
