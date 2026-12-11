@@ -18,6 +18,7 @@ import { nativeInputsSchema } from "@/lib/portfolio/native-inputs";
 import {
   isAnchorKind,
   isCashAnchorKind,
+  isCashKind,
   LEDGER_KINDS,
   promoteAnchorKinds,
   signedAmount,
@@ -51,9 +52,20 @@ export const txnInput = z
     reconcile: z.boolean().nullish(),
     amount: z.number().finite().nonnegative(),
     fee: z.number().finite().nonnegative().nullish(),
-    quoteSource: z.string().trim().min(1).max(40).default("market"),
-    tradeCurrency: z.string().trim().min(1).max(8).default("THB"),
-    fxToThb: z.number().finite().positive().default(1),
+    // Omitted → "cash" for a cash event (deposit / withdraw / cash_balance), else
+    // "market". Resolved in recordTransactions, so an omission is told apart from
+    // an explicit (wrong) source.
+    quoteSource: z.string().trim().min(1).max(40).optional(),
+    tradeCurrency: z
+      .string()
+      .trim()
+      .min(1)
+      .max(8)
+      .transform((c) => c.toUpperCase())
+      .default("THB"),
+    // Trade-date rate, native → THB. Omitted → 1, which only a THB row may rely on:
+    // a foreign cash row must state it (see the refinements below).
+    fxToThb: z.number().finite().positive().optional(),
     // Raw native figures the user typed (non-THB rows), kept verbatim as
     // provenance. The THB money columns above stay authoritative; these are
     // never derived from or folded — display/audit only.
@@ -72,6 +84,31 @@ export const txnInput = z
       r.amount > 0 ||
       (r.units != null && r.units > 0),
     { message: "a trade needs a ฿ amount or a unit count", path: ["amount"] },
+  )
+  // A cash event records a cash ACCOUNT, never a security: one routed to a market
+  // source would be priced as whatever symbol shares the account's name.
+  .refine((r) => !isCashKind(r.kind) || r.quoteSource == null || r.quoteSource === "cash", {
+    message:
+      'deposit, withdraw and cash_balance record a cash account: quoteSource must be "cash" (or omitted)',
+    path: ["quoteSource"],
+  })
+  // A foreign cash account's money fact is its NATIVE balance or amount (`units`)
+  // at the trade-date rate: without either, the fold would read baht as dollars.
+  .refine((r) => !isCashKind(r.kind) || r.tradeCurrency === "THB" || r.fxToThb != null, {
+    message: "a non-THB cash event needs fxToThb, the trade-date rate (1 unit in THB)",
+    path: ["fxToThb"],
+  })
+  // A zero balance (closing the account) carries no figure, so it needs no units.
+  .refine(
+    (r) =>
+      !isCashKind(r.kind) ||
+      r.tradeCurrency === "THB" ||
+      r.units != null ||
+      !((r.value ?? 0) > 0 || r.amount > 0),
+    {
+      message: "a non-THB cash event needs units, the amount in the account's own currency",
+      path: ["units"],
+    },
   );
 
 export const postBody = z.object({
@@ -115,9 +152,17 @@ export function recordTransactions(
   const rows: TransactionInsert[] = transactions.map((t, i) => {
     const kind = kinds[i];
     const anchor = isAnchorKind(kind);
-    const ticker = canon.get(tickerKey(t.ticker)) ?? t.ticker.trim();
+    // A cash event is always a cash account, named as the user typed it: a
+    // catalog fund or listed symbol that shares its name never re-routes or
+    // re-cases it into a security.
+    const cash = isCashKind(kind);
+    const ticker = cash ? t.ticker.trim() : (canon.get(tickerKey(t.ticker)) ?? t.ticker.trim());
     const catalogSource = catalogSources.get(tickerKey(ticker));
-    const quoteSource = catalogSource === "thai_mutual_fund" ? catalogSource : t.quoteSource;
+    const quoteSource = cash
+      ? "cash"
+      : catalogSource === "thai_mutual_fund"
+        ? catalogSource
+        : (t.quoteSource ?? "market");
     return {
       bucketId,
       ticker,
@@ -140,7 +185,7 @@ export function recordTransactions(
       amount: signedAmount(kind, t.amount),
       fee: t.fee ?? null,
       tradeCurrency: t.tradeCurrency,
-      fxToThb: t.fxToThb,
+      fxToThb: t.fxToThb ?? 1,
       // The verbatim native figures — kept only for a non-THB row (a THB row's
       // stored columns already ARE the native fact).
       nativeInputs: t.tradeCurrency === "THB" ? null : (t.nativeInputs ?? null),
@@ -150,4 +195,42 @@ export function recordTransactions(
     };
   });
   return { inserted: insertTransactions(rows), importBatchId };
+}
+
+const CURRENCY_CODES = new Set(Intl.supportedValuesOf("currency"));
+
+/**
+ * Plain-language warnings for rows that saved but read like a cash/symbol mix-up:
+ * a cash account named like a listed fund or security (it stays cash, but the name
+ * invites confusion), or a non-cash row whose ticker is a currency code (likely a
+ * cash balance recorded as a security). Never blocks a write.
+ */
+export function cashTickerWarnings(transactions: TransactionInput[]): string[] {
+  const listed = catalogQuoteSource(
+    transactions
+      .filter((t) => isCashKind(t.kind) || CURRENCY_CODES.has(t.ticker.trim().toUpperCase()))
+      .map((t) => t.ticker),
+  );
+  const out = new Set<string>();
+  for (const t of transactions) {
+    const ticker = t.ticker.trim();
+    if (isCashKind(t.kind)) {
+      const source = listed.get(ticker.toUpperCase());
+      if (source === "thai_mutual_fund" || source === "market") {
+        out.add(
+          `"${ticker}" was recorded as a cash account, but it is also the symbol of a listed ${source === "market" ? "security" : "fund"}. Name a cash account after the account (for example "Broker USD account"), not a symbol.`,
+        );
+      }
+    } else if (
+      (t.quoteSource ?? "market") !== "cash" &&
+      CURRENCY_CODES.has(ticker.toUpperCase()) &&
+      // A listed security whose symbol is also a currency code (AMD, ALL) is real.
+      (listed.get(ticker.toUpperCase()) ?? "manual") === "manual"
+    ) {
+      out.add(
+        `"${ticker}" was recorded as a ${t.kind} of a security, but it is also a currency code. If it is cash, delete it and record a cash_balance (or deposit) with the account's name as ticker.`,
+      );
+    }
+  }
+  return [...out];
 }

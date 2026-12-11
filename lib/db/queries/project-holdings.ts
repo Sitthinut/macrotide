@@ -190,8 +190,9 @@ export function rebuildHoldingsForBucket(bucketId: string): void {
       // Bind the stable catalog anchor (#235) from the CURRENT ticker. A renamed
       // fund's stored (old) ticker no longer matches the catalog → keep the
       // existing anchor rather than nulling it (the anchor is what survives a
-      // rename). A custom / cash position resolves to null and stays unanchored.
-      const sc = resolveShareClassByTicker(p.ticker);
+      // rename). A custom position resolves to null and stays unanchored; a cash
+      // account never anchors, even when a fund shares its name.
+      const sc = p.quoteSource === "cash" ? null : resolveShareClassByTicker(p.ticker);
       // US (`market`) holdings anchor on the rename-persistent FIGI from the US
       // catalog (null until the symbol is FIGI-enriched, then the bare ticker
       // anchors — like a Thai class with no ISIN).

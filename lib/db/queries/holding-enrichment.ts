@@ -156,10 +156,12 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
   // Thai holdings resolve through the SEC anchor + batched catalog metadata
   // (unchanged from #235). US (`market`) holdings resolve through their own
   // FIGI anchor against us_securities — same lifecycle, separate catalog.
+  // A cash account is named by the user, never a catalog symbol: one that shares
+  // a fund's name must not be dressed in that fund's name, class, fees or risk.
   const resolved = holdings.map((h) => ({
     h,
     sym:
-      h.quoteSource === "market"
+      h.quoteSource === "market" || h.quoteSource === "cash"
         ? null
         : resolveCatalogSymbol({
             ticker: h.ticker,
@@ -170,10 +172,11 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
   }));
   const metadata = catalogMetadataForHoldings(
     resolved
-      .filter((r) => r.h.quoteSource !== "market")
+      .filter((r) => r.h.quoteSource !== "market" && r.h.quoteSource !== "cash")
       .map((r) => r.sym?.currentTicker ?? r.h.ticker),
   );
   return resolved.map(({ h, sym }) => {
+    if (h.quoteSource === "cash") return h;
     if (h.quoteSource === "market") {
       const us = resolveUsHolding({ ticker: h.ticker, catalogFigi: h.catalogFigi });
       if (!us) return h;

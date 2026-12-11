@@ -10,6 +10,7 @@ import { mcpResource } from "@/lib/auth/base-url";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import { type DbContext, runWithDbContext } from "@/lib/db/context";
 import { createBucket } from "@/lib/db/queries/buckets";
+import { listHoldings } from "@/lib/db/queries/holdings";
 import { getJournalEntry, updateJournalEntry } from "@/lib/db/queries/journal";
 import { getPlan, upsertPlan } from "@/lib/db/queries/plan";
 import {
@@ -17,7 +18,7 @@ import {
   listTransactionsByBucket,
   updateTransaction,
 } from "@/lib/db/queries/transactions";
-import { oauthClient, oauthConsent, user as userTable } from "@/lib/db/schema";
+import { oauthClient, oauthConsent, user as userTable, usSecurities } from "@/lib/db/schema";
 import { createAppKey } from "@/lib/mcp/app-keys";
 import { listChanges, undoChange } from "@/lib/mcp/changes";
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "@/lib/mcp/scopes";
@@ -352,6 +353,124 @@ describe("transaction writes", () => {
       error: "changed_since",
     });
     expect(asUser(alice, () => listTransactionsByBucket(bucket))).toHaveLength(1);
+    await client.close();
+  });
+});
+
+describe("recording a cash account", () => {
+  // Synthetic: a made-up listed symbol that a careless cash row could collide with,
+  // and a listed symbol that is also a currency code (XTS is ISO's test code).
+  const LISTED = "EXCASHX";
+  const LISTED_CODE = "XTS";
+  beforeAll(() => {
+    marketDb
+      .insert(usSecurities)
+      .values([
+        { symbol: LISTED, name: "Example Leveraged ETF", securityType: "etf" },
+        { symbol: LISTED_CODE, name: "Example Test Corp", securityType: "stock" },
+      ])
+      .onConflictDoNothing()
+      .run();
+  });
+  const usdBalance = {
+    tradeDate: "2026-11-02",
+    kind: "cash_balance",
+    tradeCurrency: "usd",
+    units: 1000,
+    fxToThb: 34,
+    value: 34_000,
+    amount: 0,
+  };
+
+  it("records a cash event as cash, named as typed, even when a listed symbol shares the name", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const res = await client.callTool({
+      name: "record_transactions",
+      // No quoteSource: a cash event defaults to a cash account, never a security.
+      arguments: { portfolio: "Alice", transactions: [{ ...usdBalance, ticker: LISTED }] },
+    });
+    expect(res.isError, text(res)).toBeFalsy();
+    expect((data(res).warnings as string[]).join(" ")).toContain(LISTED);
+    expect(text(res)).toContain("Check:");
+    const bucket = `bucket-${alice}`;
+    const [row] = asUser(alice, () => listTransactionsByBucket(bucket));
+    expect(row).toMatchObject({ ticker: LISTED, quoteSource: "cash", tradeCurrency: "USD" });
+    expect(row.fxToThb).toBe(34);
+    const [held] = asUser(alice, () => listHoldings(bucket));
+    expect(held).toMatchObject({ ticker: LISTED, quoteSource: "cash", assetClass: "cash" });
+    expect(held.englishName).not.toContain("Leveraged");
+    await client.close();
+  });
+
+  it("refuses a cash event routed to a market source", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: {
+        portfolio: "Alice",
+        transactions: [{ ...usdBalance, ticker: "Example USD account", quoteSource: "market" }],
+      },
+    });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("quoteSource");
+    expect(asUser(alice, () => listTransactionsByBucket(`bucket-${alice}`))).toHaveLength(0);
+    await client.close();
+  });
+
+  it("refuses a foreign cash event without its rate or its native amount", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const { fxToThb: _rate, ...noRate } = usdBalance;
+    const { units: _units, ...noUnits } = usdBalance;
+    for (const row of [noRate, noUnits]) {
+      const res = await client.callTool({
+        name: "record_transactions",
+        arguments: {
+          portfolio: "Alice",
+          transactions: [{ ...row, ticker: "Example USD account" }],
+        },
+      });
+      expect(res.isError).toBe(true);
+    }
+    expect(asUser(alice, () => listTransactionsByBucket(`bucket-${alice}`))).toHaveLength(0);
+    await client.close();
+  });
+
+  it("closes a foreign account at a zero balance without units", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const { units: _units, ...zero } = { ...usdBalance, value: 0 };
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: { portfolio: "Alice", transactions: [{ ...zero, ticker: "Example USD account" }] },
+    });
+    expect(res.isError, text(res)).toBeFalsy();
+    await client.close();
+  });
+
+  it("warns when a security's ticker is a currency code", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: {
+        portfolio: "Alice",
+        transactions: [{ tradeDate: "2026-11-02", kind: "buy", ticker: "USD", amount: 1000 }],
+      },
+    });
+    expect(res.isError, text(res)).toBeFalsy();
+    expect((data(res).warnings as string[]).join(" ")).toContain("currency code");
+    await client.close();
+  });
+
+  it("doesn't warn about a listed security whose symbol is also a currency code", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: {
+        portfolio: "Alice",
+        transactions: [{ tradeDate: "2026-11-02", kind: "buy", ticker: LISTED_CODE, amount: 1000 }],
+      },
+    });
+    expect(res.isError, text(res)).toBeFalsy();
+    expect(data(res).warnings).toBeUndefined();
     await client.close();
   });
 });

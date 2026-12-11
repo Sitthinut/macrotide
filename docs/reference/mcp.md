@@ -162,7 +162,13 @@ A portfolio name resolves only among the caller's own
 portfolios; an unknown one returns an error listing theirs.
 `record_transactions` refuses a ticker that a broker connection already syncs
 into that portfolio (the same guard as the holding-proposal path), since it
-would count the position twice.
+would count the position twice. A cash event (`deposit`, `withdraw`,
+`cash_balance`) always records a cash account: `quoteSource` defaults to `cash`
+and any other source is refused, and the ticker is the account's name, kept as
+typed even when a listed symbol shares it. A non-THB cash event must give its
+native `units` and the trade-date `fxToThb`. The result carries `warnings` when a
+cash account is named like a listed symbol, or a security's ticker is a currency
+code.
 
 A repeated identical call (same app, tool and arguments within 10 minutes, the
 first change not undone) is treated as a retry: it returns the first change's

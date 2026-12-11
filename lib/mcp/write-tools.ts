@@ -20,7 +20,11 @@ import { createJournalEntry, JOURNAL_KINDS } from "@/lib/db/queries/journal";
 import { getPlan } from "@/lib/db/queries/plan";
 import { syncedBrokerForTicker } from "@/lib/db/queries/project-holdings";
 import { persistPlanEdit } from "@/lib/portfolio/apply-plan-edit";
-import { recordTransactions, txnInput } from "@/lib/portfolio/record-transactions";
+import {
+  cashTickerWarnings,
+  recordTransactions,
+  txnInput,
+} from "@/lib/portfolio/record-transactions";
 import { LEDGER_KINDS } from "@/lib/portfolio/txn-import";
 import {
   type BudgetRefusal,
@@ -310,7 +314,13 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
         `events. Kinds: ${LEDGER_KINDS.join(", ")}. Tickers a broker connection already syncs ` +
         "into that portfolio are refused. Give only facts the user stated: `amount` is " +
         "the positive baht amount (the sign comes from the kind), plus `units` when known; never " +
-        "derive units from a price yourself. Dates are YYYY-MM-DD. Read the portfolio first " +
+        "derive units from a price yourself. Dates are YYYY-MM-DD. " +
+        "A cash account (bank or broker cash) is recorded with deposit, withdraw or cash_balance " +
+        '(a balance as of a date) and quoteSource "cash"; its ticker is the account\'s name, such as ' +
+        '"Broker USD account", never a currency code or symbol. For an account not in baht, give ' +
+        "tradeCurrency (e.g. USD), units = the amount in that currency, fxToThb = the rate on " +
+        "that date (1 unit in baht), and amount (or value, for cash_balance) = units × fxToThb. " +
+        "Read the portfolio first " +
         "(read_portfolio) to avoid recording something twice. Applies immediately as one batch; " +
         "the user can undo the whole batch.",
       inputSchema: z.object({
@@ -355,6 +365,7 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
             );
           }
           const { inserted, importBatchId } = recordTransactions(bucket.id, transactions);
+          const warnings = cashTickerWarnings(transactions);
           const tickers = [...new Set(inserted.map((t) => t.ticker))];
           const summary = `Recorded ${inserted.length} transaction${inserted.length === 1 ? "" : "s"} in "${bucket.name}" (${tickers.slice(0, 5).join(", ")}${tickers.length > 5 ? ", …" : ""})`;
           const changeId = step.log(summary, {
@@ -363,11 +374,13 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
             importBatchId,
             rows: transactionSnapshots(inserted),
           });
-          return ok(`${summary}.`, {
+          const warningText = warnings.length > 0 ? `\nCheck: ${warnings.join(" ")}` : "";
+          return ok(`${summary}.${warningText}`, {
             portfolio: bucket.name,
             count: inserted.length,
             ids: inserted.map((t) => t.id),
             changeId,
+            ...(warnings.length > 0 ? { warnings } : {}),
           });
         },
         allowDuplicate === true,
