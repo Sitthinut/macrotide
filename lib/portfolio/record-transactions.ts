@@ -13,6 +13,8 @@ import {
   type Transaction,
   type TransactionInsert,
 } from "@/lib/db/queries/transactions";
+import { fxRatesOn } from "@/lib/market/fx";
+import { FRANKFURTER_CURRENCIES } from "@/lib/market/providers/frankfurter";
 import { tickerKey } from "@/lib/market/sources";
 import { nativeInputsSchema } from "@/lib/portfolio/native-inputs";
 import {
@@ -29,7 +31,10 @@ import {
 // sign that disagrees with the kind. This is a reject-gate, not a coercer: a
 // row that violates the schema (bad kind, missing/negative amount on a cash
 // event) is rejected, never silently fixed.
-export const txnInput = z
+// The row schema minus one rule: a foreign cash event's trade-date rate. The
+// connector accepts rows without it and fills the day's rate in before recording
+// (fillTradeDateRates); every other caller validates with `txnInput`.
+export const txnInputRateOptional = z
   .object({
     // Anchored: a full datetime ("…T00:00:00+07:00") must be rejected, not
     // prefix-matched — a stored datetime breaks every date-only fold downstream.
@@ -94,10 +99,6 @@ export const txnInput = z
   })
   // A foreign cash account's money fact is its NATIVE balance or amount (`units`)
   // at the trade-date rate: without either, the fold would read baht as dollars.
-  .refine((r) => !isCashKind(r.kind) || r.tradeCurrency === "THB" || r.fxToThb != null, {
-    message: "a non-THB cash event needs fxToThb, the trade-date rate (1 unit in THB)",
-    path: ["fxToThb"],
-  })
   // A zero balance (closing the account) carries no figure, so it needs no units.
   .refine(
     (r) =>
@@ -111,12 +112,28 @@ export const txnInput = z
     },
   );
 
+/** A foreign cash event with no trade-date rate: recording it would read baht as its currency. */
+export function lacksTradeDateRate(r: {
+  kind: string;
+  tradeCurrency: string;
+  fxToThb?: number | null;
+}): boolean {
+  return isCashKind(r.kind) && r.tradeCurrency !== "THB" && r.fxToThb == null;
+}
+
+export const txnInput = txnInputRateOptional.refine((r) => !lacksTradeDateRate(r), {
+  message: "a non-THB cash event needs fxToThb, the trade-date rate (1 unit in THB)",
+  path: ["fxToThb"],
+});
+
 export const postBody = z.object({
   bucketId: z.string().trim().min(1),
   transactions: z.array(txnInput).min(1).max(2000),
 });
 
 export type TransactionInput = z.infer<typeof txnInput>;
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /**
  * Build and insert the ledger rows for `transactions` into `bucketId`, as one
@@ -163,6 +180,20 @@ export function recordTransactions(
       : catalogSource === "thai_mutual_fund"
         ? catalogSource
         : (t.quoteSource ?? "market");
+    // A cash account's units ARE its money at the trade-date rate, so a cash row
+    // that gave only its units gets its baht figure here: the contribution
+    // (`amount`) or the balance (`value`) the return and net-invested read. A row
+    // left at 0 would count a deposit as gain and a withdrawal as loss.
+    const fx = t.fxToThb ?? 1;
+    const cashBaht = cash && (t.units ?? 0) > 0 ? round2((t.units ?? 0) * fx) : null;
+    const value =
+      anchor && cashBaht != null && !((t.value ?? 0) > 0) ? cashBaht : (t.value ?? null);
+    // Only a missing or zero figure is filled: a stated one (the baht actually paid,
+    // spread included) is the fact, in either sign, as signedAmount reads it.
+    const amount =
+      cash && !isCashAnchorKind(kind) && cashBaht != null && !(Math.abs(t.amount ?? 0) > 0)
+        ? cashBaht
+        : t.amount;
     return {
       bucketId,
       ticker,
@@ -174,7 +205,7 @@ export function recordTransactions(
       // it NULL for the fold to derive.
       units: t.units ?? null,
       // The stated current value — the fact for a value-only Balance; NULL otherwise.
-      value: anchor ? (t.value ?? null) : null,
+      value: anchor ? value : null,
       // "No money moved" override — only on a Set balance (cash_balance).
       reconcile: isCashAnchorKind(kind) ? (t.reconcile ?? false) : null,
       pricePerUnit: t.pricePerUnit ?? null,
@@ -182,10 +213,10 @@ export function recordTransactions(
       // doubles as its market point. Never a value derived from units here.
       marketPrice: t.marketPrice ?? (anchor ? null : (t.pricePerUnit ?? null)),
       // Authoritative sign applied here from the (possibly promoted) kind.
-      amount: signedAmount(kind, t.amount),
+      amount: signedAmount(kind, amount),
       fee: t.fee ?? null,
       tradeCurrency: t.tradeCurrency,
-      fxToThb: t.fxToThb ?? 1,
+      fxToThb: fx,
       // The verbatim native figures — kept only for a non-THB row (a THB row's
       // stored columns already ARE the native fact).
       nativeInputs: t.tradeCurrency === "THB" ? null : (t.nativeInputs ?? null),
@@ -233,4 +264,62 @@ export function cashTickerWarnings(transactions: TransactionInput[]): string[] {
     }
   }
   return [...out];
+}
+
+/** A trade-date rate the connector looked up because the row didn't give one. */
+export interface FilledRate {
+  currency: string;
+  date: string;
+  rate: number;
+}
+
+/** Most distinct currencies whose rates one call looks up. */
+export const MAX_FILLED_CURRENCIES = 3;
+
+/**
+ * Fill each non-THB row's missing `fxToThb` with that day's rate, from the same
+ * source the web form's rate field uses, so a connected app doesn't have to know
+ * the rate (the row's baht figure follows from it when the row is built). One
+ * converter build covers every pair, for at most MAX_FILLED_CURRENCIES
+ * currencies and only ones Frankfurter publishes (so a currency only the keyed
+ * providers might carry is never asked for). Each currency's series is cached
+ * for a day, so repeats cost nothing upstream; the provider chain itself still
+ * runs in its usual order on a miss. A row whose rate isn't found or isn't looked up is left unchanged,
+ * for the caller to refuse. Returns the rows and the rates used, so the caller
+ * can say which rate it applied.
+ */
+export async function fillTradeDateRates(
+  transactions: TransactionInput[],
+): Promise<{ transactions: TransactionInput[]; filled: FilledRate[] }> {
+  const wanted = transactions.filter(
+    (t) =>
+      t.tradeCurrency !== "THB" && t.fxToThb == null && FRANKFURTER_CURRENCIES.has(t.tradeCurrency),
+  );
+  const currencies = [...new Set(wanted.map((t) => t.tradeCurrency))].slice(
+    0,
+    MAX_FILLED_CURRENCIES,
+  );
+  const pairs = new Map<string, { currency: string; date: string }>();
+  for (const t of wanted) {
+    if (!currencies.includes(t.tradeCurrency)) continue;
+    pairs.set(`${t.tradeCurrency} ${t.tradeDate}`, {
+      currency: t.tradeCurrency,
+      date: t.tradeDate,
+    });
+  }
+  if (pairs.size === 0) return { transactions, filled: [] };
+  const rates = await fxRatesOn([...pairs.values()]);
+  const filled: FilledRate[] = [];
+  for (const [key, p] of pairs) {
+    const rate = rates.get(key);
+    if (rate != null) filled.push({ ...p, rate });
+  }
+  const out = transactions.map((t) => {
+    if (t.tradeCurrency === "THB" || t.fxToThb != null) return t;
+    const rate = rates.get(`${t.tradeCurrency} ${t.tradeDate}`);
+    return rate != null && pairs.has(`${t.tradeCurrency} ${t.tradeDate}`)
+      ? { ...t, fxToThb: rate }
+      : t;
+  });
+  return { transactions: out, filled };
 }

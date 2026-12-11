@@ -25,6 +25,44 @@ const BASE_URL = "https://api.frankfurter.dev/v1";
 // Yahoo FX tickers are "XXX=X", meaning USD per 1 XXX. We quote USD→XXX.
 const FX_RE = /^([A-Z]{3})=X$/;
 
+/**
+ * The currencies Frankfurter publishes: the ECB's daily reference rates. A rate
+ * Macrotide looks up on a caller's behalf is limited to these, so a lookup never
+ * falls through to the keyed providers for a currency only they might carry.
+ */
+export const FRANKFURTER_CURRENCIES: ReadonlySet<string> = new Set([
+  "AUD",
+  "BRL",
+  "CAD",
+  "CHF",
+  "CNY",
+  "CZK",
+  "DKK",
+  "EUR",
+  "GBP",
+  "HKD",
+  "HUF",
+  "IDR",
+  "ILS",
+  "INR",
+  "ISK",
+  "JPY",
+  "KRW",
+  "MXN",
+  "MYR",
+  "NOK",
+  "NZD",
+  "PHP",
+  "PLN",
+  "RON",
+  "SEK",
+  "SGD",
+  "THB",
+  "TRY",
+  "USD",
+  "ZAR",
+]);
+
 interface FrankfurterResponse {
   base?: string;
   rates?: Record<string, Record<string, number>>;

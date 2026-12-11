@@ -22,8 +22,12 @@ import { syncedBrokerForTicker } from "@/lib/db/queries/project-holdings";
 import { persistPlanEdit } from "@/lib/portfolio/apply-plan-edit";
 import {
   cashTickerWarnings,
+  type FilledRate,
+  fillTradeDateRates,
+  lacksTradeDateRate,
+  MAX_FILLED_CURRENCIES,
   recordTransactions,
-  txnInput,
+  txnInputRateOptional,
 } from "@/lib/portfolio/record-transactions";
 import { LEDGER_KINDS } from "@/lib/portfolio/txn-import";
 import {
@@ -133,56 +137,69 @@ export function makeWriter(w: WriteContext) {
     args: Record<string, unknown>,
     fn: (step: WriteStep) => ToolResult,
     allowDuplicate = false,
+    /**
+     * Async work the write needs first (a network lookup), run only once the
+     * duplicate, budget and rate-limit checks pass, so a refused call costs
+     * nothing upstream. Those checks run again inside the write's transaction.
+     */
+    prepare?: () => Promise<void>,
   ): Promise<ToolResult> => {
     try {
       const requestHash = requestHashOf(tool, args);
+      const gate = () => {
+        const earlier = allowDuplicate
+          ? null
+          : findRecentDuplicate(w.userId, w.clientId, requestHash);
+        if (earlier) return { kind: "duplicate", earlier } as const;
+        const spent = checkBudget(w.userId, w.clientId);
+        if (spent) throw new BudgetError(spent);
+        // Only successful writes count toward the burst limit, so an agent
+        // correcting a bad call isn't locked out by its own mistakes.
+        if (isRateLimited(w.userId, MCP_WRITE_RATE_LIMIT)) return { kind: "limited" } as const;
+        return null;
+      };
+      const early = prepare ? await w.inCtx(gate) : null;
+      if (!early && prepare) await prepare();
       // The duplicate check, the budget checks and the write share one
       // synchronous transaction, so two calls arriving together can't both
       // pass a check that only one of them should.
-      const outcome = await w.inCtx(() =>
-        getAppDb().transaction(() => {
-          const earlier = allowDuplicate
-            ? null
-            : findRecentDuplicate(w.userId, w.clientId, requestHash);
-          if (earlier) return { kind: "duplicate", earlier } as const;
-          const spent = checkBudget(w.userId, w.clientId);
-          if (spent) throw new BudgetError(spent);
-          // The burst check and its count both happen here, inside the
-          // synchronous transaction, so concurrent calls can't all pass the
-          // last slot. Only successful writes count, so an agent correcting a
-          // bad call isn't locked out by its own mistakes.
-          if (isRateLimited(w.userId, MCP_WRITE_RATE_LIMIT)) return { kind: "limited" } as const;
-          let deletedRows = 0;
-          let editedRows = 0;
-          const step: WriteStep = {
-            deleting(rows) {
-              const refusal = checkBudget(w.userId, w.clientId, { deleting: rows });
-              if (refusal) throw new BudgetError(refusal);
-              deletedRows = rows;
-            },
-            editing(rows) {
-              const refusal = checkBudget(w.userId, w.clientId, { editing: rows });
-              if (refusal) throw new BudgetError(refusal);
-              editedRows = rows;
-            },
-            log: (summary, undo) =>
-              recordChange({
-                userId: w.userId,
-                clientId: w.clientId,
-                clientLabel: w.clientLabel,
-                tool,
-                summary,
-                undo,
-                requestHash,
-                deletedRows,
-                editedRows,
-              }),
-          };
-          const result = fn(step);
-          if (!result.isError) rateLimit(w.userId, MCP_WRITE_RATE_LIMIT);
-          return { kind: "done", result } as const;
-        }),
-      );
+      const outcome =
+        early ??
+        (await w.inCtx(() =>
+          getAppDb().transaction(() => {
+            const refused = gate();
+            if (refused) return refused;
+            let deletedRows = 0;
+            let editedRows = 0;
+            const step: WriteStep = {
+              deleting(rows) {
+                const refusal = checkBudget(w.userId, w.clientId, { deleting: rows });
+                if (refusal) throw new BudgetError(refusal);
+                deletedRows = rows;
+              },
+              editing(rows) {
+                const refusal = checkBudget(w.userId, w.clientId, { editing: rows });
+                if (refusal) throw new BudgetError(refusal);
+                editedRows = rows;
+              },
+              log: (summary, undo) =>
+                recordChange({
+                  userId: w.userId,
+                  clientId: w.clientId,
+                  clientLabel: w.clientLabel,
+                  tool,
+                  summary,
+                  undo,
+                  requestHash,
+                  deletedRows,
+                  editedRows,
+                }),
+            };
+            const result = fn(step);
+            if (!result.isError) rateLimit(w.userId, MCP_WRITE_RATE_LIMIT);
+            return { kind: "done", result } as const;
+          }),
+        ));
       if (outcome.kind === "duplicate") {
         const { earlier } = outcome;
         const minutes = Math.max(
@@ -318,8 +335,9 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
         "A cash account (bank or broker cash) is recorded with deposit, withdraw or cash_balance " +
         '(a balance as of a date) and quoteSource "cash"; its ticker is the account\'s name, such as ' +
         '"Broker USD account", never a currency code or symbol. For an account not in baht, give ' +
-        "tradeCurrency (e.g. USD), units = the amount in that currency, fxToThb = the rate on " +
-        "that date (1 unit in baht), and amount (or value, for cash_balance) = units × fxToThb. " +
+        "tradeCurrency (e.g. USD) and units = the amount in that currency, with amount 0 (and no " +
+        "value): Macrotide fills in fxToThb (the rate on that date, 1 unit in baht) and the baht " +
+        "amount, and says which rate it used. Pass fxToThb only when the user states the rate. " +
         "Read the portfolio first " +
         "(read_portfolio) to avoid recording something twice. Applies immediately as one batch; " +
         "the user can undo the whole batch.",
@@ -329,7 +347,7 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
           .trim()
           .min(1)
           .describe("The portfolio's name (e.g. 'Tax') or id, as read_portfolio returns it."),
-        transactions: z.array(txnInput).min(1).max(MCP_LIMITS.maxAddRowsPerCall),
+        transactions: z.array(txnInputRateOptional).min(1).max(MCP_LIMITS.maxAddRowsPerCall),
         allowDuplicate: z
           .boolean()
           .optional()
@@ -339,11 +357,24 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
-    ({ portfolio, transactions, allowDuplicate }) =>
-      write(
+    async ({ portfolio, transactions: given, allowDuplicate }) => {
+      // A foreign row without its rate gets that day's rate, looked up before the
+      // write's transaction (it may fetch) and only once the call passes the write
+      // checks. The retry check keys on the call as given, so a repeat still
+      // reads as a retry. A failed lookup counts as no rate, so the write refuses.
+      let transactions = given;
+      let filled: FilledRate[] = [];
+      return write(
         "record_transactions",
-        { portfolio, transactions },
+        { portfolio, transactions: given },
         (step) => {
+          const unrated = transactions.filter(lacksTradeDateRate);
+          if (unrated.length > 0) {
+            const list = [...new Set(unrated.map((t) => `${t.tradeCurrency} on ${t.tradeDate}`))];
+            throw new ToolInputError(
+              `No exchange rate was found for ${list.join(", ")} (Macrotide looks up the ECB's reference currencies, at most ${MAX_FILLED_CURRENCIES} a call). Ask the user for the rate (1 unit in baht) and pass it as fxToThb. Nothing was recorded.`,
+            );
+          }
           const buckets = listBuckets();
           const bucket = resolvePortfolio(buckets, portfolio);
           if (!bucket) {
@@ -375,15 +406,28 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
             rows: transactionSnapshots(inserted),
           });
           const warningText = warnings.length > 0 ? `\nCheck: ${warnings.join(" ")}` : "";
-          return ok(`${summary}.${warningText}`, {
+          const rateText =
+            filled.length > 0
+              ? `\nUsed the day's rate for ${filled.map((f) => `${f.currency} on ${f.date}: ฿${Number(f.rate.toFixed(4))}`).join("; ")}. If the user's rate differs, they can change it in History.`
+              : "";
+          return ok(`${summary}.${rateText}${warningText}`, {
             portfolio: bucket.name,
             count: inserted.length,
             ids: inserted.map((t) => t.id),
             changeId,
+            ...(filled.length > 0 ? { filledRates: filled } : {}),
             ...(warnings.length > 0 ? { warnings } : {}),
           });
         },
         allowDuplicate === true,
-      ),
+        async () => {
+          const r = await w
+            .inCtx(() => fillTradeDateRates(given))
+            .catch(() => ({ transactions: given, filled: [] as FilledRate[] }));
+          transactions = r.transactions;
+          filled = r.filled;
+        },
+      );
+    },
   );
 }

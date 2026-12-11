@@ -22,9 +22,10 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   summed a foreign figure as if it were baht ($1 = ฿1).
 - **Connected apps record cash accounts safely.** A deposit, withdrawal or cash
   balance recorded through `record_transactions` is always a cash account, never
-  the listed security that shares its name; a foreign one must give its amount
-  in that currency and the day's rate, and the app is warned when a cash account
-  is named like a symbol.
+  the listed security that shares its name. A foreign one needs only its amount
+  in that currency: the day's rate and the baht figure are filled in, and the
+  app is told which rate was used. The app is warned when a cash account is
+  named like a symbol.
 - **Connect your own apps over MCP.** Claude, Claude Code, Codex and other MCP
   apps can read your portfolio, performance, plan and journal, and search funds,
   after you sign in and approve them on a consent screen. Each app sees only

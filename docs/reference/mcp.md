@@ -166,9 +166,13 @@ would count the position twice. A cash event (`deposit`, `withdraw`,
 `cash_balance`) always records a cash account: `quoteSource` defaults to `cash`
 and any other source is refused, and the ticker is the account's name, kept as
 typed even when a listed symbol shares it. A non-THB cash event must give its
-native `units` and the trade-date `fxToThb`. The result carries `warnings` when a
-cash account is named like a listed symbol, or a security's ticker is a currency
-code.
+native `units`. A non-THB row without `fxToThb` gets that day's rate, from the
+same source as the web form's rate field ([`fillTradeDateRates`](../../lib/portfolio/record-transactions.ts)):
+one lookup per call, after the write limits pass, for at most three of the ECB's
+reference currencies. The result names the rates it used (`filledRates`). With no
+rate found, nothing is recorded and the app is asked for the rate. A cash row
+with no baht figure gets units × rate, whether the rate was given or looked up. The result carries `warnings` when a cash account is named
+like a listed symbol, or a security's ticker is a currency code.
 
 A repeated identical call (same app, tool and arguments within 10 minutes, the
 first change not undone) is treated as a retry: it returns the first change's

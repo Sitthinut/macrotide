@@ -146,6 +146,29 @@ export async function fxRateOn(currency: string, date: string): Promise<number |
 }
 
 /**
+ * Rates for many (currency, date) pairs in ONE converter build: every currency
+ * is fetched once over a range reaching the oldest date, so a batch costs one
+ * series per currency however many dates it spans. Keyed `"USD 2026-11-02"`;
+ * a pair whose rate can't be resolved is absent.
+ */
+export async function fxRatesOn(
+  pairs: readonly { currency: string; date: string }[],
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const foreign = pairs.filter((p) => p.currency && p.currency !== BASE_CURRENCY);
+  if (foreign.length === 0) return out;
+  const oldest = foreign.reduce((m, p) => (p.date < m ? p.date : m), foreign[0].date);
+  const fx = await buildFxConverter(new Set(foreign.map((p) => p.currency)), rangeForDate(oldest), [
+    ...new Set(foreign.map((p) => p.date)),
+  ]);
+  for (const p of foreign) {
+    const rate = fx.rateOn(p.currency, p.date);
+    if (rate !== null && rate > 0) out.set(`${p.currency} ${p.date}`, rate);
+  }
+  return out;
+}
+
+/**
  * Today's rate for every foreign currency a set of holdings is denominated in:
  * `{ USD: 33.8 }` = "1 USD, in THB". THB is omitted (it needs none), and so is a
  * currency whose rate can't be resolved, so the snapshot adapter can tell a

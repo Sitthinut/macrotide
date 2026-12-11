@@ -4,6 +4,24 @@
 import { randomUUID } from "node:crypto";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The day's rate a connector call is filled with: 34.5 for USD, 37 for EUR, 43 for
+// GBP; any other currency reads as "no rate found". Synthetic. Each lookup is
+// logged as the list of currencies it asked for.
+const fxLookups = vi.hoisted(() => [] as string[][]);
+vi.mock("@/lib/market/fx", async (orig) => ({
+  ...(await orig<typeof import("@/lib/market/fx")>()),
+  fxRatesOn: async (pairs: { currency: string; date: string }[]) => {
+    fxLookups.push([...new Set(pairs.map((p) => p.currency))]);
+    const rates: Record<string, number> = { USD: 34.5, EUR: 37, GBP: 43 };
+    return new Map(
+      pairs
+        .filter((p) => rates[p.currency])
+        .map((p) => [`${p.currency} ${p.date}`, rates[p.currency]]),
+    );
+  },
+}));
+
 import { POST } from "@/app/mcp/route";
 import { auth } from "@/lib/auth";
 import { mcpResource } from "@/lib/auth/base-url";
@@ -372,6 +390,9 @@ describe("recording a cash account", () => {
       .onConflictDoNothing()
       .run();
   });
+  beforeEach(() => {
+    fxLookups.length = 0;
+  });
   const usdBalance = {
     tradeDate: "2026-11-02",
     kind: "cash_balance",
@@ -395,7 +416,9 @@ describe("recording a cash account", () => {
     const bucket = `bucket-${alice}`;
     const [row] = asUser(alice, () => listTransactionsByBucket(bucket));
     expect(row).toMatchObject({ ticker: LISTED, quoteSource: "cash", tradeCurrency: "USD" });
+    // A rate the call gave is kept as given; nothing is filled in.
     expect(row.fxToThb).toBe(34);
+    expect(data(res).filledRates).toBeUndefined();
     const [held] = asUser(alice, () => listHoldings(bucket));
     expect(held).toMatchObject({ ticker: LISTED, quoteSource: "cash", assetClass: "cash" });
     expect(held.englishName).not.toContain("Leveraged");
@@ -417,11 +440,58 @@ describe("recording a cash account", () => {
     await client.close();
   });
 
-  it("refuses a foreign cash event without its rate or its native amount", async () => {
+  it("fills in the day's rate, and a cash row's baht figure, when the row gives none", async () => {
     const client = await connect(await accessToken(alice, READ_WRITE));
-    const { fxToThb: _rate, ...noRate } = usdBalance;
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: {
+        portfolio: "Alice",
+        transactions: [
+          {
+            tradeDate: "2026-11-02",
+            kind: "cash_balance",
+            ticker: "Example USD account",
+            tradeCurrency: "USD",
+            units: 1000,
+            amount: 0,
+          },
+          {
+            tradeDate: "2026-11-02",
+            kind: "deposit",
+            ticker: "Example USD account",
+            tradeCurrency: "USD",
+            units: 200,
+            amount: 0,
+          },
+          // A trade keeps the baht amount it gave; only its rate is filled.
+          {
+            tradeDate: "2026-11-02",
+            kind: "buy",
+            ticker: "EXAMPLE-US-ETF",
+            tradeCurrency: "USD",
+            units: 2,
+            amount: 7000,
+          },
+        ],
+      },
+    });
+    expect(res.isError, text(res)).toBeFalsy();
+    expect(text(res)).toContain("USD on 2026-11-02: ฿34.5");
+    expect(data(res).filledRates).toEqual([{ currency: "USD", date: "2026-11-02", rate: 34.5 }]);
+    const rows = asUser(alice, () => listTransactionsByBucket(`bucket-${alice}`));
+    const byKind = new Map(rows.map((r) => [r.kind, r]));
+    expect(byKind.get("cash_balance")).toMatchObject({ fxToThb: 34.5, value: 34_500, units: 1000 });
+    expect(byKind.get("deposit")).toMatchObject({ fxToThb: 34.5, amount: -6900, units: 200 });
+    expect(byKind.get("buy")).toMatchObject({ fxToThb: 34.5, amount: -7000 });
+    await client.close();
+  });
+
+  it("refuses a foreign cash event when no rate is found or its native amount is missing", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const { fxToThb: _rate, ...noRate } = { ...usdBalance, tradeCurrency: "XAF" };
+    const { fxToThb: _r, ...notACode } = { ...usdBalance, tradeCurrency: "NOTACODE" };
     const { units: _units, ...noUnits } = usdBalance;
-    for (const row of [noRate, noUnits]) {
+    for (const row of [noRate, notACode, noUnits]) {
       const res = await client.callTool({
         name: "record_transactions",
         arguments: {
@@ -430,8 +500,123 @@ describe("recording a cash account", () => {
         },
       });
       expect(res.isError).toBe(true);
+      if (row === noRate) expect(text(res)).toContain("XAF on 2026-11-02");
     }
+    // Only a currency the free rate source publishes is looked up.
+    expect(fxLookups.flat()).not.toContain("NOTACODE");
+    expect(fxLookups.flat()).not.toContain("XAF");
     expect(asUser(alice, () => listTransactionsByBucket(`bucket-${alice}`))).toHaveLength(0);
+    await client.close();
+  });
+
+  it("fills the baht figure from a rate the call gave, for a deposit and a withdrawal", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const account = { ticker: "Example USD account", tradeCurrency: "USD", fxToThb: 34, amount: 0 };
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: {
+        portfolio: "Alice",
+        transactions: [
+          { ...account, tradeDate: "2026-11-02", kind: "deposit", units: 1000 },
+          { ...account, tradeDate: "2026-11-09", kind: "withdraw", units: 200 },
+        ],
+      },
+    });
+    expect(res.isError, text(res)).toBeFalsy();
+    expect(fxLookups).toHaveLength(0);
+    expect(data(res).filledRates).toBeUndefined();
+    const rows = asUser(alice, () => listTransactionsByBucket(`bucket-${alice}`));
+    const byKind = new Map(rows.map((r) => [r.kind, r]));
+    // The deposit is new money in, the withdrawal money out: never 0, so neither
+    // reads as a gain or a loss.
+    expect(byKind.get("deposit")).toMatchObject({ fxToThb: 34, units: 1000, amount: -34_000 });
+    expect(byKind.get("withdraw")).toMatchObject({ fxToThb: 34, units: 200, amount: 6800 });
+    await client.close();
+  });
+
+  it("keeps a deposit's or withdrawal's stated baht figure, and refuses a negative one", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const account = { ticker: "Example USD account", tradeCurrency: "USD", fxToThb: 34 };
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: {
+        portfolio: "Alice",
+        transactions: [
+          // The baht actually paid, spread included: not units × rate.
+          { ...account, tradeDate: "2026-11-02", kind: "deposit", units: 1000, amount: 34_500 },
+          { ...account, tradeDate: "2026-11-09", kind: "withdraw", units: 200, amount: 6700 },
+        ],
+      },
+    });
+    expect(res.isError, text(res)).toBeFalsy();
+    const rows = asUser(alice, () => listTransactionsByBucket(`bucket-${alice}`));
+    const byKind = new Map(rows.map((r) => [r.kind, r]));
+    expect(byKind.get("deposit")).toMatchObject({ units: 1000, amount: -34_500 });
+    expect(byKind.get("withdraw")).toMatchObject({ units: 200, amount: 6700 });
+
+    // A signed amount never reaches the builder: amounts are magnitudes.
+    const negative = await client.callTool({
+      name: "record_transactions",
+      arguments: {
+        portfolio: "Alice",
+        transactions: [
+          { ...account, tradeDate: "2026-11-16", kind: "deposit", units: 1000, amount: -34_500 },
+        ],
+      },
+    });
+    expect(negative.isError).toBe(true);
+    expect(asUser(alice, () => listTransactionsByBucket(`bucket-${alice}`))).toHaveLength(2);
+    await client.close();
+  });
+
+  it("looks up at most three currencies a call, in one lookup", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const row = (tradeCurrency: string) => ({
+      tradeDate: "2026-11-02",
+      kind: "deposit",
+      ticker: `Example ${tradeCurrency} account`,
+      tradeCurrency,
+      units: 100,
+      amount: 0,
+    });
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: {
+        portfolio: "Alice",
+        transactions: ["USD", "EUR", "GBP", "JPY"].map(row),
+      },
+    });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("JPY on 2026-11-02");
+    expect(fxLookups).toEqual([["USD", "EUR", "GBP"]]);
+    expect(asUser(alice, () => listTransactionsByBucket(`bucket-${alice}`))).toHaveLength(0);
+    await client.close();
+  });
+
+  it("doesn't look a rate up for a call the write checks refuse", async () => {
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const call = {
+      name: "record_transactions",
+      arguments: {
+        portfolio: "Alice",
+        transactions: [
+          {
+            tradeDate: "2026-11-02",
+            kind: "deposit",
+            ticker: "Example USD account",
+            tradeCurrency: "USD",
+            units: 100,
+            amount: 0,
+          },
+        ],
+      },
+    };
+    expect((await client.callTool(call)).isError).toBeFalsy();
+    expect(fxLookups).toHaveLength(1);
+    // The same call again is a retry: refused before any lookup.
+    const again = await client.callTool(call);
+    expect(text(again)).toContain("Already done");
+    expect(fxLookups).toHaveLength(1);
     await client.close();
   });
 
