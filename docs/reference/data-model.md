@@ -86,7 +86,7 @@ class gets its own row in **`fund_share_classes`**:
 | `investor_type` | `retail` \| `restricted` \| `institutional` \| `insurance` \| NULL. Browse hides `institutional`/`insurance` classes (uninvestable directly), keeps `retail`/NULL, and down-ranks `restricted` (provident/private/special-group — investable in principle, not sold to the public); the fund tools leave all three out; search keeps `institutional`/`insurance` too but demotes them (surface only on a strong/exact match) |
 | `tax_incentive_type` | Per-class wrapper: `SSF` \| `SSFX` \| `RMF` \| `ThaiESG` \| `ThaiESGX` \| NULL. The SEC leaves its label blank for many funds (every RMF), so reads fall back to the wrapper named in the fund's official Thai name (`taxWrapperOf`) |
 | `isin_code` | Per-class ISIN |
-| `current_ter` | Per-class total expense ratio %, derived from `fund_fees` (NULL when unpublished) |
+| `current_ter` | Per-class total expense ratio %, derived from `fund_fees`: the rate charged, else the ceiling. The SEC's 0 means "no figure", so it never counts (NULL when neither is published) |
 
 The **PK is composite `(proj_id, class_name)`** because `class_name` `"main"` is
 not unique across funds. The **`ticker` carries the `UNIQUE` index** and is the
@@ -131,12 +131,12 @@ handover that may already be the new fund's are dropped: those dated after the o
 fund's cancellation, or from the new fund's inception when that is later than the
 old fund's own (an older claimant or a re-registration keeping its inception date
 gives no such cut-off). The next read refetches the old fund's history in full by
-`proj_id`. If no row survives, the moved quote goes too. The live code is always
-fetched as the fund that owns it here (`primeFromClassTable` in
-`lib/market/cache.ts`), since the SEC's lookup by code can answer with the closed
-fund. Until it has a NAV, such a holding is valued at its last recorded
+`proj_id`. If no row survives, the moved quote goes too. Until it has a NAV, such a holding is valued at its last recorded
 price, then its average cost (listed in the analytics' `estimatedPrices`); with
-neither it counts as unpriced, like any other holding.
+neither it counts as unpriced, like any other holding. The live code is always
+fetched as the fund that owns it in this table (`primeFromClassTable` in
+`lib/market/cache.ts`), since the SEC's lookup by code can answer with the closed
+fund.
 
 Rows are populated by the same SEC general-info/profiles enumeration that builds
 the catalog, de-duped per class — **no extra API calls**. Queries live in

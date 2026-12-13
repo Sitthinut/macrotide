@@ -89,8 +89,10 @@ export async function refreshShareClasses(
     .all();
   const terByClass = new Map<string, number>();
   for (const f of feeRows) {
-    const ter = f.rate ?? f.ceiling;
-    if (ter != null) terByClass.set(`${f.projId}:${f.className}`, ter);
+    // The SEC reports 0 for a fee it has no figure for, never for a free fund (see
+    // `upsertFundFees`, which derives the parent's fee the same way).
+    const ter = f.rate || f.ceiling;
+    if (ter) terByClass.set(`${f.projId}:${f.className}`, ter);
   }
 
   const parents = new Map(

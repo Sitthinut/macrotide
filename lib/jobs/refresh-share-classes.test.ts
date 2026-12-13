@@ -14,7 +14,7 @@ vi.mock("../market/providers/sec-thailand", async (orig) => ({
 import { eq } from "drizzle-orm";
 import { makeTestDbContext } from "@/tests/db-helpers";
 import { type DbContext, runWithDbContext } from "../db/context";
-import { fundCatalog, fundQuotes, fundShareClasses, navHistory } from "../db/schema";
+import { fundCatalog, fundFees, fundQuotes, fundShareClasses, navHistory } from "../db/schema";
 import { quoteCacheKey, retiredClassTicker } from "../market/sources";
 import { refreshShareClasses } from "./refresh-share-classes";
 
@@ -196,5 +196,30 @@ describe("a code that several funds claim", () => {
     await refresh([CLOSED, profile("P-ACTIVE", "RENAMED")]);
     expect(ownerOf("REUSED")).toBe("P-CLOSED");
     expect(ownerOf("RENAMED")).toBe("P-ACTIVE");
+  });
+});
+
+describe("a class's current fee", () => {
+  it.each([
+    { name: "the rate charged", actualRatePct: 0.8, rateCeilingPct: 1.5, expected: 0.8 },
+    { name: "the ceiling without a rate", actualRatePct: null, rateCeilingPct: 1.5, expected: 1.5 },
+    { name: "the ceiling for a rate of 0", actualRatePct: 0, rateCeilingPct: 1.5, expected: 1.5 },
+    { name: "nothing when both are 0", actualRatePct: 0, rateCeilingPct: 0, expected: null },
+  ])("is $name", async ({ actualRatePct, rateCeilingPct, expected }) => {
+    seedFund("P-FEE", "FEE-FUND");
+    ctx.marketDb
+      .insert(fundFees)
+      .values({
+        projId: "P-FEE",
+        fundClassName: "main",
+        feeType: "total_expense",
+        feeTypeRaw: "Total Fee and Expense",
+        periodStart: "2026-01-01",
+        actualRatePct,
+        rateCeilingPct,
+      })
+      .run();
+    await refresh([profile("P-FEE", "FEE-FUND")]);
+    expect(ctx.marketDb.select().from(fundShareClasses).get()?.currentTer).toBe(expected);
   });
 });
