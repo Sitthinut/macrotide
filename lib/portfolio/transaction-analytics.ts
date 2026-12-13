@@ -5,7 +5,7 @@ import { foldableEvents } from "@/lib/db/queries/resolve-derived-units";
 import type { Transaction } from "@/lib/db/queries/transactions";
 import { inferHoldingCurrency } from "@/lib/market/currency";
 import { buildFxConverter } from "@/lib/market/fx";
-import { parseRetiredClassTicker, quoteCacheKey } from "@/lib/market/sources";
+import { parseRetiredClassTicker, quoteCacheKey, tickerKey } from "@/lib/market/sources";
 import { type ContributionSummary, summarizeContributions } from "./contributions";
 import { type EstimatedPrice, isLaterRecordedPrice, retiredFallbackPrice } from "./estimated-price";
 import {
@@ -104,16 +104,37 @@ function latestMarketPriceByTicker(rows: readonly Transaction[]): Map<string, nu
 }
 
 export async function computeTransactionAnalytics(
-  rows: readonly Transaction[],
+  ledger: readonly Transaction[],
   opts: AnalyticsOptions,
 ): Promise<TransactionAnalytics> {
+  // Where each held ticker's NAV is cached (a renamed fund's current code, or a
+  // retired class's anchor-scoped ticker after a different fund took its code).
+  const navTickers = navTickersForBuckets(ledger.map((r) => r.bucketId));
+  // Positions fold by ticker across portfolios, so two funds that carried the same
+  // code would merge. Fold a holding priced elsewhere than its code under both, and
+  // give it its code back (`codeOf`) in the result.
+  const codes = new Map<string, string>();
+  const navTickerOf = new Map<string, string>();
+  const underOwnFund = (r: Transaction): Transaction => {
+    const nav = navTickers.get(navTickerKey(r.bucketId, r.ticker));
+    if (!nav) return r;
+    const ticker = `${tickerKey(r.ticker)} ${nav}`;
+    codes.set(ticker, r.ticker);
+    navTickerOf.set(ticker, nav);
+    return { ...r, ticker };
+  };
+  const rows = ledger.map(underOwnFund);
+  const codeOf = <T extends { ticker: string }>(x: T): T => ({
+    ...x,
+    ticker: codes.get(x.ticker) ?? x.ticker,
+  });
   const method = opts.method ?? "average";
   // Facts-only ledger: derive the missing unit count (value-only Balances +
   // amount-only trades) from NAV(date) at read, so realized gains / IRR /
   // value-over-time always reflect the latest NAV — never a unit count frozen at
   // save (ADR 0004). An anchor still unpriceable is dropped (not folded as zero) so
   // it can't wipe a position — foldableEvents matches the holdings projection.
-  const txns = foldableEvents(rows).map(toLedgerTxn);
+  const txns = foldableEvents(ledger).map(underOwnFund).map(toLedgerTxn);
   const countUninvestedCash = opts.countUninvestedCash ?? true;
   const reservedTickers = opts.reservedTickers;
 
@@ -158,14 +179,6 @@ export async function computeTransactionAnalytics(
     marketValue = 0;
     ({ irr, irrUnavailable } = solveIrr(txns, null, opts.asOf, cashFlows));
   } else {
-    // Where each held ticker's NAV is cached (a renamed fund's current code, or a
-    // retired class's anchor-scoped ticker after a different fund took its code).
-    const navTickers = navTickersForBuckets(rows.map((r) => r.bucketId));
-    const navTickerOf = new Map<string, string>();
-    for (const r of rows) {
-      const nav = navTickers.get(navTickerKey(r.bucketId, r.ticker));
-      if (nav && !navTickerOf.has(r.ticker)) navTickerOf.set(r.ticker, nav);
-    }
     const navKeyOf = (source: string, ticker: string) =>
       quoteCacheKey(source, navTickerOf.get(ticker) ?? ticker);
     const cacheKeys = held.map((p) => navKeyOf(sourceByTicker.get(p.ticker) ?? "market", p.ticker));
@@ -247,11 +260,11 @@ export async function computeTransactionAnalytics(
 
   return {
     method,
-    realized: lots.realized,
+    realized: lots.realized.map(codeOf),
     realizedTotal: lots.realizedTotal,
     incomeTotal: lots.incomeTotal,
     expenseTotal: lots.expenseTotal,
-    positions: lots.positions,
+    positions: lots.positions.map(codeOf),
     basisTimeline: lots.basisTimeline,
     contributions,
     costBasisTotal,
@@ -259,7 +272,7 @@ export async function computeTransactionAnalytics(
     irr,
     irrUnavailable,
     missingFx,
-    estimatedPrices,
+    estimatedPrices: estimatedPrices.map(codeOf),
   };
 }
 

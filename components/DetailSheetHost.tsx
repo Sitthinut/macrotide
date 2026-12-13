@@ -43,6 +43,7 @@ export function DetailSheetHost({ onEditHolding, onOpenPosition }: DetailSheetHo
         asContent
         hosted
         projId={top.id}
+        code={top.code}
         onBack={back}
         onOpenSymbol={(symbol) => push({ kind: "us", symbol })}
         onClose={clear}

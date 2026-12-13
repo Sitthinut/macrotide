@@ -1357,7 +1357,10 @@ export function navTickerFor(input: {
       .from(fundShareClasses)
       .where(and(eq(fundShareClasses.projId, projId), eq(fundShareClasses.className, className)))
       .get();
-    if (retired && retired.ticker === null) return retiredClassTicker(projId, className);
+    // No class row at all: a market database rebuilt after the handover only ever saw
+    // the other fund under the code.
+    if (retired ? retired.ticker === null : claimedByOtherFund(input.ticker, projId))
+      return retiredClassTicker(projId, className);
   }
   if (thai && projId && !className) {
     // A fund-only anchor (no class recorded) whose code now belongs to a different

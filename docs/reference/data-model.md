@@ -104,7 +104,14 @@ previous holder is still there; when a new class claims its code, that row is
 **retired** — `ticker` set to NULL — instead of being removed, keeping it valid as
 a holdings anchor. NULL is why the column is nullable and why the `UNIQUE` index
 still holds (SQLite permits many NULLs). Every read filters retired rows out, so
-they are not listable, searchable, or priceable. A **cross-fund** handover also
+they are not listable, searchable, or priceable. The SEC lists closed funds
+forever, so a reused code reaches the refresh once per fund that ever had it. An
+**active fund always wins it over a closed one**, in whatever order they arrive;
+between two active or two closed funds it stays with the current owner, and with
+no owner it goes to the latest registered (then the highest `proj_id`). A run whose
+feed misses the owner's fund leaves the code with it, unless the owner is closed and
+the claimant active. A
+**cross-fund** handover also
 moves the cached NAV under that code to the retired class's own anchor-scoped
 ticker (`@<proj_id>/<class_name>`, `retiredClassTicker`), so the new fund starts
 a clean series under the code and never inherits the previous fund's price
@@ -120,11 +127,14 @@ series and the quote refresh); the Thai SEC provider fetches that ticker by
 series is fetched once in full (whatever range is asked; an empty answer counts
 as that one attempt) and then served from the cache; the NAV pre-warm counts a
 retired class it can't fetch separately, not as a failure. Rows moved at a
-handover that may already be the new fund's (dated from the new fund's
-inception, or after the old fund's cancellation) are dropped, but never from a
-date at or before the old series' first row or the old fund's own inception (an
-older claimant or a re-registration keeping its inception date drops nothing),
-and the next read refetches the old fund's history in full by `proj_id`. Until it has a NAV, such a holding is valued at its last recorded
+handover that may already be the new fund's are dropped: those dated after the old
+fund's cancellation, or from the new fund's inception when that is later than the
+old fund's own (an older claimant or a re-registration keeping its inception date
+gives no such cut-off). The next read refetches the old fund's history in full by
+`proj_id`. If no row survives, the moved quote goes too. The live code is always
+fetched as the fund that owns it here (`primeFromClassTable` in
+`lib/market/cache.ts`), since the SEC's lookup by code can answer with the closed
+fund. Until it has a NAV, such a holding is valued at its last recorded
 price, then its average cost (listed in the analytics' `estimatedPrices`); with
 neither it counts as unpriced, like any other holding.
 

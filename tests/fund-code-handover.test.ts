@@ -6,7 +6,28 @@ vi.mock("@/lib/market/fx", async (orig) => ({
   ...(await orig<typeof import("@/lib/market/fx")>()),
   buildFxConverter: async () => ({ rateOn: () => 1, missing: new Set<string>() }),
 }));
+// The SEC, made up: the profile feed the class refresh reads, and the HTTP answers
+// the NAV fetch gets. Both list the closed fund first.
+vi.mock("@/lib/market/providers/sec-thailand", async (orig) => ({
+  ...(await orig<typeof import("@/lib/market/providers/sec-thailand")>()),
+  enumerateShareClasses: async () => h.feed,
+}));
+vi.mock("@/lib/market/providers/http", () => ({
+  providerFetch: async (url: string) => {
+    const u = new URL(url);
+    const items = u.pathname.endsWith("/daily-info/nav")
+      ? (h.secNav[u.searchParams.get("proj_id") ?? ""] ?? [])
+      : u.searchParams.has("project_info")
+        ? h.feed
+        : [];
+    return new Response(JSON.stringify({ items }), { status: 200 });
+  },
+}));
 
+// The routes run in the test's own database.
+vi.mock("@/lib/api/with-db", () => ({ withDb: (fn: () => unknown) => fn() }));
+
+import { GET as getFundSeries } from "@/app/api/funds/[projId]/series/route";
 import { runWithDbContext } from "@/lib/db/context";
 import { createBucket, getBucket } from "@/lib/db/queries/buckets";
 import { navTickerFor, resolveCatalogSymbol } from "@/lib/db/queries/funds";
@@ -23,8 +44,12 @@ import {
   holdings as holdingsTable,
   navHistory,
 } from "@/lib/db/schema";
-import { quoteCacheKey, retiredClassTicker } from "@/lib/market/sources";
+import { refreshShareClasses } from "@/lib/jobs/refresh-share-classes";
+import { getCachedSeries } from "@/lib/market/cache";
+import { __resetSecThailandCache } from "@/lib/market/providers/sec-thailand";
+import { fundLookupId, quoteCacheKey, retiredClassTicker } from "@/lib/market/sources";
 import { adaptPortfolios } from "@/lib/portfolio/adapter";
+import { sumPositions } from "@/lib/portfolio/lots";
 import { computeTransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
 import { makeTestDbContext } from "@/tests/db-helpers";
 
@@ -34,7 +59,11 @@ import { makeTestDbContext } from "@/tests/db-helpers";
 // old holding's fund: the old holding keeps its own last known NAV, and a new
 // holding under the code prices at the new fund. Synthetic codes only.
 
-const h = vi.hoisted(() => ({ ctx: null as ReturnType<typeof makeTestDbContext> | null }));
+const h = vi.hoisted(() => ({
+  ctx: null as ReturnType<typeof makeTestDbContext> | null,
+  feed: [] as Array<{ proj_id: string; proj_abbr_name: string; fund_class_name: string }>,
+  secNav: {} as Record<string, Array<{ nav_date: string; last_val: number }>>,
+}));
 function ctx() {
   if (!h.ctx) throw new Error("no ctx");
   return h.ctx;
@@ -136,6 +165,8 @@ function buyMore(ticker: string) {
 
 beforeEach(() => {
   h.ctx = makeTestDbContext();
+  h.feed = [];
+  h.secNav = {};
   run(() => createBucket(BUCKET));
 });
 
@@ -855,5 +886,169 @@ describe("a moved series that already holds the new fund's prices", () => {
     seedMixed({});
     expect(navRows()).toHaveLength(3);
     expect(quote()).toMatchObject({ nav: 10, deepestRange: null });
+  });
+
+  it("keeps nothing when every cached row dates from after the old fund's cancellation", () => {
+    // The whole series was fetched as the new fund: none of it is the old fund's.
+    seedMixed({ retiredCancel: "2026-02-15", claimantInit: "2026-02-16" });
+    expect(navRows()).toEqual([]);
+    expect(quote()).toBeUndefined();
+  });
+
+  it("keeps nothing when every cached row dates from after a later fund's inception", () => {
+    seedMixed({ retiredInit: "2015-01-01", claimantInit: "2020-01-01" });
+    expect(navRows()).toEqual([]);
+    expect(quote()).toBeUndefined();
+  });
+});
+
+describe("the class refresh hands a closed fund's code to the active fund", () => {
+  const CODE = "REUSED";
+  const retired = retiredClassTicker("P-CLOSED", "main");
+  const navUnder = (ticker: string) =>
+    run(() =>
+      ctx()
+        .marketDb.select()
+        .from(navHistory)
+        .where(eq(navHistory.ticker, quoteCacheKey("thai_mutual_fund", ticker)))
+        .orderBy(navHistory.date)
+        .all()
+        .map((r) => r.nav),
+    );
+  const refresh = () => runWithDbContext(ctx(), () => refreshShareClasses());
+
+  beforeEach(() => {
+    vi.stubEnv("SEC_API_KEY", "test");
+    __resetSecThailandCache();
+    const day = (daysAgo: number) =>
+      new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
+    h.secNav = {
+      "P-CLOSED": [
+        { nav_date: day(60), last_val: 11 },
+        { nav_date: day(50), last_val: 12 },
+      ],
+      "P-ACTIVE": [
+        { nav_date: day(5), last_val: 49 },
+        { nav_date: day(4), last_val: 50 },
+      ],
+    };
+    run(() => {
+      seedCatalog("P-CLOSED", CODE, "Closed Fund", "inactive");
+      ctx()
+        .marketDb.update(fundCatalog)
+        .set({ cancelDate: day(45) })
+        .run();
+    });
+  });
+  const profile = (proj_id: string) => ({
+    proj_id,
+    proj_abbr_name: CODE,
+    fund_class_name: "main",
+  });
+
+  /** A holding of the closed fund from before the active fund takes the code. */
+  async function holdClosedThenHandOver() {
+    h.feed = [profile("P-CLOSED")];
+    await refresh();
+    run(() => hold(CODE, "b1", 10));
+    await runWithDbContext(ctx(), () => getCachedSeries("thai_mutual_fund", CODE, "max"));
+    run(() => seedCatalog("P-ACTIVE", CODE, "Active Fund"));
+    h.feed = [profile("P-CLOSED"), profile("P-ACTIVE")];
+    await refresh();
+  }
+
+  it("never reprices the old holding or mixes the two price histories", async () => {
+    await holdClosedThenHandOver();
+    run(() => {
+      createBucket({ ...BUCKET, id: "b2", name: "New" });
+      hold(CODE, "b2");
+    });
+    // The SEC answers a lookup by code with the closed fund first, and the app may
+    // have looked the code up before the handover: the class table decides instead.
+    for (const t of [CODE, retired])
+      await runWithDbContext(ctx(), () => getCachedSeries("thai_mutual_fund", t, "max"));
+
+    expect(run(() => heldRowIn("b1")?.catalogProjId)).toBe("P-CLOSED");
+    expect(run(() => heldRowIn("b2")?.catalogProjId)).toBe("P-ACTIVE");
+    expect(navUnder(CODE)).toEqual([49, 50]);
+    expect(navUnder(retired)).toEqual([11, 12]);
+    const old = await valuations("b1");
+    expect([old.holdingValue, old.marketValue]).toEqual([120, 120]);
+    const fresh = await valuations("b2");
+    expect([fresh.holdingValue, fresh.marketValue]).toEqual([500, 500]);
+
+    // Another refresh leaves both where they are.
+    await refresh();
+    expect((await valuations("b1")).holdingValue).toBe(120);
+    expect((await valuations("b2")).holdingValue).toBe(500);
+  });
+
+  it("values both funds at their own price when one person holds each in its own portfolio", async () => {
+    await holdClosedThenHandOver();
+    run(() => {
+      createBucket({ ...BUCKET, id: "b2", name: "New" });
+      hold(CODE, "b2", 40);
+    });
+    await runWithDbContext(ctx(), () => getCachedSeries("thai_mutual_fund", CODE, "max"));
+    const all = await runWithDbContext(ctx(), () =>
+      computeTransactionAnalytics(
+        run(() => [...listTransactionsByBucket("b1"), ...listTransactionsByBucket("b2")]),
+        { asOf: "2026-07-01" },
+      ),
+    );
+    expect(all.marketValue).toBe(620); // 10 × 12 + 10 × 50
+    expect(all.positions.map((p) => p.ticker)).toEqual([CODE, CODE]);
+    expect(all.positions.map((p) => p.costBasis).sort()).toEqual([100, 400]);
+    expect(sumPositions(all.positions)).toMatchObject({ units: 20, costBasis: 500, avgCost: 25 });
+  });
+
+  it("keeps a renamed fund apart from the fund that took its old code in the total", async () => {
+    run(() => {
+      seedCatalog("P-RENAMED", CODE, "Renamed Fund");
+      upsertShareClasses([{ projId: "P-RENAMED", className: "main", ticker: CODE }]);
+      hold(CODE, "b1", 10);
+      upsertShareClasses([{ projId: "P-RENAMED", className: "main", ticker: "NEW-CODE" }]);
+      cacheNav("NEW-CODE", 12);
+      seedCatalog("P-TAKER", CODE, "Taking Fund");
+      upsertShareClasses([{ projId: "P-TAKER", className: "main", ticker: CODE }]);
+      cacheNav(CODE, 50);
+      createBucket({ ...BUCKET, id: "b2", name: "New" });
+      hold(CODE, "b2", 40);
+    });
+    const rows = run(() => [...listTransactionsByBucket("b1"), ...listTransactionsByBucket("b2")]);
+    const all = await runWithDbContext(ctx(), () =>
+      computeTransactionAnalytics(rows, { asOf: "2026-07-01" }),
+    );
+    expect(all.marketValue).toBe(620);
+    expect(all.positions.map((p) => p.ticker)).toEqual([CODE, CODE]);
+  });
+
+  it("opens the old holding's detail on the closed fund, chart included", async () => {
+    await holdClosedThenHandOver();
+    run(() => cacheNav(CODE, 50));
+    const held = run(() => listHoldings("b1")[0]);
+    expect(fundLookupId(held)).toBe("P-CLOSED");
+    expect(fundLookupId({ ticker: CODE })).toBe(CODE);
+    const res = await runWithDbContext(ctx(), () =>
+      getFundSeries(new Request("http://x/series?range=max"), {
+        params: Promise.resolve({ projId: fundLookupId(held) }),
+      }),
+    );
+    const { series } = (await res.json()) as { series: Array<{ v: number }> };
+    expect(series.map((p) => p.v)).toEqual([11, 12]);
+  });
+
+  it("keeps the old holding off the new fund's price when the closed fund has no class row", async () => {
+    await holdClosedThenHandOver();
+    // A market database rebuilt from scratch only ever sees the active fund take the code.
+    ctx().marketDb.delete(fundShareClasses).run();
+    ctx().marketDb.delete(navHistory).run();
+    ctx().marketDb.delete(fundQuotes).run();
+    await refresh();
+    run(() => cacheNav(CODE, 50));
+
+    expect(run(() => listHoldings("b1")[0].navTicker)).toBe(retired);
+    const v = await valuations("b1");
+    expect([v.holdingValue, v.marketValue]).toEqual([100, 100]); // its cost, not 500
   });
 });

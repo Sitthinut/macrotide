@@ -7,10 +7,10 @@
 // Run after `refreshFundCatalog` (it FK-references `fund_catalog`); classes whose
 // parent isn't in the catalog yet are skipped.
 
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import { getMarketDb } from "../db/context";
 import { type ShareClassInsert, upsertShareClasses } from "../db/queries/share-classes";
-import { fundCatalog, fundDividendPolicy, fundFees } from "../db/schema";
+import { fundCatalog, fundDividendPolicy, fundFees, fundShareClasses } from "../db/schema";
 import {
   classifyDistribution,
   classifyInvestorType,
@@ -18,7 +18,7 @@ import {
   distributionFromDividendPolicy,
 } from "../market/fund-classify";
 import { TER_FEE_TYPE } from "../market/fund-fees";
-import { enumerateShareClasses } from "../market/providers/sec-thailand";
+import { enumerateShareClasses, type SecFundProfile } from "../market/providers/sec-thailand";
 
 export interface RefreshShareClassesResult {
   classesSeen: number;
@@ -40,6 +40,34 @@ export function deriveTicker(
   const ticker = (isMain ? (abbr ?? "").trim() : cls).trim();
   return ticker || null;
 }
+
+interface CodeClaim {
+  profile: SecFundProfile;
+  className: string;
+  active: boolean;
+  /** Already owns the code in `fund_share_classes`. */
+  holder: boolean;
+  /** Registration date, else inception ("" when neither is published). */
+  since: string;
+}
+
+/**
+ * Order the SEC profiles claiming one code, the one that keeps it first. The SEC
+ * lists closed funds forever, so a code reused by a new registration arrives once
+ * per fund, in no promised order. An active fund wins over a closed one. Otherwise
+ * the current owner keeps it, so a code never moves without a reason; with no owner,
+ * the latest registered fund has it, then the highest project id.
+ */
+function compareClaims(a: CodeClaim, b: CodeClaim): number {
+  return (
+    Number(b.active) - Number(a.active) ||
+    Number(b.holder) - Number(a.holder) ||
+    compareDesc(a.since, b.since) ||
+    compareDesc(a.profile.proj_id, b.profile.proj_id) ||
+    compareDesc(a.className, b.className)
+  );
+}
+const compareDesc = (a: string, b: string) => (a === b ? 0 : a < b ? 1 : -1);
 
 export async function refreshShareClasses(
   opts: { limit?: number } = {},
@@ -65,12 +93,29 @@ export async function refreshShareClasses(
     if (ter != null) terByClass.set(`${f.projId}:${f.className}`, ter);
   }
 
-  const knownParents = new Set(
+  const parents = new Map(
     db
-      .select({ id: fundCatalog.projId })
+      .select({
+        id: fundCatalog.projId,
+        status: fundCatalog.status,
+        regisDate: fundCatalog.regisDate,
+        initDate: fundCatalog.initDate,
+      })
       .from(fundCatalog)
       .all()
-      .map((r) => r.id),
+      .map((r) => [r.id, r]),
+  );
+  const holders = new Map(
+    db
+      .select({
+        ticker: fundShareClasses.ticker,
+        projId: fundShareClasses.projId,
+        className: fundShareClasses.className,
+      })
+      .from(fundShareClasses)
+      .where(isNotNull(fundShareClasses.ticker))
+      .all()
+      .map((r) => [r.ticker, r]),
   );
 
   // Formal factsheet dividend-policy codes per (projId, className) — landed by
@@ -89,27 +134,55 @@ export async function refreshShareClasses(
       .map((r) => [`${r.projId}:${r.className}`, r.code as string]),
   );
 
-  const rows: ShareClassInsert[] = [];
-  const seenTickers = new Set<string>();
+  const claims = new Map<string, CodeClaim[]>();
+  const listedFunds = new Set<string>();
+  const listedClasses = new Set<string>();
   let skippedNoParent = 0;
   let skippedNoTicker = 0;
 
-  for (const p of profiles) {
-    const ticker = deriveTicker(p.proj_abbr_name, p.fund_class_name);
+  for (const profile of profiles) {
+    const ticker = deriveTicker(profile.proj_abbr_name, profile.fund_class_name);
     if (!ticker) {
       skippedNoTicker++;
       continue;
     }
-    if (!knownParents.has(p.proj_id)) {
+    const parent = parents.get(profile.proj_id);
+    if (!parent) {
       skippedNoParent++;
       continue;
     }
-    // `ticker` carries a UNIQUE index; drop a rare cross-fund collision rather
-    // than abort the whole upsert transaction.
-    if (seenTickers.has(ticker)) continue;
-    seenTickers.add(ticker);
+    const className = (profile.fund_class_name ?? "main").trim() || "main";
+    listedFunds.add(profile.proj_id);
+    listedClasses.add(`${profile.proj_id}:${className}`);
+    const holder = holders.get(ticker);
+    const claim: CodeClaim = {
+      profile,
+      className,
+      active: parent.status === "active",
+      holder: holder?.projId === profile.proj_id && holder.className === className,
+      since: parent.regisDate ?? parent.initDate ?? "",
+    };
+    const rivals = claims.get(ticker);
+    if (rivals) rivals.push(claim);
+    else claims.set(ticker, [claim]);
+  }
 
-    const className = (p.fund_class_name ?? "main").trim() || "main";
+  const rows: ShareClassInsert[] = [];
+  for (const [ticker, rivals] of claims) {
+    const { profile: p, className, active } = rivals.sort(compareClaims)[0];
+    // A partial enumeration (`limit`, a page the SEC didn't serve) can miss the owner
+    // of the code. Its fund keeps it when unlisted, unless it is closed and an active
+    // fund claims it; and a closed fund never takes it from an active one whose class
+    // is merely missing.
+    const holder = holders.get(ticker);
+    if (holder) {
+      const holderActive = parents.get(holder.projId)?.status === "active";
+      const missing =
+        holderActive && !active
+          ? !listedClasses.has(`${holder.projId}:${holder.className}`)
+          : holderActive === active && !listedFunds.has(holder.projId);
+      if (missing) continue;
+    }
     rows.push({
       projId: p.proj_id,
       className,

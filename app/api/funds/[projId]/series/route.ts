@@ -15,6 +15,7 @@ import { eq, or } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { withDb } from "@/lib/api/with-db";
 import { getMarketDb } from "@/lib/db/context";
+import { navTickerFor } from "@/lib/db/queries/funds";
 import { getShareClassByTicker, listShareClassesByProj } from "@/lib/db/queries/share-classes";
 import { fundCatalog } from "@/lib/db/schema";
 import { getCachedSeries } from "@/lib/market/cache";
@@ -53,7 +54,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ projId: 
         return NextResponse.json({ error: "Fund not found" }, { status: 404 });
       }
       const classes = listShareClassesByProj(fund.projId);
-      ticker = pickDefaultClass(classes, fund.abbrName)?.ticker ?? fund.abbrName ?? null;
+      // With no live class, the fund's own code, unless another fund holds it now.
+      ticker =
+        pickDefaultClass(classes, fund.abbrName)?.ticker ??
+        (fund.abbrName
+          ? navTickerFor({ ticker: fund.abbrName, catalogProjId: fund.projId })
+          : null);
     }
 
     // No resolvable ticker → no cache key; degrade to an empty series.

@@ -36,6 +36,7 @@ import {
   perfTypeLabel,
   periodSortKey,
 } from "@/lib/fund-detail-format";
+import { fundLookupId } from "@/lib/market/sources";
 import { NAV_CHART_HEIGHT, seriesReturnPct } from "@/lib/portfolio/adapter";
 import { buildHoldingDetailRows } from "@/lib/portfolio/holding-detail";
 import {
@@ -1540,7 +1541,8 @@ function FundDetailBody({
         onSelectClass={setSelectedTicker}
       />
 
-      <FundNavChartSection ticker={activeTicker} />
+      {/* A fund with no live class may have lost its code to another fund: chart it by id. */}
+      <FundNavChartSection ticker={shareClasses.length > 0 ? activeTicker : data.projId} />
 
       {!hasAnyEnrichment && (
         <div
@@ -1585,6 +1587,8 @@ export interface FundDetailSheetProps {
    * null/undefined = closed.
    */
   projId?: string | null;
+  /** The fund's code for "Ask Advisor", when `projId` is an SEC project id. */
+  code?: string;
   /**
    * The held position, when opened from the Portfolio screen. Its ticker drives
    * the catalog lookup; if no fund matches, the sheet falls back to the
@@ -1617,6 +1621,7 @@ export interface FundDetailSheetProps {
 
 export function FundDetailSheet({
   projId,
+  code,
   holding,
   onEdit,
   onHistory,
@@ -1627,9 +1632,11 @@ export function FundDetailSheet({
   onOpenSymbol,
   onClose,
 }: FundDetailSheetProps) {
-  // A holding looks up the catalog by its ticker (= abbr_name); Explore passes a
-  // proj_id directly. One of the two is set when the sheet is open.
-  const lookupId = projId ?? holding?.ticker ?? null;
+  // A holding looks up the catalog by its ticker (= abbr_name), or its own fund's id
+  // once another fund has that code; Explore passes a proj_id directly. One of the two
+  // is set when the sheet is open.
+  const lookupId = projId ?? (holding ? fundLookupId(holding) : null);
+  const askTicker = code ?? projId ?? holding?.ticker ?? null;
   const open = lookupId != null;
 
   // Hand the fund to the Advisor. Prefer the caller's handler (Explore wires a
@@ -1665,14 +1672,14 @@ export function FundDetailSheet({
         back={onBack}
         action={
           // Ask + (holding) Edit, both 28px icon-btns so they line up with the ✕.
-          lookupId ? (
+          askTicker ? (
             <>
               <button
                 type="button"
                 className="icon-btn"
                 title="Ask Advisor"
-                aria-label={`Ask Advisor about ${lookupId}`}
-                onClick={() => askAdvisor(lookupId)}
+                aria-label={`Ask Advisor about ${askTicker}`}
+                onClick={() => askAdvisor(askTicker)}
                 style={{ marginTop: -4 }}
               >
                 <Icon name="chat" size={15} />

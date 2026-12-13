@@ -21,7 +21,8 @@ import { pushBackLayer, releaseTopLayers } from "./back-stack";
  */
 export type DetailEntry =
   | { kind: "us"; symbol: string }
-  | { kind: "fund"; id: string }
+  /** `code`: the name to show for a fund opened by project id. */
+  | { kind: "fund"; id: string; code?: string }
   | { kind: "holding"; holding: Holding };
 
 export interface DetailStackApi {

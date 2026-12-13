@@ -1,10 +1,11 @@
 import "server-only";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { getMarketDb } from "@/lib/db/context";
-import { fundQuotes, navHistory } from "@/lib/db/schema";
+import { fundQuotes, fundShareClasses, navHistory } from "@/lib/db/schema";
+import { primeFundResolution, SEC_THAILAND_SOURCE } from "./providers/sec-thailand";
 import { rangeStartDate, type SeriesInterval, type SeriesRange } from "./providers/types";
 import { resolveProviderChain } from "./registry";
-import { parseRetiredClassTicker, quoteCacheKey } from "./sources";
+import { parseRetiredClassTicker, quoteCacheKey, tickerKey } from "./sources";
 
 // Cache freshness. One TTL governs each cached entry — both the daily series and
 // the latest quote derived from it — so a quote refreshes at most once a day.
@@ -140,6 +141,7 @@ export async function getCachedSeries(
     if (chain.length === 0) {
       throw new Error(`No provider matches source="${source}", ticker="${ticker}"`);
     }
+    if (source === SEC_THAILAND_SOURCE && !retired) primeFromClassTable(db, ticker);
     let lastErr: unknown;
     for (const provider of chain) {
       try {
@@ -177,6 +179,23 @@ export async function getCachedSeries(
 
   if (cachedQuote) return readCached(db, key, ticker, range, cachedQuote);
   throw new Error(`No cached data for ${key}; upstream is backing off`);
+}
+
+/**
+ * Point a Thai fund code at the fund that owns it in `fund_share_classes` before it is
+ * fetched. Closed and active funds can share a code, and the SEC's lookup by code may
+ * answer with either (or the app may remember the owner from before a handover), which
+ * would put one fund's prices under the other's code. An unlisted code is left to the
+ * SEC's own lookup.
+ */
+function primeFromClassTable(db: ReturnType<typeof getMarketDb>, ticker: string): void {
+  const owner = db
+    .select({ projId: fundShareClasses.projId, className: fundShareClasses.className })
+    .from(fundShareClasses)
+    .where(sql`upper(${fundShareClasses.ticker}) = ${tickerKey(ticker)}`)
+    .get();
+  if (owner)
+    primeFundResolution([{ ticker, projId: owner.projId, fundClassName: owner.className }]);
 }
 
 /** The upstream answered, with nothing: a provider's empty-series result. */

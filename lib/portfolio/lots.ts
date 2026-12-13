@@ -120,6 +120,16 @@ export interface PositionState {
   avgCost: number | null;
 }
 
+/** Several positions read as one; the cost is unknown as soon as one part's is. */
+export function sumPositions(positions: readonly PositionState[]): PositionState {
+  const units = positions.reduce((s, p) => s + p.units, 0);
+  const costBasis = positions.some((p) => p.costBasis === null)
+    ? null
+    : positions.reduce((s, p) => s + (p.costBasis ?? 0), 0);
+  const avgCost = costBasis !== null && units > 0 ? costBasis / units : null;
+  return { ticker: positions[0]?.ticker ?? "", units, costBasis, avgCost };
+}
+
 /** One realized CAPITAL gain — produced only by `sell` rows on cost-known positions. */
 export interface RealizedEvent {
   /** The originating sell txn's id (when present) — lets callers map a sell to its cost basis. */

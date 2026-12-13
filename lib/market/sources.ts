@@ -94,3 +94,11 @@ export function parseRetiredClassTicker(
   if (slash <= 1 || slash === t.length - 1) return null;
   return { projId: t.slice(1, slash), className: t.slice(slash + 1) };
 }
+
+/**
+ * What to look a holding's fund up by: its code, or the SEC project id once a
+ * DIFFERENT fund has taken that code, when the code would open the other fund.
+ */
+export function fundLookupId(holding: { ticker: string; navTicker?: string }): string {
+  return parseRetiredClassTicker(holding.navTicker ?? "")?.projId ?? holding.ticker;
+}

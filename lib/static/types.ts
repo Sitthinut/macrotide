@@ -35,6 +35,8 @@ export interface Holding {
   quoteSource?: string;
   /** The parent fund (SEC proj_id) a Thai holding is anchored to, when known. */
   catalogProjId?: string | null;
+  /** Set only when a different fund took this holding's code (see `fundLookupId`). */
+  navTicker?: string;
   /**
    * Instrument type for a US (`market`) holding — "etf" | "stock", overlaid from
    * the us_securities catalog. Absent for Thai funds (identified by quoteSource ===

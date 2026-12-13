@@ -20,8 +20,10 @@ import {
 } from "@/lib/fetchers/portfolio";
 import { useResource } from "@/lib/fetchers/swr";
 import { fmtPct, fmtRatioPct, fmtTHBClean, fmtTHBSigned } from "@/lib/format";
+import { fundLookupId } from "@/lib/market/sources";
 import { DetailStackProvider, useDetailStack } from "@/lib/nav/detail-stack";
 import { NAV_CHART_HEIGHT } from "@/lib/portfolio/adapter";
+import { sumPositions } from "@/lib/portfolio/lots";
 import type { TransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
 import { usePrivacy } from "@/lib/stores/privacy";
 
@@ -79,7 +81,9 @@ function PositionScreenInner({ ticker, onBack, onRecord }: PositionScreenProps) 
     (e) => e.scope === "account" && (e.ticker ?? "").toUpperCase() === ticker.toUpperCase(),
   );
   const cashReserved = cashMark?.role === "reserved";
-  const pos = a?.positions.find((p) => p.ticker === ticker) ?? a?.positions[0];
+  // Two entries when two funds held under one code: the value covers both, so do these.
+  const matches = a?.positions.filter((p) => p.ticker === ticker) ?? [];
+  const pos = matches.length > 1 ? sumPositions(matches) : (matches[0] ?? a?.positions[0]);
   const value = a?.marketValue ?? null;
   const costBasis = pos?.costBasis ?? null;
   const units = pos?.units ?? holding?.units ?? 0;
@@ -126,7 +130,9 @@ function PositionScreenInner({ ticker, onBack, onRecord }: PositionScreenProps) 
             className="btn ghost sm"
             onClick={() =>
               detailStack.push(
-                isMarket ? { kind: "us", symbol: ticker } : { kind: "fund", id: ticker },
+                isMarket
+                  ? { kind: "us", symbol: ticker }
+                  : { kind: "fund", id: fundLookupId(holding), code: ticker },
               )
             }
           >

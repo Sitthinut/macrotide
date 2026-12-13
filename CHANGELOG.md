@@ -28,6 +28,10 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   point out a cheaper class of the same fund. A mixed fund is compared only with
   other mixed funds, never with a money-market or equity one. The look-through
   check recognizes every share class too, so it covers more of the portfolio.
+- **A fund code that was reused belongs to the active fund.** When a fund house
+  registers a new fund under a closed fund's code, Explore now lists the active
+  fund, and a new holding under that code is priced as it. A holding of the closed
+  fund stays on the closed fund, with its own price history.
 - **Foreign holdings read in baht everywhere.** A cash account or security in
   another currency is valued at today's rate in the holdings list, the health
   checks and the portfolio the Advisor and connected apps read, matching the
