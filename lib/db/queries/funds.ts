@@ -974,7 +974,8 @@ export function resolveFundClass(
 /**
  * The classes {@link getCheaperAlternatives} may suggest for an asset class: on the
  * retail buy list, sold to the public, with a published fee, cheapest first. Split out
- * so a caller with many holdings builds it once per asset class.
+ * so a caller with many holdings builds it once per asset class. For null it spans
+ * every asset class, and getCheaperAlternatives drops the ones that have one.
  */
 export function alternativesPool(assetClass: string | null): ShareClassListItem[] {
   return rankShareClasses({ assetClass: assetClass ?? undefined }, { strict: true }).filter(
@@ -999,6 +1000,9 @@ export function alternativesPool(assetClass: string | null): ShareClassListItem[
  * showing nothing over showing a wrong match.
  *
  * Facet semantics differ:
+ *   • assetClass null = "no single one", nearly always a mixed fund → exact match
+ *     including null: a mixed fund is compared with other mixed funds, and a
+ *     money-market or equity fund is never its cheaper version.
  *   • investRegion → exact match including null: a region-less fund only matches
  *     other region-less funds.
  *   • regionFocus null = "we don't know" → enforce equality only when BOTH sides are
@@ -1025,6 +1029,7 @@ export function getCheaperAlternatives(
       seen.has(c.projId) ||
       c.ter == null ||
       c.ter >= refTer ||
+      c.assetClass !== ref.assetClass ||
       c.taxIncentiveType !== ref.taxIncentiveType ||
       c.investRegion !== ref.investRegion ||
       c.indexType !== ref.indexType ||

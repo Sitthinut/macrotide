@@ -114,6 +114,14 @@ function seedSingle(code: string, ter: number | undefined, over: Partial<FundIns
   );
 }
 
+/** Mixed funds (the SEC data gives them no asset class) beside cheaper ones that have one. */
+function seedUnclassified() {
+  seed("MIX", { "MIX-A": { ter: 1.5 }, "MIX-E": { ter: 0.9 } }, { assetClass: null });
+  seedSingle("MIX2", 0.8, { assetClass: null });
+  seedSingle("MONEY", 0.1, { assetClass: "cash" });
+  seedSingle("EQUITY", 1.0);
+}
+
 function inDb<T>(fn: (ctx: DbContext) => T | Promise<T>): T | Promise<T> {
   const ctx = makeTestDbContext();
   return runWithDbContext(ctx, () => fn(ctx));
@@ -344,6 +352,15 @@ describe("funds that are easy to lose", () => {
 });
 
 describe("find_cheaper_alternatives compares the held class", () => {
+  it("compares a fund with no asset class only with others that have none", () =>
+    inDb(async () => {
+      seedUnclassified();
+      const codes = async (fundAbbr: string) =>
+        (await cheaperTool({ fundAbbr })).out.alternatives.map((a) => a.abbr);
+      expect(await codes("MIX-A")).toEqual(["MIX2", "MIX-E"]);
+      expect(await codes("EQUITY")).toEqual([]);
+    }));
+
   it("gives a single slot to the cheapest fund, not the held fund's own class", () =>
     inDb(async () => {
       seedFamily();
@@ -462,6 +479,13 @@ describe("a held class code reaches its fund", () => {
         ["EX500-A", 1.11, ["EX500-E", "MID"]],
         ["EX500-SSF", 1.0, ["EX500-SSFE"]],
       ]);
+    }));
+
+  it("the fee check compares a fund with no asset class only with its like", () =>
+    inDb((ctx) => {
+      seedUnclassified();
+      hold(ctx, "MIX-A");
+      expect(computeFeeCreep()[0].alternatives.map((a) => a.ticker)).toEqual(["MIX2", "MIX-E"]);
     }));
 
   it("the fee check ignores a cash account named like a fund", () =>

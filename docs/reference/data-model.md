@@ -155,8 +155,9 @@ the fee check and the look-through all work on classes, in
   labelled when a search names them. A blank audience is not read as "open to
   everyone": the tools show the SEC's class label and leave the rest to the fund
   company's page.
-- `getCheaperAlternatives` compares within one tax wrapper and keeps a place for a
-  cheaper class of the held fund.
+- `getCheaperAlternatives` compares within one tax wrapper and one asset class, and
+  keeps a place for a cheaper class of the held fund. A fund with no `asset_class`
+  (nearly always a mixed fund) is compared only with others that have none.
 
 #### Holding metadata ownership
 

@@ -25,8 +25,9 @@ cut: this section is sliced into a dated/versioned heading and a fresh
 - **Cheaper alternatives compare the share class you hold.** The Advisor and the
   Portfolio fee check recognize class codes, use that class's own fee, stay within
   its tax wrapper (an SSF or RMF is never matched with an ordinary fund), and
-  point out a cheaper class of the same fund. The look-through check recognizes
-  every share class too, so it covers more of the portfolio.
+  point out a cheaper class of the same fund. A mixed fund is compared only with
+  other mixed funds, never with a money-market or equity one. The look-through
+  check recognizes every share class too, so it covers more of the portfolio.
 - **Foreign holdings read in baht everywhere.** A cash account or security in
   another currency is valued at today's rate in the holdings list, the health
   checks and the portfolio the Advisor and connected apps read, matching the
