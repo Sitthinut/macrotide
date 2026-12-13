@@ -1,40 +1,49 @@
 // Fee-creep analysis layer.
 //
-// For each fund the user holds, if the catalog contains a cheaper fund with the
-// same exposure (asset class + geographic region), surface a finding. This is
-// the product's headline promise: "comparable exposure, lower fee." The
-// analysis is deterministic — no AI calls.
+// For each share class the user holds, if the catalog contains a cheaper one with
+// the same exposure (asset class + geographic region) in the same tax wrapper,
+// surface a finding. This is the product's headline promise: "comparable exposure,
+// lower fee." The analysis is deterministic — no AI calls.
 //
 // Data flow:
 //   holdings (listHoldings)
-//   → matched to catalog via getFundsByAbbr (holdings.ticker === fund_catalog.abbrName)
-//   → current TER from getCurrentTer
-//   → cheaper peers from filterCheaperAlternatives over a per-asset-class pool
+//   → share class + parent fund via resolveFundClass, with that class's own fee
+//   → cheaper peers from getCheaperAlternatives over a per-asset-class pool
 //
 // Holdings that have no catalog match, no published TER, or no cheaper peers are
 // silently omitted — the caller only sees actionable findings.
 
 import {
-  type Fund,
-  type FundWithTer,
-  filterCheaperAlternatives,
-  findFunds,
-  getCurrentTer,
-  getFundsByAbbr,
+  alternativesPool,
+  getCheaperAlternatives,
+  resolveFundClass,
+  type ShareClassListItem,
 } from "@/lib/db/queries/funds";
 import { listHoldings } from "@/lib/db/queries/holdings";
 
+/** One cheaper share class, as the fee check shows it. */
+export interface FeeCreepAlternative {
+  projId: string;
+  /** The share-class code the user would hold. */
+  ticker: string;
+  englishName: string | null;
+  assetClass: string | null;
+  ter: number;
+  /** Another class of the fund already held, not a different fund. */
+  sameFund: boolean;
+}
+
 export interface FeeCreepFinding {
-  /** The ticker the user holds (= fund_catalog.abbrName for matched funds). */
+  /** The share-class code the user holds. */
   heldTicker: string;
-  /** Display name for the held fund (englishName or abbrName from catalog, else ticker). */
+  /** Display name for the held fund (englishName from catalog, else ticker). */
   heldName: string;
   /** Current TER (%) being paid. */
   heldTer: number;
   /** Asset class (equity / bond / alternative / cash). Null when catalog entry has no class. */
   assetClass: string | null;
-  /** Cheaper funds with the same exposure (asset class + region), sorted cheapest-first, capped at 3. */
-  alternatives: FundWithTer[];
+  /** Cheaper classes with the same exposure and tax wrapper, cheapest-first, capped at 3. */
+  alternatives: FeeCreepAlternative[];
   /**
    * Potential annual fee saving in percentage-points against the cheapest
    * alternative: heldTer − alternatives[0].ter.
@@ -46,65 +55,57 @@ export interface FeeCreepFinding {
  * Compute fee-creep findings for the caller's current portfolio. Must be called
  * inside a DB context (route handler or test).
  *
- * Returns one finding per held fund that has:
- *   - a catalog match (holdings.ticker === fund_catalog.abbrName)
- *   - a published TER
+ * Returns one finding per held share class that has:
+ *   - a catalog match
+ *   - a published TER of its own
  *   - at least one strictly cheaper active peer with the same exposure
- *     (asset class + geographic region)
+ *     (asset class + geographic region) in the same tax wrapper
  *
  * Sorted by `savingsPp` descending so the biggest potential saving is first.
  */
 export function computeFeeCreep(): FeeCreepFinding[] {
-  const holdings = listHoldings();
-  if (holdings.length === 0) return [];
-
   // Deduplicate tickers — a user might hold the same fund across multiple buckets.
-  const uniqueTickers = [...new Set(holdings.map((h) => h.ticker))];
+  // A cash account is named by the user and a US holding has its own catalog, so
+  // neither may match a Thai fund that happens to share its name.
+  const holdings = new Map(
+    listHoldings()
+      .filter((h) => h.quoteSource !== "cash" && h.quoteSource !== "market")
+      .map((h) => [h.ticker, h]),
+  );
 
-  // Bulk-lookup catalog rows for all held tickers in one query.
-  const catalogFunds = getFundsByAbbr(uniqueTickers);
-  const catalogByAbbr = new Map(catalogFunds.map((f) => [f.abbrName, f]));
-
-  // Resolve each held ticker to its catalog row + current TER once (skip non-catalog
-  // and no-TER funds silently — the caller only sees actionable findings).
-  const held = uniqueTickers
-    .map((ticker) => {
-      const fund = catalogByAbbr.get(ticker);
-      if (!fund) return null;
-      const heldTer = getCurrentTer(fund.projId);
-      return heldTer == null ? null : { ticker, fund, heldTer };
-    })
-    .filter((x): x is { ticker: string; fund: Fund; heldTer: number } => x !== null);
-
-  // The cheaper-peer pool depends only on asset class, so fetch ONE pool per distinct
-  // class — was a full fund_catalog scan PER holding (O(holdings) scans; ~290ms for a
-  // 10-fund equity portfolio). Same pools, deduped by class.
-  const poolByClass = new Map<string | null, FundWithTer[]>();
-  for (const { fund } of held)
-    if (!poolByClass.has(fund.assetClass))
-      poolByClass.set(
-        fund.assetClass,
-        findFunds({ assetClass: fund.assetClass ?? undefined, limit: 200 }),
-      );
+  // The cheaper-peer pool depends only on asset class, so build ONE per distinct
+  // class rather than one per holding.
+  const pools = new Map<string | null, ShareClassListItem[]>();
+  const poolFor = (assetClass: string | null) => {
+    let pool = pools.get(assetClass);
+    if (!pool) {
+      pool = alternativesPool(assetClass);
+      pools.set(assetClass, pool);
+    }
+    return pool;
+  };
 
   const findings: FeeCreepFinding[] = [];
-  for (const { ticker, fund, heldTer } of held) {
-    const alts = filterCheaperAlternatives(
-      fund,
-      heldTer,
-      poolByClass.get(fund.assetClass) ?? [],
-      3,
-    );
-    if (alts.length === 0) continue; // already among the cheapest — nothing to flag
+  for (const [ticker, holding] of holdings) {
+    const held = resolveFundClass(holding)?.item;
+    if (held?.ter == null) continue;
+    const alternatives = getCheaperAlternatives(held, 3, poolFor(held.assetClass)).map((c) => ({
+      projId: c.projId,
+      ticker: c.ticker,
+      englishName: c.englishName,
+      assetClass: c.assetClass,
+      ter: c.ter as number, // the pool holds only classes with a published fee
+      sameFund: c.projId === held.projId,
+    }));
+    if (alternatives.length === 0) continue; // already among the cheapest — nothing to flag
 
-    const cheapestTer = alts[0].ter as number; // filter only returns funds with ter != null
     findings.push({
       heldTicker: ticker,
-      heldName: fund.englishName ?? fund.abbrName ?? ticker,
-      heldTer,
-      assetClass: fund.assetClass,
-      alternatives: alts,
-      savingsPp: Math.round((heldTer - cheapestTer) * 100) / 100,
+      heldName: held.englishName ?? ticker,
+      heldTer: held.ter,
+      assetClass: held.assetClass,
+      alternatives,
+      savingsPp: Math.round((held.ter - alternatives[0].ter) * 100) / 100,
     });
   }
 

@@ -114,9 +114,9 @@ entries pass the subject as a tag; the Advisor still recovers full fund data via
 the catalog tools when it needs it (see note below). The open-ended entries
 legitimately stay prose-only — exercising the additive, backward-compatible path.
 
-> **Note — the catalog tools still back the tagged entries.** `find_funds`,
-> `find_cheaper_alternatives`, and `getFundsByAbbr` (`lib/advisor/tools.ts`) let
-> the Advisor recover a fund from the `subject` abbreviation. The envelope removes
+> **Note — the catalog tools still back the tagged entries.** `find_funds` and
+> `find_cheaper_alternatives` (`lib/advisor/tools.ts`) let the Advisor recover a
+> fund from the `subject` code, a share class's or the parent fund's. The envelope removes
 > the gamble of parsing the subject back out of prose, but the tools remain the
 > path to the *live* per-user-scoped data the envelope deliberately doesn't carry.
 

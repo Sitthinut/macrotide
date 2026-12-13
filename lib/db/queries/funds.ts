@@ -1,8 +1,8 @@
 // Fund-catalog queries — the shared contract over `fund_catalog` + `fund_fees`.
 //
 // Write side (ingestion): the daily SEC refresh job upserts funds and their fee
-// time-series. Read side (consumers): the find_funds advisor tool and the Select
-// UI list/filter funds and compare current fees.
+// time-series. Read side (consumers): the advisor / MCP fund tools, the fee check and
+// the Select UI list/filter share classes and compare current fees.
 //
 // "Current fee" = the most recent record for a fee type: prefer the open period
 // (`periodEnd IS NULL`), else the latest `periodStart`. We resolve this in JS
@@ -20,10 +20,15 @@ import {
   isNull,
   not,
   or,
+  type SQL,
   sql,
 } from "drizzle-orm";
-import { indexTypeFromManagementStyle, isIndexStyle } from "../../market/fund-classify";
-import { type FeeType, TER_FEE_TYPE } from "../../market/fund-fees";
+import {
+  classifyInvestorType,
+  indexTypeFromManagementStyle,
+  taxWrapperOf,
+} from "../../market/fund-classify";
+import { TER_FEE_TYPE } from "../../market/fund-fees";
 import {
   type AccessTier,
   browseTiers,
@@ -31,7 +36,7 @@ import {
   type RetailTier,
   retailTier,
 } from "../../market/retail-tier";
-import { compareClassesForList } from "../../market/share-class-select";
+import { compareClassesForList, pickDefaultClass } from "../../market/share-class-select";
 import {
   type QuoteSource,
   quoteCacheKey,
@@ -48,7 +53,11 @@ import {
   navHistory,
   usSecurities,
 } from "../schema";
-import { listShareClassesByProj } from "./share-classes";
+import {
+  type LiveShareClass,
+  listShareClassesByProj,
+  listShareClassesByProjs,
+} from "./share-classes";
 
 export type Fund = typeof fundCatalog.$inferSelect;
 export type FundInsert = typeof fundCatalog.$inferInsert;
@@ -224,64 +233,11 @@ export function upsertFundFees(rows: FundFeeInsert[]): void {
   `);
 }
 
-// ─── read side (find_funds tool, Select UI) ─────────────────────────────────
+// ─── read side (fund tools, fee check, Select UI) ─────────────────────────────────
 
-/**
- * Current fee, per normalized type, for one fund. Picks the open period if there
- * is one, else the newest closed period. Keyed by `FeeType`; types with no data
- * are absent from the map.
- */
-export function getCurrentFees(projId: string): Partial<Record<FeeType, FundFee>> {
-  const rows = getMarketDb()
-    .select()
-    .from(fundFees)
-    .where(eq(fundFees.projId, projId))
-    .orderBy(
-      // open period (periodEnd IS NULL) first, then newest start date
-      sql`${fundFees.periodEnd} IS NULL DESC`,
-      sql`${fundFees.periodStart} DESC`,
-    )
-    .all();
-
-  return pickCurrentFees(rows);
-}
-
-/**
- * Reduce already-fetched fee rows (for a single fund) to the current record per
- * type. Rows MUST be pre-sorted open-period-first, then newest start date — the
- * same order `getCurrentFees`/`fetchCurrentFeesBatch` apply — so "first wins"
- * picks the most current record. Shared by the per-fund and batched paths so
- * both produce identical results.
- */
-function pickCurrentFees(rows: FundFee[]): Partial<Record<FeeType, FundFee>> {
-  const current: Partial<Record<FeeType, FundFee>> = {};
-  for (const row of rows) {
-    const ft = row.feeType as FeeType;
-    if (!(ft in current)) current[ft] = row; // first wins = most current
-  }
-  return current;
-}
-
-/** TER from a fund's current-fee map. Same semantics as `getCurrentTer`. */
-function terFromCurrentFees(current: Partial<Record<FeeType, FundFee>>): number | null {
-  const ter = current[TER_FEE_TYPE];
-  // Mirror the current_ter cache's NULLIF(rate, 0) → COALESCE: a `0` rate means
-  // "not actualized / no data", not a real free fee, so an unactualized actual
-  // rate falls through to the ceiling and an all-zero row resolves to null. See
-  // the upsertFundFees cache-update comment for why the SEC feed encodes it this
-  // way.
-  const nonZero = (x: number | null | undefined) => (x != null && x !== 0 ? x : null);
-  return nonZero(ter?.actualRatePct) ?? nonZero(ter?.rateCeilingPct) ?? null;
-}
-
-/**
- * The all-in fee (TER) a fund actually charges, as a percent, or `null` if the
- * SEC has not published a Total Fee and Expense figure for it. This is the
- * number the fee finder ranks and compares on.
- */
-export function getCurrentTer(projId: string): number | null {
-  return terFromCurrentFees(getCurrentFees(projId));
-}
+/** A fee the SEC has published, else null. A rate of 0 means "no data", never "free". */
+const publishedFee = (ter: number | null | undefined): number | null =>
+  ter != null && ter > 0 ? ter : null;
 
 // The screener/finder never reads the fund's long-form policy text, so its
 // catalog query omits `investment_policy_desc` (a ~5KB HTML blob per row). For
@@ -436,13 +392,11 @@ export function findFunds(filter: FindFundsFilter = {}): FundWithTer[] {
     ter: f.currentTer ?? null,
   }));
 
-  // A non-positive TER means "no published fee" (institutional/private funds
-  // report 0, fees charged elsewhere) — sort it last like a null, not as the
-  // cheapest, so a zero-TER fund can't top the cheapest-first default.
-  const effTer = (t: number | null) => (t != null && t > 0 ? t : null);
+  // A zero TER sorts last like a null, not as the cheapest, so a fund with no
+  // published fee can't top the cheapest-first default.
   const byTer = (a: FundWithTer, b: FundWithTer) => {
-    const ta = effTer(a.ter);
-    const tb = effTer(b.ter);
+    const ta = publishedFee(a.ter);
+    const tb = publishedFee(b.ter);
     if (ta == null) return tb == null ? 0 : 1; // null/zero last
     if (tb == null) return -1;
     return ta - tb;
@@ -528,9 +482,14 @@ export interface ShareClassListItem {
   distributionPolicy: string | null;
   /** 'retail' | 'restricted' | 'institutional' | 'insurance' | null. */
   investorType: string | null;
-  /** 'SSF' | 'RMF' | 'ThaiESG' | null (per class). */
+  /** Raw Thai class detail: the sales channel or audience, where the SEC states one. */
+  classDetailTh: string | null;
+  /** 'SSF' | 'SSFX' | 'RMF' | 'ThaiESG' | 'ThaiESGX' | null (per class, see {@link taxWrapperOf}). */
   taxIncentiveType: string | null;
-  /** Per-class TER (falls back to the parent's derived TER). */
+  /**
+   * Per-class TER. The Explore list falls back to the parent's derived TER; the
+   * fund tools get the class's own published fee or null (see {@link ownFee}).
+   */
   ter: number | null;
   /**
    * Investor-eligibility tier (from the parent's SEC `proj_retail_type`):
@@ -540,6 +499,9 @@ export interface ShareClassListItem {
   retailTier: RetailTier;
   /** True when the parent fund is fixed-term (deprioritized in search). */
   isFixedTerm: boolean;
+  /** The parent's derived geographic / sector focus (null = unknown / diversified). */
+  regionFocus: string | null;
+  sectorFocus: string | null;
   /** Latest cached NAV for this class, if any. */
   nav: number | null;
   navAsOf: string | null;
@@ -557,6 +519,104 @@ export interface ShareClassListItem {
  * funds the user can't buy. Exact ticker/abbr matches bypass it entirely.
  */
 const SEARCH_STRONG_FRACTION = 0.5;
+
+/** The class fields a list row is built from; a live `fund_share_classes` row has them all. */
+type ClassFacts = Pick<
+  LiveShareClass,
+  | "ticker"
+  | "className"
+  | "classDetailTh"
+  | "distributionPolicy"
+  | "investorType"
+  | "taxIncentiveType"
+  | "currentTer"
+>;
+
+/**
+ * The fee that belongs to this class alone. A multi-class fund's classes charge
+ * different fees, so one with no published fee stays unknown and never takes the
+ * parent's. A single-class fund IS its class, so there the fund's fee is its own.
+ */
+function ownFee(fund: FundWithTer, cls: ClassFacts, classCount: number): number | null {
+  const own = publishedFee(cls.currentTer);
+  return classCount === 1 ? (publishedFee(fund.ter) ?? own) : own;
+}
+
+/** One share class as a list row: class facts + parent metadata, quotes not attached. */
+function toListItem(p: FundWithTer, c: ClassFacts, ter: number | null): ShareClassListItem {
+  return {
+    ticker: c.ticker,
+    className: c.className,
+    projId: p.projId,
+    abbrName: p.abbrName,
+    thaiName: p.thaiName,
+    englishName: p.englishName,
+    amcName: p.amcName,
+    assetClass: p.assetClass,
+    managementStyle: p.managementStyle,
+    indexType: indexTypeFromManagementStyle(p.managementStyle),
+    investRegion: p.investRegion,
+    isFeederFund: p.isFeederFund,
+    feederMasterFund: p.feederMasterFund,
+    distributionPolicy: c.distributionPolicy,
+    // The stored audience is NULL where the classifier didn't know the label when
+    // the row was written; the raw label is kept, so read it with today's rules.
+    investorType:
+      c.investorType ?? (c.classDetailTh ? classifyInvestorType(c.classDetailTh) : null),
+    classDetailTh: c.classDetailTh,
+    taxIncentiveType: taxWrapperOf(c.classDetailTh, c.taxIncentiveType, p.thaiName),
+    ter,
+    retailTier: retailTier(p.projRetailType),
+    isFixedTerm: !!p.isFixedTerm,
+    regionFocus: p.regionFocus,
+    sectorFocus: p.sectorFocus,
+    nav: null,
+    navAsOf: null,
+    y1Pct: null,
+    aum: null,
+  };
+}
+
+/**
+ * Funds with no live class row, as the single class they are held under: the fund's
+ * own code. This is a fund registered since the last class refresh, or re-registered
+ * under a code its closed predecessor still claims. One whose code a class of another
+ * ACTIVE fund claims has no code of its own to hold, so it is left out.
+ */
+function unlistedClasses(funds: FundWithTer[]): Map<string, ClassFacts> {
+  const codes = funds.flatMap((f) => (f.abbrName ? [tickerKey(f.abbrName)] : []));
+  if (codes.length === 0) return new Map();
+  const claimed = new Set(
+    getMarketDb()
+      .select({ key: sql<string>`upper(${fundShareClasses.ticker})` })
+      .from(fundShareClasses)
+      .innerJoin(fundCatalog, eq(fundCatalog.projId, fundShareClasses.projId))
+      .where(
+        and(
+          inArray(sql`upper(${fundShareClasses.ticker})`, codes),
+          eq(fundCatalog.status, "active"),
+        ),
+      )
+      .all()
+      .map((r) => r.key),
+  );
+  return new Map(
+    funds
+      .filter((f) => f.abbrName && !claimed.has(tickerKey(f.abbrName)))
+      .map((f) => [
+        f.projId,
+        {
+          ticker: f.abbrName as string,
+          className: "main",
+          classDetailTh: null,
+          distributionPolicy: f.distributionPolicy,
+          investorType: null,
+          taxIncentiveType: f.taxIncentiveType,
+          currentTer: f.ter,
+        },
+      ]),
+  );
+}
 
 /**
  * Screener variant of {@link findFunds} that returns priceable SHARE CLASSES
@@ -576,7 +636,8 @@ const SEARCH_STRONG_FRACTION = 0.5;
  *     they surface only on a strong/exact match (so a generic query isn't
  *     polluted with funds the user can't buy), and rank below buyable hits.
  *
- * findFunds is left untouched — the advisor `find_funds` tool still gets parents.
+ * The advisor / MCP fund tools read the same ranking through
+ * {@link findFundOptions}, which folds each fund's classes into one entry.
  */
 export function findShareClasses(filter: FindFundsFilter & { access?: AccessTier } = {}): {
   items: ShareClassListItem[];
@@ -585,24 +646,44 @@ export function findShareClasses(filter: FindFundsFilter & { access?: AccessTier
   withTer: number;
   indexCount: number;
 } {
+  const ranked = rankShareClasses(filter);
+  return {
+    // A strict prefix of the full ranking, so growing `limit` only appends.
+    items: ranked.slice(0, filter.limit ?? 50),
+    total: ranked.length,
+    withTer: ranked.filter((o) => o.ter != null).length,
+    indexCount: ranked.filter((o) => o.indexType === "index").length,
+  };
+}
+
+/**
+ * Every eligible class for a filter, ranked; callers window or fold the result.
+ *
+ * `strict` is for callers that state facts about a class instead of listing it: the
+ * fee is the class's own or null (see {@link ownFee}), and a fund whose classes
+ * aren't enumerated yet is listed under its own code (see {@link unlistedClasses}).
+ */
+function rankShareClasses(
+  filter: FindFundsFilter & { access?: AccessTier },
+  { strict = false }: { strict?: boolean } = {},
+): ShareClassListItem[] {
   const { limit = 50, taxIncentive, access, ...rest } = filter;
   const hasQuery = !!filter.query?.trim();
-  // Expand EVERY eligible parent into its classes, rank the whole set, then window
-  // it with `limit`. The requested `limit` slices the final list only — it must
-  // NOT bound the pool, or the reported `total` (and the "Load more" reachability
-  // it drives) would drift as the user pages deeper. findFunds fetches all matches
-  // from SQL then sorts, so an unbounded cap there is cheap; the per-parent class
-  // fetch below is the only cost that scales with the pool, and browse already
-  // expanded ~1000 parents per request before. Search is relevance-ranked and
-  // narrow, so the matched set is the natural full pool.
+  // Expand EVERY eligible parent into its classes and rank the whole set. The
+  // requested `limit` slices the final list only — it must NOT bound the pool, or
+  // the reported `total` (and the "Load more" reachability it drives) would drift as
+  // the user pages deeper. Search is relevance-ranked and narrow, so the matched set
+  // is the natural full pool.
   const parents = findFunds({
     ...rest,
     taxIncentive: undefined,
     // Search finds any ACTIVE fund the user might hold, so don't drop fixed-term
     // parents up front — they're deprioritized below instead. Browse keeps the
     // caller's excludeFixedTerm (default-on: a buy list, not a holdings search).
-    excludeFixedTerm: hasQuery ? false : rest.excludeFixedTerm,
-    limit: hasQuery ? Math.max(limit * 4, 200) : Number.MAX_SAFE_INTEGER,
+    // `strict` callers want buyable funds either way, so the filter holds there too.
+    excludeFixedTerm: hasQuery && !strict ? false : rest.excludeFixedTerm,
+    // The wrapper is filtered per class below, so a cap here would lose matches.
+    limit: hasQuery && !taxIncentive ? Math.max(limit * 4, 200) : Number.MAX_SAFE_INTEGER,
   });
 
   // Gather every eligible class across the pool. Browse ranks the whole set by
@@ -615,52 +696,37 @@ export function findShareClasses(filter: FindFundsFilter & { access?: AccessTier
   // Browse filters to exactly the chosen audience (exclusive, like every facet);
   // search keeps every tier and deprioritizes the non-buyable ones below.
   const shownTiers = browseTiers(access);
-  for (const p of parents) {
-    const tier = retailTier(p.projRetailType);
-    if (!hasQuery && !shownTiers.has(tier)) continue;
-    const classes = listShareClassesByProj(p.projId).filter((c) => {
-      if (taxIncentive && c.taxIncentiveType !== taxIncentive) return false;
-      // Browse hides classes an individual genuinely can't buy directly —
-      // institutional and insurance (unit-linked). `restricted` (provident /
-      // private / special-group) is KEPT and down-ranked by the comparator
-      // (it's investable in principle); null (unknown) is kept too. Search keeps
-      // even institutional/insurance classes (demoted) so an exact code finds them.
-      if (!hasQuery && (c.investorType === "institutional" || c.investorType === "insurance"))
-        return false;
-      return true;
-    });
-    if (classes.length === 0) continue;
-    parentOrder.set(p.projId, order++);
-    for (const c of classes) {
-      out.push({
-        ticker: c.ticker,
-        className: c.className,
-        projId: p.projId,
-        abbrName: p.abbrName,
-        thaiName: p.thaiName,
-        englishName: p.englishName,
-        amcName: p.amcName,
-        assetClass: p.assetClass,
-        managementStyle: p.managementStyle,
-        indexType: indexTypeFromManagementStyle(p.managementStyle),
-        investRegion: p.investRegion,
-        isFeederFund: p.isFeederFund,
-        feederMasterFund: p.feederMasterFund,
-        distributionPolicy: c.distributionPolicy,
-        investorType: c.investorType,
-        taxIncentiveType: c.taxIncentiveType,
-        ter: c.currentTer ?? p.ter ?? null,
-        retailTier: tier,
-        isFixedTerm: !!p.isFixedTerm,
-        nav: null,
-        navAsOf: null,
-        y1Pct: null,
-        aum: null,
+  const shown = hasQuery
+    ? parents
+    : parents.filter((p) => shownTiers.has(retailTier(p.projRetailType)));
+  const classesByProj = listShareClassesByProjs(shown.map((p) => p.projId));
+  const unlisted = strict
+    ? unlistedClasses(shown.filter((p) => !classesByProj.has(p.projId)))
+    : new Map<string, ClassFacts>();
+  for (const p of shown) {
+    const alone = unlisted.get(p.projId);
+    const all: ClassFacts[] = classesByProj.get(p.projId) ?? (alone ? [alone] : []);
+    const items = all
+      .map((c) =>
+        toListItem(p, c, strict ? ownFee(p, c, all.length) : (c.currentTer ?? p.ter ?? null)),
+      )
+      .filter((c) => {
+        if (taxIncentive && c.taxIncentiveType !== taxIncentive) return false;
+        // Browse hides classes an individual genuinely can't buy directly —
+        // institutional and insurance (unit-linked). `restricted` (provident /
+        // private / special-group) is KEPT and down-ranked by the comparator
+        // (it's investable in principle); null (unknown) is kept too. Search keeps
+        // even institutional/insurance classes (demoted) so an exact code finds them.
+        if (!hasQuery && (c.investorType === "institutional" || c.investorType === "insurance"))
+          return false;
+        return true;
       });
-    }
+    if (items.length === 0) continue;
+    parentOrder.set(p.projId, order++);
+    out.push(...items);
   }
 
-  if (out.length === 0) return { items: [], total: 0, withTer: 0, indexCount: 0 };
+  if (out.length === 0) return [];
 
   // ── Search (query) ──────────────────────────────────────────────────────────
   // Relevance first, so a great name match isn't buried by a cheaper unrelated
@@ -715,9 +781,7 @@ export function findShareClasses(filter: FindFundsFilter & { access?: AccessTier
       const idx = eligible.findIndex((x) => x.ticker.toLowerCase() === q);
       if (idx > 0) eligible.unshift(eligible.splice(idx, 1)[0]);
     }
-    const withTer = eligible.filter((o) => o.ter != null).length;
-    const indexCount = eligible.filter((o) => o.indexType === "index").length;
-    return { items: eligible.slice(0, limit), total: eligible.length, withTer, indexCount };
+    return eligible;
   }
 
   // ── Browse (no query) ───────────────────────────────────────────────────────
@@ -733,12 +797,11 @@ export function findShareClasses(filter: FindFundsFilter & { access?: AccessTier
   // funds when you load 200). So attach quotes/AUM to the full set, then sort, then
   // slice — the slice is a stable prefix at every limit.
   attachQuotesAndAum(out);
-  const effTer = (t: number | null) => (t != null && t > 0 ? t : null);
   const audienceTier = (c: ShareClassListItem) =>
     c.investorType === "retail" ? 0 : c.investorType == null ? 1 : 2;
   out.sort((a, b) => {
-    const ta = effTer(a.ter);
-    const tb = effTer(b.ter);
+    const ta = publishedFee(a.ter);
+    const tb = publishedFee(b.ter);
     if (ta == null && tb != null) return 1; // null/zero TER last
     if (ta != null && tb == null) return -1;
     if (ta != null && tb != null && ta !== tb) return ta - tb; // cheaper class first
@@ -749,12 +812,60 @@ export function findShareClasses(filter: FindFundsFilter & { access?: AccessTier
     if (at !== 0) return at; // retail before restricted
     return a.ticker.localeCompare(b.ticker);
   });
-  // Counts over the full eligible set (not the returned window).
-  const withTer = out.filter((o) => o.ter != null).length;
-  const indexCount = out.filter((o) => o.indexType === "index").length;
-  // `total` is the full eligible count; `items` is the requested window — a strict
-  // prefix of the full sorted list, so growing `limit` only appends.
-  return { items: out.slice(0, limit), total: out.length, withTer, indexCount };
+  return out;
+}
+
+/** A class sold to the public as far as the SEC data says (an unstated audience counts). */
+const isPublicClass = (c: ShareClassListItem) =>
+  c.investorType == null || c.investorType === "retail";
+
+const byOwnFee = (a: ShareClassListItem, b: ShareClassListItem) =>
+  (a.ter ?? Number.POSITIVE_INFINITY) - (b.ter ?? Number.POSITIVE_INFINITY) ||
+  a.ticker.localeCompare(b.ticker);
+
+/** One fund as a choice of share classes: the class to lead with, and the rest. */
+export interface FundOption extends ShareClassListItem {
+  /** The fund's other matching classes, cheapest first, unpublished fees last. */
+  otherClasses: ShareClassListItem[];
+}
+
+/**
+ * The fund tools' view of the screener ranking: one entry per fund, led by the share
+ * class that earned the fund its place, with the fund's other classes folded under
+ * it. `limit` counts funds, so a fund with ten classes takes one slot, while every
+ * class's own code and fee is still there.
+ *
+ * The lead is the cheapest class when browsing, and the class the query names (else
+ * the fund's most popular one) when searching. Classes not sold to the public are
+ * dropped unless the query names their code, or the fund has no other class.
+ */
+export function findFundOptions(filter: FindFundsFilter = {}): FundOption[] {
+  const { limit = 50 } = filter;
+  const query = filter.query?.trim() ? ` ${tickerKey(filter.query).replace(/\s+/g, " ")} ` : "";
+  const named = (c: ShareClassListItem) => query.includes(` ${tickerKey(c.ticker)} `);
+
+  const byFund = new Map<string, ShareClassListItem[]>();
+  for (const c of rankShareClasses(filter, { strict: true })) {
+    // Dropped before grouping, so a fund never ranks on a class it can't show.
+    if (!query && !isPublicClass(c)) continue;
+    const list = byFund.get(c.projId);
+    if (list) list.push(c);
+    else byFund.set(c.projId, [c]);
+  }
+
+  const out: FundOption[] = [];
+  for (const classes of byFund.values()) {
+    const open = classes.filter((c) => isPublicClass(c) || named(c));
+    const kept = open.length > 0 ? open : classes;
+    const lead =
+      (query ? kept.find(named) : undefined) ??
+      // On an equal fee, the ordinary class before one that locks money in a tax wrapper.
+      (query ? undefined : kept.find((c) => c.ter === kept[0].ter && !c.taxIncentiveType)) ??
+      kept[0];
+    out.push({ ...lead, otherClasses: kept.filter((c) => c !== lead).sort(byOwnFee) });
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 /** Batch-attach latest NAV/quote (fund_quotes) + latest AUM (nav_history) per class. */
@@ -800,11 +911,83 @@ function attachQuotesAndAum(items: ShareClassListItem[]): void {
   }
 }
 
+/** A held or typed fund code, resolved to the share class it means. */
+export interface ResolvedFundClass {
+  /** The class, with its own fee and its parent's metadata. Quotes are not attached. */
+  item: ShareClassListItem;
+  /** True when the input named a fund with several classes, and one was picked for it. */
+  assumed: boolean;
+}
+
 /**
- * Given a fund the user holds, find cheaper funds with comparable exposure
- * ranked by TER. Powers the "fee creep" flag in Analyze and the advisor's
- * cheaper-alternative suggestion. Returns only funds strictly cheaper than the
- * reference, capped.
+ * The one way to turn a fund code into its share class and parent fund: a class code
+ * (`holdings.ticker`), a parent's own code, or an SEC project id. A holding passes its
+ * catalog anchor too, so it follows its own fund through a rename and never lands on a
+ * different fund that took its code ({@link resolveCatalogSymbol}).
+ *
+ * A parent code or project id of a multi-class fund names no class, so the flagship
+ * stands in for it (`assumed`): the default class among those sold to the public,
+ * outside a tax wrapper and with a published fee, as far as the fund has any.
+ *
+ * A typed code that a closed fund still claims means the active fund registered under
+ * it since. A holding anchored to the closed fund stays on that one.
+ */
+export function resolveFundClass(
+  input: Parameters<typeof resolveCatalogSymbol>[0] | { projId: string },
+): ResolvedFundClass | null {
+  const sym = "projId" in input ? null : resolveCatalogSymbol(input);
+  const projId = "projId" in input ? input.projId : sym?.projId;
+  if (!projId) return null;
+  const catalogRow = (where: SQL | undefined) =>
+    getMarketDb().select(CATALOG_LIST_COLUMNS).from(fundCatalog).where(where).get();
+  let row = catalogRow(eq(fundCatalog.projId, projId));
+  if (!row) return null;
+  if (row.status !== "active" && "ticker" in input && !input.catalogProjId) {
+    const key = tickerKey(input.ticker);
+    row =
+      catalogRow(
+        and(eq(fundCatalog.status, "active"), sql`upper(${fundCatalog.abbrName}) = ${key}`),
+      ) ?? row;
+  }
+  const fund: FundWithTer = { ...row, ter: row.currentTer ?? null };
+
+  let classes: ClassFacts[] = listShareClassesByProj(fund.projId);
+  if (classes.length === 0) classes = [...unlistedClasses([fund]).values()];
+  const items = classes.map((c) => toListItem(fund, c, ownFee(fund, c, classes.length)));
+  if (items.length === 0) return null;
+  if (items.length === 1) return { item: items[0], assumed: false };
+  const exact = items.find((c) => c.className === sym?.className);
+  if (exact) return { item: exact, assumed: false };
+
+  const prefer = (pool: ShareClassListItem[], keep: (c: ShareClassListItem) => boolean) => {
+    const kept = pool.filter(keep);
+    return kept.length > 0 ? kept : pool;
+  };
+  let pool = items.sort((a, b) => a.ticker.localeCompare(b.ticker));
+  pool = prefer(pool, isPublicClass);
+  pool = prefer(pool, (c) => !c.taxIncentiveType);
+  pool = prefer(pool, (c) => c.ter != null);
+  const item = pickDefaultClass(pool, fund.abbrName);
+  return item ? { item, assumed: true } : null;
+}
+
+/**
+ * The classes {@link getCheaperAlternatives} may suggest for an asset class: on the
+ * retail buy list, sold to the public, with a published fee, cheapest first. Split out
+ * so a caller with many holdings builds it once per asset class.
+ */
+export function alternativesPool(assetClass: string | null): ShareClassListItem[] {
+  return rankShareClasses({ assetClass: assetClass ?? undefined }, { strict: true }).filter(
+    (c) => c.ter != null && isPublicClass(c),
+  );
+}
+
+/**
+ * Share classes cheaper than the one the user holds, for comparable exposure and in
+ * the same tax wrapper, ranked by fee. Powers the fee check and the advisor's
+ * cheaper-alternative suggestion. Each fund appears once, under its cheapest class.
+ * The held fund itself counts: its own cheaper class is the closest match there is, so
+ * it keeps a place (the last one) even when cheaper funds fill a limit above one.
  *
  * "Comparable" means same ACTUAL exposure, not just broad asset class: a
  * suggested peer must share the reference fund's normalized `assetClass`,
@@ -815,56 +998,47 @@ function attachQuotesAndAum(items: ShareClassListItem[]): void {
  * product, not a cheaper version of the same one). We deliberately err toward
  * showing nothing over showing a wrong match.
  *
- * Region matching is exact, including null: if the reference has no region we
- * only match other region-less funds, never a fund with a differing non-null
- * region. (`findFunds`' `region` filter can't express "region IS NULL", so we
- * apply the region predicate here in JS.)
- */
-export function getCheaperAlternatives(projId: string, limit = 5): FundWithTer[] {
-  const ref = getMarketDb().select().from(fundCatalog).where(eq(fundCatalog.projId, projId)).get();
-  if (!ref) return [];
-  const refTer = getCurrentTer(projId);
-  if (refTer == null) return [];
-
-  const peers = findFunds({ assetClass: ref.assetClass ?? undefined, limit: 200 });
-  return filterCheaperAlternatives(ref, refTer, peers, limit);
-}
-
-/**
- * The pure "is this a cheaper version of the same product" filter, split out so a
- * caller that already holds the reference row + a fetched peer pool (e.g. the
- * fee-creep pass, which fetches one pool per asset class instead of one per holding)
- * reuses the exact same matching rule rather than re-deriving it.
- *
- * `peers` must already be scoped to the reference's asset class (that's the only
- * predicate {@link getCheaperAlternatives} pushes into SQL); every other facet is
- * applied here. Facet semantics differ:
+ * Facet semantics differ:
+ *   • investRegion → exact match including null: a region-less fund only matches
+ *     other region-less funds.
  *   • regionFocus null = "we don't know" → enforce equality only when BOTH sides are
- *     known (don't punish unknowns beyond the coarse investRegion match, which still
- *     applies exactly including null).
+ *     known (don't punish unknowns beyond the coarse investRegion match).
  *   • sectorFocus null = "diversified" → exact match including null: a gold fund is
  *     never a cheaper version of a diversified fund, and vice versa.
+ *   • taxIncentiveType → exact match including null: an SSF or RMF unit can't be
+ *     swapped for an ordinary one without giving up its tax treatment, or the reverse.
+ *
+ * Empty when the held class has no published fee: there is nothing to compare.
  */
-export function filterCheaperAlternatives(
-  ref: Pick<Fund, "projId" | "investRegion" | "managementStyle" | "regionFocus" | "sectorFocus">,
-  refTer: number,
-  peers: FundWithTer[],
-  limit: number,
-): FundWithTer[] {
+export function getCheaperAlternatives(
+  ref: ShareClassListItem,
+  limit = 5,
+  pool: ShareClassListItem[] = alternativesPool(ref.assetClass),
+): ShareClassListItem[] {
+  const refTer = ref.ter;
+  if (refTer == null) return [];
   const regionCompatible = (a: string | null, b: string | null) =>
     a == null || b == null || a === b;
-  return peers
-    .filter(
-      (f) =>
-        f.projId !== ref.projId &&
-        f.ter != null &&
-        f.ter < refTer &&
-        f.investRegion === ref.investRegion &&
-        isIndexStyle(f.managementStyle) === isIndexStyle(ref.managementStyle) &&
-        regionCompatible(f.regionFocus, ref.regionFocus) &&
-        f.sectorFocus === ref.sectorFocus,
+  const seen = new Set<string>();
+  const cheaper = pool.filter((c) => {
+    if (
+      seen.has(c.projId) ||
+      c.ter == null ||
+      c.ter >= refTer ||
+      c.taxIncentiveType !== ref.taxIncentiveType ||
+      c.investRegion !== ref.investRegion ||
+      c.indexType !== ref.indexType ||
+      !regionCompatible(c.regionFocus, ref.regionFocus) ||
+      c.sectorFocus !== ref.sectorFocus
     )
-    .slice(0, limit);
+      return false;
+    seen.add(c.projId);
+    return true;
+  });
+  const top = cheaper.slice(0, limit);
+  const own = cheaper.find((c) => c.projId === ref.projId);
+  if (own && limit > 1 && !top.includes(own)) top[top.length - 1] = own;
+  return top;
 }
 
 /**
@@ -1201,16 +1375,6 @@ export function navTickerFor(input: {
     }
   }
   return input.ticker;
-}
-
-/** Look up catalog rows for a set of fund symbols (e.g. the user's holdings). */
-export function getFundsByAbbr(abbrNames: string[]): Fund[] {
-  if (abbrNames.length === 0) return [];
-  return getMarketDb()
-    .select()
-    .from(fundCatalog)
-    .where(inArray(fundCatalog.abbrName, abbrNames))
-    .all();
 }
 
 /** Count of funds in the catalog (used by the refresh job to log coverage). */

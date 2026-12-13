@@ -38,7 +38,7 @@ import {
   upsertFundPortfolioAssetType,
   upsertFundTopHoldings,
 } from "../db/queries/fund-enrichment";
-import { getCurrentTer } from "../db/queries/funds";
+import { findFunds } from "../db/queries/funds";
 import { readSecRaw, SEC_ENDPOINTS } from "../db/queries/sec-raw";
 import { fundCatalog, fundFees } from "../db/schema";
 import type { SecFundFeeItem } from "../market/fund-fees";
@@ -220,7 +220,7 @@ describe("refreshFundCatalog", () => {
       const fees = getMarketDb().select().from(fundFees).all();
       expect(fees).toHaveLength(1);
       expect(fees[0]).toMatchObject({ feeType: "total_expense", actualRatePct: 1.2 });
-      expect(getCurrentTer("1234")).toBe(1.2);
+      expect(findFunds().find((f) => f.projId === "1234")?.ter).toBe(1.2);
     }));
 
   it("bulk-lands risk-spectrum (scoped to enumerated funds) and drives asset class from it", () =>

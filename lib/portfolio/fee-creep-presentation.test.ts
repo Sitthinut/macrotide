@@ -138,8 +138,8 @@ function finding(overrides: Partial<FeeCheckCardLike> = {}): FeeCheckCardLike {
     assetClass: "equity",
     savingsPp: 0.45,
     alternatives: [
-      { abbrName: "EXAMPLE-FUND-B", englishName: "Example Fund B", ter: 1.05 },
-      { abbrName: "EXAMPLE-FUND-C", englishName: null, ter: 1.2 },
+      { ticker: "EXAMPLE-FUND-B", englishName: "Example Fund B", ter: 1.05 },
+      { ticker: "EXAMPLE-FUND-C", englishName: null, ter: 1.2 },
     ],
     ...overrides,
   };

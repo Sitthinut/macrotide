@@ -216,7 +216,9 @@ function FundClassTags({ cls }: { cls: ShareClassListItem }) {
               ? "Super Savings Fund — tax deductible up to 30% of income"
               : tax === "ThaiESG"
                 ? "Thai ESG Fund — tax deductible up to 30% of income"
-                : "Retirement Mutual Fund — tax deductible up to 30% of income"
+                : tax === "SSFX" || tax === "ThaiESGX"
+                  ? "One-off special tax offer with its own rules, separate from the ordinary SSF and Thai ESG"
+                  : "Retirement Mutual Fund — tax deductible up to 30% of income"
           }
           color="var(--accent-ink)"
           bg="var(--accent-soft)"

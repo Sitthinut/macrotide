@@ -1,6 +1,6 @@
 // Fund-catalog query contract. The subtle parts the consumers depend on:
-//   1. getCurrentFees picks the open period (periodEnd NULL), else newest start.
-//   2. getCurrentTer reads the Total Fee and Expense actual rate.
+//   1. current_ter picks the open period (periodEnd NULL), else newest start.
+//   2. current_ter reads the Total Fee and Expense actual rate, 0 meaning "no data".
 //   3. findFunds ranks cheapest-first and sorts funds with no TER last.
 //   4. getCheaperAlternatives returns only strictly-cheaper same-class peers.
 import { readdirSync, readFileSync } from "node:fs";
@@ -18,9 +18,8 @@ import {
   findFunds,
   findShareClasses,
   getCheaperAlternatives,
-  getCurrentFees,
-  getCurrentTer,
   listTrackedIndexFamilies,
+  resolveFundClass,
   updateFundFacets,
   upsertFund,
   upsertFundFees,
@@ -88,6 +87,15 @@ function ter(projId: string, actual: number, over: Partial<FundFeeInsert> = {}):
   };
 }
 
+/** The fund's fee as every consumer reads it: the cache `upsertFundFees` maintains. */
+const currentTer = (projId: string) => findFunds().find((f) => f.projId === projId)?.ter;
+
+/** Cheaper alternatives for a fund given by its project id, as the tool resolves it. */
+function cheaperThan(projId: string) {
+  const held = resolveFundClass({ projId });
+  return held ? getCheaperAlternatives(held.item) : [];
+}
+
 describe("upsertFund conflict update", () => {
   it("updates risk_spectrum when an existing fund is re-upserted", () => {
     // Regression: the on-conflict set must include riskSpectrum, else a catalog
@@ -100,7 +108,7 @@ describe("upsertFund conflict update", () => {
   });
 });
 
-describe("getCurrentFees / getCurrentTer", () => {
+describe("fund_catalog.current_ter", () => {
   it("prefers the open period over a newer closed one", () => {
     withDb(() => {
       upsertFund(fund("F1"));
@@ -108,7 +116,7 @@ describe("getCurrentFees / getCurrentTer", () => {
         ter("F1", 0.49, { periodStart: "2026-05-01", periodEnd: null }),
         ter("F1", 0.99, { periodStart: "2026-06-01", periodEnd: "2026-06-30" }),
       ]);
-      expect(getCurrentTer("F1")).toBe(0.49);
+      expect(currentTer("F1")).toBe(0.49);
     });
   });
 
@@ -119,7 +127,7 @@ describe("getCurrentFees / getCurrentTer", () => {
         ter("F2", 0.8, { periodStart: "2026-01-01", periodEnd: "2026-03-31" }),
         ter("F2", 0.6, { periodStart: "2026-04-01", periodEnd: "2026-06-30" }),
       ]);
-      expect(getCurrentTer("F2")).toBe(0.6);
+      expect(currentTer("F2")).toBe(0.6);
     });
   });
 
@@ -127,7 +135,7 @@ describe("getCurrentFees / getCurrentTer", () => {
     withDb(() => {
       upsertFund(fund("F3"));
       upsertFundFees([ter("F3", 0, { actualRatePct: null, rateCeilingPct: 1.5 })]);
-      expect(getCurrentTer("F3")).toBe(1.5);
+      expect(currentTer("F3")).toBe(1.5);
     });
   });
 
@@ -137,7 +145,7 @@ describe("getCurrentFees / getCurrentTer", () => {
       // ceiling. The 0 is not a free fee — read through to the ceiling.
       upsertFund(fund("IPO"));
       upsertFundFees([ter("IPO", 0, { actualRatePct: 0, rateCeilingPct: 4.49 })]);
-      expect(getCurrentTer("IPO")).toBe(4.49);
+      expect(currentTer("IPO")).toBe(4.49);
     });
   });
 
@@ -147,15 +155,14 @@ describe("getCurrentFees / getCurrentTer", () => {
       // genuinely-free Thai fund, so this is 'unknown', not a real 0%.
       upsertFund(fund("NODATA"));
       upsertFundFees([ter("NODATA", 0, { actualRatePct: 0, rateCeilingPct: 0 })]);
-      expect(getCurrentTer("NODATA")).toBeNull();
+      expect(currentTer("NODATA")).toBeNull();
     });
   });
 
   it("returns null when the fund has no TER row", () => {
     withDb(() => {
       upsertFund(fund("F4"));
-      expect(getCurrentTer("F4")).toBeNull();
-      expect(getCurrentFees("F4").total_expense).toBeUndefined();
+      expect(currentTer("F4")).toBeNull();
     });
   });
 });
@@ -412,7 +419,7 @@ describe("getCheaperAlternatives", () => {
         ter("CHEAPEST", 0.2),
         ter("DEARER", 1.0),
       ]);
-      const alts = getCheaperAlternatives("HELD").map((f) => f.projId);
+      const alts = cheaperThan("HELD").map((f) => f.projId);
       expect(alts).toEqual(["CHEAPEST", "CHEAPER"]);
     });
   });
@@ -422,7 +429,7 @@ describe("getCheaperAlternatives", () => {
       upsertFund(fund("HELD2"));
       upsertFund(fund("OTHER", {}));
       upsertFundFees([ter("OTHER", 0.1)]);
-      expect(getCheaperAlternatives("HELD2")).toEqual([]);
+      expect(cheaperThan("HELD2")).toEqual([]);
     });
   });
 
@@ -440,7 +447,7 @@ describe("getCheaperAlternatives", () => {
         ter("NOFEE-PEER", 0, { actualRatePct: 0, rateCeilingPct: 0 }),
         ter("REAL-CHEAP", 0.4),
       ]);
-      const alts = getCheaperAlternatives("HELD4").map((f) => f.projId);
+      const alts = cheaperThan("HELD4").map((f) => f.projId);
       expect(alts).toEqual(["REAL-CHEAP"]);
       expect(alts).not.toContain("NOFEE-PEER");
     });
@@ -458,7 +465,7 @@ describe("getCheaperAlternatives", () => {
         ter("DOMESTIC-EQ", 0.2), // cheaper but wrong region
         ter("GLOBAL-EQ-CHEAP", 0.4), // cheaper AND same region
       ]);
-      const alts = getCheaperAlternatives("GLOBAL-EQ").map((f) => f.projId);
+      const alts = cheaperThan("GLOBAL-EQ").map((f) => f.projId);
       expect(alts).toEqual(["GLOBAL-EQ-CHEAP"]);
       expect(alts).not.toContain("DOMESTIC-EQ");
     });
@@ -473,14 +480,14 @@ describe("getCheaperAlternatives", () => {
       upsertFund(fund("ACT-CHEAP", { managementStyle: "AM", investRegion: "foreign" }));
       upsertFund(fund("IDX-CHEAP", { managementStyle: "PM", investRegion: "foreign" }));
       upsertFundFees([ter("IDX-HELD", 0.8), ter("ACT-CHEAP", 0.2), ter("IDX-CHEAP", 0.4)]);
-      const alts = getCheaperAlternatives("IDX-HELD").map((f) => f.projId);
+      const alts = cheaperThan("IDX-HELD").map((f) => f.projId);
       expect(alts).toEqual(["IDX-CHEAP"]);
       expect(alts).not.toContain("ACT-CHEAP");
 
       // Reverse direction: held active fund, cheaper index peer must not show.
       upsertFund(fund("ACT-HELD", { managementStyle: "AM", investRegion: "foreign" }));
       upsertFundFees([ter("ACT-HELD", 1.5)]);
-      const actAlts = getCheaperAlternatives("ACT-HELD").map((f) => f.projId);
+      const actAlts = cheaperThan("ACT-HELD").map((f) => f.projId);
       expect(actAlts).toEqual(["ACT-CHEAP"]);
       expect(actAlts).not.toContain("IDX-CHEAP");
     });
@@ -494,7 +501,7 @@ describe("getCheaperAlternatives", () => {
       upsertFund(fund("FOREIGN-CHEAP", { investRegion: "foreign" }));
       upsertFund(fund("NOREGION-CHEAP", { investRegion: null }));
       upsertFundFees([ter("NOREGION", 1.0), ter("FOREIGN-CHEAP", 0.2), ter("NOREGION-CHEAP", 0.5)]);
-      const alts = getCheaperAlternatives("NOREGION").map((f) => f.projId);
+      const alts = cheaperThan("NOREGION").map((f) => f.projId);
       expect(alts).toEqual(["NOREGION-CHEAP"]);
     });
   });
@@ -559,7 +566,7 @@ describe("getCheaperAlternatives", () => {
           aimcCategory: null,
         },
       ]);
-      const alts = getCheaperAlternatives("US-HELD").map((f) => f.projId);
+      const alts = cheaperThan("US-HELD").map((f) => f.projId);
       expect(alts).toContain("US-CHEAP");
       expect(alts).toContain("UNKNOWN-CHEAP");
       expect(alts).not.toContain("JP-CHEAP"); // known different region

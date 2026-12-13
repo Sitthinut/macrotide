@@ -304,7 +304,8 @@ export const fundShareClasses = sqliteTable(
     // keeps retail/null, and down-ranks 'restricted' (provident/private/
     // special-group classes — investable in principle but not sold to the public).
     investorType: text("investor_type"),
-    // Per-class tax wrapper: 'SSF' | 'RMF' | 'ThaiESG' | NULL.
+    // Per-class tax wrapper: 'SSF' | 'SSFX' | 'RMF' | 'ThaiESG' | 'ThaiESGX' | NULL.
+    // NULL where the SEC leaves its label blank; read through taxWrapperOf.
     taxIncentiveType: text("tax_incentive_type"),
     // Per-class ISIN — a global, rename-proof security identifier (~10% coverage in
     // the live feed). The most stable per-class anchor we actually have (#235); the

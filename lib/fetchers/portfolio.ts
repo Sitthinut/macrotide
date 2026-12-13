@@ -319,10 +319,11 @@ export function useBenchmarkSeries(key: string | null, range: SeriesRange = "6mo
 
 export interface FeeCreepAlternative {
   projId: string;
-  abbrName: string;
+  ticker: string;
   englishName: string | null;
   assetClass: string | null;
   ter: number;
+  sameFund: boolean;
 }
 
 export interface FeeCreepFinding {

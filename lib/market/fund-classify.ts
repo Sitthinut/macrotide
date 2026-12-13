@@ -141,8 +141,12 @@ export function deriveAssetClass(
   return assetClassFromRiskSpectrum(riskSpectrum) ?? inferAssetClass(policyDescTh, nameTh, nameEn);
 }
 
-// fund_class_tax_incentive_type (Thai) → wrapper code.
+// Thai wrapper phrase → wrapper code. The "special" wrappers were one-off offers
+// with their own rules and come first: their phrase contains the ordinary one, and a
+// unit of one is not interchangeable with the ordinary wrapper.
 const TAX_INCENTIVE_BY_LABEL: ReadonlyArray<readonly [string, string]> = [
+  ["เพื่อการออมพิเศษ", "SSFX"], // กองทุนรวมเพื่อการออมพิเศษ
+  ["ไทยเพื่อความยั่งยืนแบบพิเศษ", "ThaiESGX"], // กองทุนรวมไทยเพื่อความยั่งยืนแบบพิเศษ
   ["เพื่อการออม", "SSF"], // กองทุนรวมเพื่อการออม
   ["ไทยเพื่อความยั่งยืน", "ThaiESG"], // กองทุนรวมไทยเพื่อความยั่งยืน
   ["เพื่อการเลี้ยงชีพ", "RMF"], // กองทุนรวมเพื่อการเลี้ยงชีพ
@@ -154,6 +158,22 @@ export function classifyTaxIncentive(label: string | null | undefined): string |
     if (label.includes(needle)) return code;
   }
   return null;
+}
+
+/**
+ * The tax wrapper of one share class. The SEC's structured label covers only some
+ * multi-class funds and never an RMF, but the wrapper phrase is part of the official
+ * Thai name of the class or the fund, so those fill the gap. Most specific first: the
+ * class's own detail, its SEC label, then the fund's name (the whole fund is one).
+ */
+export function taxWrapperOf(
+  classDetailTh: string | null | undefined,
+  secLabelCode: string | null | undefined,
+  fundNameTh: string | null | undefined,
+): string | null {
+  return (
+    classifyTaxIncentive(classDetailTh) ?? secLabelCode ?? classifyTaxIncentive(fundNameTh) ?? null
+  );
 }
 
 // fund_class_detail (Thai) → distribution policy.
@@ -169,7 +189,13 @@ export function classifyDistribution(detail: string | null | undefined): string 
 // (or wouldn't) subscribe to them directly.
 //   สำหรับผู้ลงทุนทั่วไป              → retail (general public)
 //   ผู้ลงทุนกลุ่ม / ผู้ลงทุนพิเศษ      → restricted (provident/private/special-group)
-//   ควบประกัน / กรมธรรม์ประกันชีวิต    → insurance (unit-linked policy)
+//   สำรองเลี้ยงชีพ / PVD                → restricted (provident-fund money)
+//   ผู้ลงทุนประเภทกองทุน…               → restricted (other funds only)
+//   นิติบุคคล without บุคคลธรรมดา         → restricted (companies only)
+//   เงินลงทุนเดิม, ครบเงื่อนไข / หมดสิทธิประโยชน์ทางภาษี, ภายใต้การบริหารจัดการ
+//                                    → restricted (money already in the fund family,
+//                                      e.g. matured LTF units; not for new buyers)
+//   ควบประกัน / กรมธรรม์ประกันชีวิต / ยูนิตลิงค์ → insurance (unit-linked policy)
 //   สำหรับผู้ลงทุนสถาบัน             → institutional
 // A bare/absent detail (single-class "main" funds) is retail by default.
 //
@@ -179,17 +205,52 @@ export function classifyDistribution(detail: string | null | undefined): string 
 //    retail-buyable, so it must not be mislabeled insurance/restricted.
 //  - **Insurance keys on "ควบประกัน" / "กรมธรรม์ประกันชีวิต", never bare "ประกัน"**
 //    — some details say "…ไม่มีสิทธิประโยชน์ประกัน" (explicitly *without* insurance).
-export function classifyInvestorType(detail: string | null | undefined): string | null {
-  if (!detail) return "retail";
+const RESTRICTED_AUDIENCE = [
+  "ผู้ลงทุนกลุ่ม",
+  "ผู้ลงทุนพิเศษ",
+  "ผู้ลงทุนเฉพาะกลุ่ม",
+  "ผู้ลงทุนประเภทกองทุน",
+  "สำรองเลี้ยงชีพ",
+  "PVD",
+  "เงินลงทุนเดิม",
+  "ครบเงื่อนไขทางภาษี",
+  "หมดสิทธิประโยชน์ทางภาษี",
+  "ภายใต้การบริหารจัดการ",
+];
+const INSURANCE_AUDIENCE = ["ควบประกัน", "กรมธรรม์ประกันชีวิต", "ยูนิตลิงค์"];
+
+export function classifyInvestorType(raw: string | null | undefined): string | null {
+  if (!raw) return "retail";
+  // Some labels spell ำ as two characters (nikhahit + aa) that look the same.
+  const detail = raw.replaceAll("\u0e4d\u0e32", "\u0e33");
   if (detail.includes("ทั่วไป")) return "retail";
-  if (detail.includes("ควบประกัน") || detail.includes("กรมธรรม์ประกันชีวิต")) return "insurance";
+  if (INSURANCE_AUDIENCE.some((t) => detail.includes(t))) return "insurance";
   if (detail.includes("สถาบัน")) return "institutional";
   // Provident-fund / private-fund / special-group classes: have NAV but aren't
   // sold to the general public. Kept visible in the screener but DOWN-RANKED
   // below retail (not hidden) — unlike institutional/insurance, which are hidden.
-  if (detail.includes("ผู้ลงทุนกลุ่ม") || detail.includes("ผู้ลงทุนพิเศษ")) return "restricted";
+  if (RESTRICTED_AUDIENCE.some((t) => detail.includes(t))) return "restricted";
+  if (detail.includes("นิติบุคคล") && !detail.includes("บุคคลธรรมดา")) return "restricted";
   // Anything unrecognized: leave null so the screener neither hides nor mislabels.
   return null;
+}
+
+/**
+ * A class's raw Thai detail when it says something its other fields don't (a sales
+ * channel, an audience, a currency), else null: "accumulating class" or "SSF class"
+ * only repeats the distribution policy and the tax wrapper.
+ */
+export function classNote(detail: string | null | undefined): string | null {
+  const t = detail?.trim();
+  if (!t) return null;
+  const rest = t
+    .replace(/^(หน่วยลงทุน)?ชนิด(หน่วยลงทุน)?/, "")
+    .replace(
+      /ไม่จ่ายเงินปันผล|จ่ายเงินปันผล|สะสมมูลค่า|เพื่อการออม(พิเศษ)?|ไทยเพื่อความยั่งยืน|(เพื่อ)?ผู้ลงทุนทั่วไป|ทั่วไป/g,
+      "",
+    )
+    .replace(/หน่วยลงทุน|แบบ|และ|[\s()]/g, "");
+  return rest ? t : null;
 }
 
 // invest_country_flag → geographic mandate.

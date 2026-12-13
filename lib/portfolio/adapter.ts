@@ -117,6 +117,7 @@ function holdingFromDb(h: DbHolding, quotes: Map<string, FundQuote>, fxRates?: F
     ter: h.ter ?? null,
     source: h.source ?? "",
     quoteSource: h.quoteSource,
+    catalogProjId: h.catalogProjId ?? null,
     instrumentType: h.instrumentType ?? null,
     exposureRegion: h.exposureRegion ?? null,
     riskSpectrum: h.riskSpectrum ?? null,

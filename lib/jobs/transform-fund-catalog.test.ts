@@ -14,7 +14,6 @@ import { describe, expect, it } from "vitest";
 import { makeTestDbContext } from "@/tests/db-helpers";
 import { getMarketDb, runWithDbContext } from "../db/context";
 import { getFundBenchmarks, getFundStatistics } from "../db/queries/fund-enrichment";
-import { getCurrentTer } from "../db/queries/funds";
 import { makeSecRaw, SEC_ENDPOINTS, type SecRawInsert, upsertSecRaw } from "../db/queries/sec-raw";
 import { fundCatalog } from "../db/schema";
 import type { SecFundFeeItem } from "../market/fund-fees";
@@ -456,7 +455,6 @@ describe("transformFundCatalog", () => {
           // current_ter cache picks the actual TER rate (1.2), not the ceiling.
           currentTer: 1.2,
         });
-        expect(getCurrentTer("1234")).toBe(1.2);
       },
     ));
 

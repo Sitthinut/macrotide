@@ -109,7 +109,7 @@ export interface FeeCheckCardLike {
   heldTer: number;
   assetClass: string | null;
   savingsPp: number;
-  alternatives: { abbrName: string; englishName: string | null; ter: number }[];
+  alternatives: { ticker: string; englishName: string | null; ter: number }[];
 }
 
 /**
@@ -153,7 +153,7 @@ export function feeSwitchPrompt(finding: FeeCheckCardLike): FeeSwitchPrompt | nu
   if (!alt) return null;
   const altTer = alt.ter ?? 0;
   const assetClass = finding.assetClass ?? "same-class";
-  const prompt = `I hold ${finding.heldTicker} at a ${finding.heldTer.toFixed(2)}% TER. ${alt.abbrName} offers comparable ${assetClass} exposure at ${altTer.toFixed(2)}%. Walk me through what it would take to switch, and whether the saving justifies the move.`;
+  const prompt = `I hold ${finding.heldTicker} at a ${finding.heldTer.toFixed(2)}% TER. ${alt.ticker} offers comparable ${assetClass} exposure at ${altTer.toFixed(2)}%. Walk me through what it would take to switch, and whether the saving justifies the move.`;
   return {
     display: prompt,
     send: prompt,
@@ -163,7 +163,7 @@ export function feeSwitchPrompt(finding: FeeCheckCardLike): FeeSwitchPrompt | nu
       subject: finding.heldTicker,
       signals: {
         heldTer: Number(finding.heldTer.toFixed(2)),
-        alternative: alt.abbrName,
+        alternative: alt.ticker,
         altTer: Number(altTer.toFixed(2)),
         assetClass,
       },

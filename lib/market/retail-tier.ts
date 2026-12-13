@@ -55,6 +55,14 @@ export const RETAIL_TIER_BADGE: Record<RetailTier, string | null> = {
   institutional: "Inst.",
 };
 
+/** Who a non-retail fund is for, in words, for the fund tools' results. */
+export const RETAIL_TIER_AUDIENCE: Record<Exclude<RetailTier, "retail">, string> = {
+  accredited: "accredited or high-net-worth investors",
+  ultra: "institutional and ultra-high-net-worth investors",
+  provident: "provident funds, joined through an employer",
+  institutional: "institutional investors",
+};
+
 /**
  * The "Access" facet value — which restricted audience the browse list filters
  * to. `undefined` = the retail buy list (default). Provident/institutional funds

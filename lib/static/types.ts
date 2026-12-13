@@ -33,6 +33,8 @@ export interface Holding {
   source: string;
   /** Data-routing key. Present on adapted holdings from /api/holdings. */
   quoteSource?: string;
+  /** The parent fund (SEC proj_id) a Thai holding is anchored to, when known. */
+  catalogProjId?: string | null;
   /**
    * Instrument type for a US (`market`) holding — "etf" | "stock", overlaid from
    * the us_securities catalog. Absent for Thai funds (identified by quoteSource ===

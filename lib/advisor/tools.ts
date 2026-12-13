@@ -13,9 +13,10 @@ import { z } from "zod";
 import { type Bucket, listBuckets } from "../db/queries/buckets";
 import {
   canonicalTicker,
-  findFunds,
+  findFundOptions,
   getCheaperAlternatives,
-  getFundsByAbbr,
+  resolveFundClass,
+  type ShareClassListItem,
 } from "../db/queries/funds";
 import { listHeldQuoteKeys, listHoldings } from "../db/queries/holdings";
 import {
@@ -31,7 +32,9 @@ import { getPortfolioSeries } from "../db/queries/series";
 import { listTransactionsForBuckets, type Transaction } from "../db/queries/transactions";
 import { findUsSecurities } from "../db/queries/us-securities";
 import { BENCHMARK_TR_OPTIONS, getBenchmarkReturnPct } from "../market/benchmarks";
+import { classNote } from "../market/fund-classify";
 import { fxRatesForHoldings } from "../market/fx";
+import { RETAIL_TIER_AUDIENCE } from "../market/retail-tier";
 import { QUOTE_SOURCES } from "../market/sources";
 import { cleanUsSecurityName } from "../market/us-security-name";
 import { adaptModelPortfolio, adaptPortfolios } from "../portfolio/adapter";
@@ -45,6 +48,7 @@ import type { Holding as AdapterHolding, ModelPortfolio } from "../static/types"
 import {
   type BucketSummary,
   type CheaperOutput,
+  CLASS_ACCESS_NOTE,
   type FundsOutput,
   type PerformanceOutput,
   type PortfolioOutput,
@@ -63,6 +67,61 @@ export interface AdvisorToolOptions {
 function round(n: number, dp = 2): number {
   const f = 10 ** dp;
   return Math.round(n * f) / f;
+}
+
+// ─── fund rows (find_funds, find_cheaper_alternatives) ───────────────────────
+
+/**
+ * Who a class is for when the data says it isn't the general public, else null. Null
+ * is not "open to you": the SEC data leaves many classes' audience unstated.
+ */
+function availabilityOf(c: ShareClassListItem): string | null {
+  if (c.retailTier !== "retail")
+    return `not open to the general public: ${RETAIL_TIER_AUDIENCE[c.retailTier]}`;
+  switch (c.investorType) {
+    case "institutional":
+      return "not open to the general public: institutional investors";
+    case "insurance":
+      return "not open to the general public: sold through an insurance policy";
+    case "restricted":
+      return "not open to the general public: a specific investor group";
+    default:
+      return null;
+  }
+}
+
+/** The facts that differ between the share classes of one fund. */
+function classRow(c: ShareClassListItem) {
+  return {
+    /** The share-class code: what a holding is recorded and priced under. */
+    abbr: c.ticker,
+    // TER is the headline fee — the all-in annual cost as a percent. Null means the
+    // SEC hasn't published a Total Fee and Expense for this class.
+    terPct: c.ter,
+    terLabel: c.ter == null ? "TER not published" : `${c.ter.toFixed(2)}% p.a.`,
+    taxIncentiveType: c.taxIncentiveType,
+    distributionPolicy: c.distributionPolicy,
+    availability: availabilityOf(c),
+    classNote: classNote(c.classDetailTh),
+  };
+}
+
+/** One share class with its fund's own facts, for a tool result. */
+function fundRow(c: ShareClassListItem) {
+  return {
+    projId: c.projId,
+    ...classRow(c),
+    /** The SEC's code for the whole fund; not always a code that can be held. */
+    fundAbbr: c.abbrName,
+    englishName: c.englishName,
+    amc: c.amcName,
+    assetClass: c.assetClass,
+    managementStyle: c.managementStyle,
+    isIndex: c.indexType === "index",
+    investRegion: c.investRegion,
+    isFeederFund: c.isFeederFund,
+    feederMasterFund: c.feederMasterFund,
+  };
 }
 
 // ─── per-portfolio scoping helpers (Wave 1) ─────────────────────────────────
@@ -1122,9 +1181,14 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
 
   const find_funds = tool({
     description:
-      "Search the SEC-registered Thai mutual fund catalog and return funds that " +
-      "match a TARGET EXPOSURE, sorted CHEAPEST FIRST by their all-in annual fee " +
-      "(TER). Use this tool whenever the user asks 'which fund gives me [exposure]', " +
+      "Search the SEC-registered Thai mutual fund catalog and return the SHARE CLASSES " +
+      "that match a TARGET EXPOSURE, sorted CHEAPEST FIRST by their all-in annual fee " +
+      "(TER). Each row is one fund under its best-matching class, with its other classes " +
+      "below; every code is one a user can hold, with that class's own fee, tax wrapper " +
+      "and dividend policy. Classes of a fund can charge very different fees, often " +
+      "because one is sold only through a certain channel: the Thai class label says so " +
+      "where the SEC data does, and the fund company's page settles who can buy it, so " +
+      "never tell the user a class is open to them. Use this tool whenever the user asks 'which fund gives me [exposure]', " +
       "'what's the lowest-fee S&P 500 / global / bond fund', 'cheapest index fund', " +
       "'cheapest SSF equity fund', or needs a concrete fund recommendation. " +
       "The fee is THE controllable edge for an index investor — this tool names the " +
@@ -1209,8 +1273,9 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         .string()
         .optional()
         .describe(
-          "Free-text search against fund name and investment-policy text. Good for finding " +
-            "funds by theme (e.g. 'gold', 'REIT') or when no normalized index family fits. " +
+          "Free-text search against fund and share-class codes, fund names and " +
+            "investment-policy text. Good for looking up a code, for finding funds by theme " +
+            "(e.g. 'gold', 'REIT') or when no normalized index family fits. " +
             "NOTE: with a query, results are ranked by match relevance, not fee — use " +
             "trackingIndex for cheapest-index questions, and regionFocus/sectorFocus when you " +
             "know the region/theme. Combine with assetClass for best results.",
@@ -1221,7 +1286,10 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         .positive()
         .max(30)
         .optional()
-        .describe("Max funds to return (default 10). Keep this small — present the top options."),
+        .describe(
+          "Max funds to return, each with its share classes (default 10). Keep this small — " +
+            "present the top options.",
+        ),
     }),
     // Model sees a compact one-line-per-fund view (#60); the UI gets the full list.
     toModelOutput: ({ output }) => ({
@@ -1239,7 +1307,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       query,
       limit,
     }) => {
-      const funds = findFunds({
+      const funds = findFundOptions({
         assetClass,
         indexOnly,
         taxIncentive,
@@ -1265,35 +1333,21 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       }
 
       const items = funds.map((f) => ({
-        projId: f.projId,
-        abbr: f.abbrName ?? f.projId,
-        englishName: f.englishName ?? null,
-        amc: f.amcName ?? null,
-        assetClass: f.assetClass ?? null,
-        // TER is the headline fee — the all-in annual cost as a percent.
-        // Null means the SEC hasn't published a Total Fee and Expense for this fund.
-        terPct: f.ter,
-        terLabel: f.ter == null ? "TER not published" : `${f.ter.toFixed(2)}% p.a.`,
-        // Enrichment fields — the advisor uses these to describe the fund accurately.
-        managementStyle: f.managementStyle ?? null,
-        isIndex: f.managementStyle === "PN" || f.managementStyle === "PM",
-        taxIncentiveType: f.taxIncentiveType ?? null,
-        distributionPolicy: f.distributionPolicy ?? null,
-        investRegion: f.investRegion ?? null,
-        isFeederFund: f.isFeederFund,
-        feederMasterFund: f.feederMasterFund ?? null,
+        ...fundRow(f),
+        // Only what differs between classes; the rest is the fund's, given above.
+        otherClasses: f.otherClasses.map(classRow),
       }));
 
       // With a text query results arrive in RELEVANCE order, so items[0] is the
-      // best match, not the cheapest — name the true lowest-TER fund explicitly.
-      // Zero TER means "fee not actualized", not free — treat like null.
-      const effTer = (t: number | null) => (t != null && t > 0 ? t : null);
-      const cheapest = items.reduce((best, i) => {
-        const ti = effTer(i.terPct);
-        const tb = effTer(best.terPct);
-        return ti != null && (tb == null || ti < tb) ? i : best;
-      }, items[0]);
-      const hasTer = items.filter((i) => i.terPct != null).length;
+      // best match, not the cheapest — name the true lowest-TER class explicitly,
+      // among those not flagged as closed to the public. Null when no fee is known.
+      const cheapest = items
+        .flatMap((i) => [i, ...i.otherClasses])
+        .filter((c) => c.terPct != null && c.availability == null)
+        .reduce<ReturnType<typeof classRow> | null>(
+          (best, c) => (best?.terPct == null || (c.terPct as number) < best.terPct ? c : best),
+          null,
+        );
       const indexCount = items.filter((i) => i.isIndex).length;
 
       const contextNote =
@@ -1311,36 +1365,40 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         ok: true as const,
         count: funds.length,
         funds: items,
-        cheapestAbbr: cheapest.abbr,
+        cheapestAbbr: cheapest?.abbr ?? null,
         ordering: orderNote,
         message:
           `Found ${funds.length} fund${funds.length === 1 ? "" : "s"} — ${orderNote}. ` +
           contextNote +
-          (hasTer > 0
+          (cheapest
             ? `Lowest TER: ${cheapest.terLabel} (${cheapest.abbr}). ` +
               "Fee is the single most controllable factor in long-run return — " +
-              "lead with the cheapest option that matches the target exposure."
+              "lead with the cheapest option that matches the target exposure. "
             : "No TER data available for these funds — suggest the user verify fees " +
-              "on the fund factsheet before committing."),
+              "on the fund factsheet before committing. ") +
+          CLASS_ACCESS_NOTE,
       };
     },
   });
 
   const find_cheaper_alternatives = tool({
     description:
-      "Given a fund the user already holds (by ticker/abbr or SEC project id), find " +
-      "cheaper funds in the same asset class or category — strictly lower TER, " +
-      "ranked lowest-fee first. Use this to surface the 'fee-creep' opportunity: " +
-      "'you hold X at Y% TER; here are cheaper funds with the same exposure.' " +
-      "Call read_portfolio first to see the user's holdings and identify candidates. " +
-      "Always present the fee delta prominently — it compounds against the user every year.",
+      "Given a fund the user already holds (by the share-class code in their portfolio, the " +
+      "fund's own code or its SEC project id), find cheaper share classes with comparable " +
+      "exposure IN THE SAME TAX WRAPPER — strictly lower TER than the held class, ranked " +
+      "lowest-fee first, including a cheaper class of the same fund. Use this to surface the " +
+      "'fee-creep' opportunity: 'you hold X at Y% TER; here are cheaper funds with the same " +
+      "exposure.' Call read_portfolio first to see the user's holdings and identify candidates. " +
+      "Always present the fee delta prominently — it compounds against the user every year. " +
+      "A class can be cheap because only some buyers or channels can get it: say the fund " +
+      "company's page settles that, and never tell the user a class is open to them.",
     inputSchema: z.object({
       fundAbbr: z
         .string()
         .optional()
         .describe(
-          "The fund's abbreviated ticker/symbol (e.g. 'K-USA-A(A)'). " +
-            "Provide this OR projId — not both.",
+          "The fund code as held (e.g. 'K-USA-A(A)'). Pass the exact share-class code: " +
+            "classes of one fund charge different fees. Provide this OR projId — not both.",
         ),
       projId: z
         .string()
@@ -1360,28 +1418,9 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       value: shapeForModel.cheaper(output as CheaperOutput),
     }),
     execute: async ({ fundAbbr, projId, limit }) => {
-      // Resolve projId from abbr if needed.
-      let resolvedProjId = projId?.trim();
-      let resolvedAbbr = fundAbbr?.trim();
-
-      if (!resolvedProjId && resolvedAbbr) {
-        const matches = getFundsByAbbr([resolvedAbbr]);
-        if (matches.length === 0) {
-          return {
-            ok: true as const,
-            count: 0,
-            alternatives: [],
-            message:
-              `Could not find a fund with abbreviation "${resolvedAbbr}" in the catalog. ` +
-              "The daily SEC refresh may not have run yet, or the abbreviation may differ from " +
-              "what's in the catalog. Try the SEC project id instead.",
-          };
-        }
-        resolvedProjId = matches[0].projId;
-        resolvedAbbr = matches[0].abbrName ?? resolvedAbbr;
-      }
-
-      if (!resolvedProjId) {
+      const id = projId?.trim();
+      const code = fundAbbr?.trim();
+      if (!id && !code) {
         return {
           ok: false as const,
           count: 0,
@@ -1390,68 +1429,73 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         };
       }
 
-      const peers = getCheaperAlternatives(resolvedProjId, limit ?? 5);
-
-      if (peers.length === 0) {
-        // Distinguish between "ref fund not found / no TER" vs "already the cheapest".
+      const held = resolveFundClass(id ? { projId: id } : { ticker: code as string });
+      if (!held) {
         return {
           ok: true as const,
           count: 0,
           alternatives: [],
-          referenceAbbr: resolvedAbbr ?? resolvedProjId,
           message:
-            peers.length === 0
-              ? `No cheaper alternatives found for ${resolvedAbbr ?? resolvedProjId}. ` +
-                "Either it's already the lowest-fee option in its class, or the catalog " +
-                "doesn't have TER data for this fund yet."
-              : "",
+            `Could not find a fund with ${id ? "project id" : "code"} "${id || code}" in the ` +
+            "catalog. The daily SEC refresh may not have run yet, or the code may differ from " +
+            "what's in the catalog. Look it up with find_funds and a query.",
         };
       }
 
-      // We need the reference TER to compute deltas.
-      // getCheaperAlternatives already filtered to strictly-cheaper; the ref TER
-      // is peers[0].ter + delta, but we don't have it directly here. Re-resolve.
-      const refFunds = getFundsByAbbr(resolvedAbbr ? [resolvedAbbr] : []);
-      const refProjIdFinal = resolvedProjId;
-      // Get ref TER from the first peer's ter vs the position — use the query result
-      // shape: peers are sorted cheapest-first and all have ter < refTer.
-      // We don't have refTer directly without calling getCurrentTer again, but
-      // we can infer it from the result list's context. For the message we
-      // compute an approximate delta from cheapest peer.
-      const cheapestPeer = peers[0];
+      const ref = classRow(held.item);
+      const reference = {
+        referenceAbbr: ref.abbr,
+        referenceTerPct: ref.terPct,
+        referenceTerLabel: ref.terLabel,
+        referenceNote: held.assumed
+          ? `${id || code} has several share classes with their own fees; compared as ${ref.abbr}. ` +
+            "Pass the exact class code held for an exact comparison."
+          : null,
+      };
+      const noteTail = reference.referenceNote ? ` ${reference.referenceNote}` : "";
+
+      if (ref.terPct == null) {
+        return {
+          ok: true as const,
+          count: 0,
+          alternatives: [],
+          ...reference,
+          message:
+            `The fee of ${ref.abbr} is not published in the SEC data, so there is nothing to ` +
+            `compare. Its fund company's factsheet has the figure.${noteTail}`,
+        };
+      }
+
+      const peers = getCheaperAlternatives(held.item, limit ?? 5);
+      if (peers.length === 0) {
+        return {
+          ok: true as const,
+          count: 0,
+          alternatives: [],
+          ...reference,
+          message:
+            `No cheaper alternatives found for ${ref.abbr} (${ref.terLabel}): nothing with a ` +
+            `published fee has comparable exposure in the same tax wrapper for less.${noteTail}`,
+        };
+      }
 
       const items = peers.map((f) => ({
-        projId: f.projId,
-        abbr: f.abbrName ?? f.projId,
-        englishName: f.englishName ?? null,
-        amc: f.amcName ?? null,
-        assetClass: f.assetClass ?? null,
-        terPct: f.ter,
-        terLabel: f.ter == null ? "TER not published" : `${f.ter.toFixed(2)}% p.a.`,
-        managementStyle: f.managementStyle ?? null,
-        isIndex: f.managementStyle === "PN" || f.managementStyle === "PM",
-        taxIncentiveType: f.taxIncentiveType ?? null,
-        investRegion: f.investRegion ?? null,
-        isFeederFund: f.isFeederFund,
-        feederMasterFund: f.feederMasterFund ?? null,
+        ...fundRow(f),
+        sameFund: f.projId === held.item.projId,
       }));
-
-      void refFunds; // used for projId resolution only
-      void refProjIdFinal;
-
       return {
         ok: true as const,
-        count: peers.length,
+        count: items.length,
         alternatives: items,
-        referenceAbbr: resolvedAbbr ?? resolvedProjId,
-        cheapestAlternativeAbbr: cheapestPeer.abbrName ?? cheapestPeer.projId,
+        ...reference,
+        cheapestAlternativeAbbr: items[0].abbr,
         message:
-          `Found ${peers.length} cheaper alternative${peers.length === 1 ? "" : "s"} for ` +
-          `${resolvedAbbr ?? resolvedProjId} — all with lower TER, sorted cheapest first. ` +
-          `Best: ${cheapestPeer.abbrName ?? cheapestPeer.projId} at ` +
-          `${cheapestPeer.ter?.toFixed(2) ?? "?"}% p.a. ` +
+          `Found ${items.length} cheaper alternative${items.length === 1 ? "" : "s"} for ` +
+          `${ref.abbr} (${ref.terLabel}) — all with lower TER, sorted cheapest first. ` +
+          `Best: ${items[0].abbr} at ${items[0].terLabel} ` +
           "Even a 0.5% TER difference compounds materially over a 10-year horizon — " +
-          "present this as the fee-creep opportunity and offer to propose a switch.",
+          "present this as the fee-creep opportunity and offer to propose a switch. " +
+          `${CLASS_ACCESS_NOTE}${noteTail}`,
       };
     },
   });

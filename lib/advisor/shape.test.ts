@@ -305,6 +305,23 @@ describe("fundsModelText", () => {
     expect(t).toContain("EXAMPLE-FUND-SSF1: 0.45% p.a. (index, SSF, foreign, feeder)");
   });
 
+  it("folds other classes onto one line and counts the ones it leaves out", () => {
+    const sibling = (n: number) => ({
+      abbr: `EXAMPLE-FUND-C${n}`,
+      terLabel: "0.50% p.a.",
+      taxIncentiveType: null,
+      distributionPolicy: n === 1 ? "dividend" : "accumulating",
+    });
+    const [first] = funds.funds;
+    const t = fundsModelText({
+      ...funds,
+      funds: [{ ...first, otherClasses: [1, 2, 3, 4, 5, 6].map(sibling) }],
+    });
+    expect(t).toContain("  same fund: EXAMPLE-FUND-C1: 0.50% p.a. (dividend); EXAMPLE-FUND-C2");
+    expect(t).toContain("; +2 more");
+    expect(t).not.toContain("EXAMPLE-FUND-C5");
+  });
+
   it("returns the message on an empty result", () => {
     expect(fundsModelText({ count: 0, funds: [], message: "No funds found." })).toBe(
       "No funds found.",
@@ -317,7 +334,13 @@ describe("cheaperModelText", () => {
     count: 1,
     referenceAbbr: "EXAMPLE-FUND-A",
     alternatives: [
-      { abbr: "EXAMPLE-FUND-D", terLabel: "0.20% p.a.", isIndex: true, investRegion: "foreign" },
+      {
+        abbr: "EXAMPLE-FUND-D",
+        terLabel: "0.20% p.a.",
+        taxIncentiveType: null,
+        isIndex: true,
+        investRegion: "foreign",
+      },
     ],
     message: "Found 1 cheaper alternative.",
   };

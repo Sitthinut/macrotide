@@ -262,60 +262,113 @@ export function performanceModelText(o: PerformanceOutput): string {
 }
 
 // ─── find_funds ─────────────────────────────────────────────────────────────
+
+/** Closes every list of share classes: the data never says a class is open to this user. */
+export const CLASS_ACCESS_NOTE =
+  "Each code is one share class with its own fee. Which channel sells it and who may buy it " +
+  "is for the fund company's page to settle; check there before buying or switching.";
+
+/** The facts that differ between the share classes of one fund. */
+export interface ClassRow {
+  abbr: string;
+  terLabel: string;
+  taxIncentiveType: string | null;
+  distributionPolicy?: string | null;
+  /** Who the class is for, when the data says it isn't the general public. */
+  availability?: string | null;
+  /** The SEC's Thai class label, where it adds a channel or an audience. */
+  classNote?: string | null;
+}
+
 export interface FundsOutput {
   count: number;
-  funds: {
-    abbr: string;
-    terLabel: string;
+  funds: (ClassRow & {
     isIndex: boolean;
-    taxIncentiveType: string | null;
     investRegion: string | null;
     isFeederFund: boolean;
-  }[];
+    otherClasses?: ClassRow[];
+  })[];
   cheapestAbbr?: string | null;
   /** How the list is ordered — relevance when a text query was used. */
   ordering?: string;
   message: string;
 }
 
+/** Sibling classes named per fund in the model's view; the rest are counted. */
+const MAX_SIBLINGS = 4;
+
+const classTags = (c: ClassRow) => [
+  c.taxIncentiveType,
+  // Accumulating is the norm, so only the exception is worth the tokens.
+  c.distributionPolicy === "dividend" ? "dividend" : null,
+];
+const classCaveats = (c: ClassRow) => [c.availability, c.classNote];
+const inParens = (tags: (string | null | undefined)[]) => {
+  const kept = tags.filter(Boolean).join(", ");
+  return kept ? ` (${kept})` : "";
+};
+
+function siblingsLine(others: ClassRow[] | undefined): string {
+  if (!others?.length) return "";
+  const named = others
+    .slice(0, MAX_SIBLINGS)
+    .map((c) => `${c.abbr}: ${c.terLabel}${inParens([...classTags(c), ...classCaveats(c)])}`);
+  const more = others.length - named.length;
+  return `\n  same fund: ${named.join("; ")}${more > 0 ? `; +${more} more` : ""}`;
+}
+
 function fundLine(f: FundsOutput["funds"][number]): string {
   const tags = [
     f.isIndex ? "index" : null,
-    f.taxIncentiveType,
+    ...classTags(f),
     f.investRegion,
     f.isFeederFund ? "feeder" : null,
-  ]
-    .filter(Boolean)
-    .join(", ");
-  return `- ${f.abbr}: ${f.terLabel}${tags ? ` (${tags})` : ""}`;
+    ...classCaveats(f),
+  ];
+  return `- ${f.abbr}: ${f.terLabel}${inParens(tags)}${siblingsLine(f.otherClasses)}`;
 }
 
 export function fundsModelText(o: FundsOutput): string {
   if (!o.count) return o.message;
   const head = `${o.count} fund(s), ${o.ordering ?? "cheapest first"}${o.cheapestAbbr ? ` (lowest TER: ${o.cheapestAbbr})` : ""}:`;
-  return `${head}\n${o.funds.map(fundLine).join("\n")}`;
+  return `${head}\n${o.funds.map(fundLine).join("\n")}\n${CLASS_ACCESS_NOTE}`;
 }
 
 // ─── find_cheaper_alternatives ──────────────────────────────────────────────
 export interface CheaperOutput {
   count: number;
-  alternatives: {
-    abbr: string;
-    terLabel: string;
+  alternatives: (ClassRow & {
     isIndex: boolean;
     investRegion: string | null;
-  }[];
+    /** Another class of the fund the user already holds. */
+    sameFund?: boolean;
+  })[];
   referenceAbbr?: string;
+  referenceTerLabel?: string;
+  /** Set when the input named a fund with several classes and one stood in for it. */
+  referenceNote?: string | null;
   message: string;
 }
 
 export function cheaperModelText(o: CheaperOutput): string {
   if (!o.count) return o.message;
   const lines = o.alternatives.map((f) => {
-    const tags = [f.isIndex ? "index" : null, f.investRegion].filter(Boolean).join(", ");
-    return `- ${f.abbr}: ${f.terLabel}${tags ? ` (${tags})` : ""}`;
+    const tags = [
+      f.sameFund ? "same fund, another class" : null,
+      f.isIndex ? "index" : null,
+      ...classTags(f),
+      f.investRegion,
+      ...classCaveats(f),
+    ];
+    return `- ${f.abbr}: ${f.terLabel}${inParens(tags)}`;
   });
-  return `Cheaper than ${o.referenceAbbr ?? "the held fund"} (${o.count}, cheapest first):\n${lines.join("\n")}`;
+  const held = `${o.referenceAbbr ?? "the held fund"}${o.referenceTerLabel ? ` (${o.referenceTerLabel})` : ""}`;
+  return [
+    `Cheaper than ${held} (${o.count}, cheapest first):`,
+    ...lines,
+    ...(o.referenceNote ? [o.referenceNote] : []),
+    CLASS_ACCESS_NOTE,
+  ].join("\n");
 }
 
 /**

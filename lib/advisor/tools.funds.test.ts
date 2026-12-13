@@ -1,6 +1,6 @@
 // Tests for the fee-aware advisor tools: find_funds and find_cheaper_alternatives.
 //
-// These tools are the consumer side of the fund catalog — they wrap findFunds()
+// These tools are the consumer side of the fund catalog — they wrap findFundOptions()
 // and getCheaperAlternatives() with AI-SDK tool shapes and product-voice copy.
 // Tests verify the tool output shapes, fee-first framing, and edge-case handling.
 import { readdirSync, readFileSync } from "node:fs";
@@ -486,7 +486,7 @@ describe("advisor tools — find_cheaper_alternatives", () => {
     expect(result.message).toMatch(/cheaper/i);
   });
 
-  it("resolves fundAbbr to projId via getFundsByAbbr", async () => {
+  it("resolves a fund by its code", async () => {
     const result = (await withFresh(async () => {
       seedFund("HELD_ID", { assetClass: "equity", ter: 0.8, abbrName: "MY-FUND" });
       seedFund("ALT_ID", { assetClass: "equity", ter: 0.3 });

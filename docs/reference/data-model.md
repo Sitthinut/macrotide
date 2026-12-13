@@ -83,8 +83,8 @@ class gets its own row in **`fund_share_classes`**:
 | `ticker` | The **priceable id** — holdable identifier + NAV cache-key tail |
 | `class_detail_th` | Raw Thai class detail string |
 | `distribution_policy` | `accumulating` \| `dividend` \| NULL (parsed from `class_detail_th`) |
-| `investor_type` | `retail` \| `restricted` \| `institutional` \| `insurance` \| NULL. Browse hides `institutional`/`insurance` classes (uninvestable directly), keeps `retail`/NULL, and down-ranks `restricted` (provident/private/special-group — investable in principle, not sold to the public); search keeps `institutional`/`insurance` too but demotes them (surface only on a strong/exact match) |
-| `tax_incentive_type` | Per-class wrapper: `SSF` \| `RMF` \| `ThaiESG` \| NULL |
+| `investor_type` | `retail` \| `restricted` \| `institutional` \| `insurance` \| NULL. Browse hides `institutional`/`insurance` classes (uninvestable directly), keeps `retail`/NULL, and down-ranks `restricted` (provident/private/special-group — investable in principle, not sold to the public); the fund tools leave all three out; search keeps `institutional`/`insurance` too but demotes them (surface only on a strong/exact match) |
+| `tax_incentive_type` | Per-class wrapper: `SSF` \| `SSFX` \| `RMF` \| `ThaiESG` \| `ThaiESGX` \| NULL. The SEC leaves its label blank for many funds (every RMF), so reads fall back to the wrapper named in the fund's official Thai name (`taxWrapperOf`) |
 | `isin_code` | Per-class ISIN |
 | `current_ter` | Per-class total expense ratio %, derived from `fund_fees` (NULL when unpublished) |
 
@@ -135,6 +135,28 @@ the catalog, de-duped per class — **no extra API calls**. Queries live in
 [lib/market/share-class-select.ts](../../lib/market/share-class-select.ts)'s
 `pickDefaultClass` chooses the default class (retail-first, then accumulating).
 Why parent and class are split: [explanation/architecture.md § Market data](../explanation/architecture.md#market-data).
+
+**Reading a class.** The fund tools (`find_funds`, `find_cheaper_alternatives`),
+the fee check and the look-through all work on classes, in
+[lib/db/queries/funds.ts](../../lib/db/queries/funds.ts):
+
+- `resolveFundClass` turns a held or typed code into its class and parent. It goes
+  through `resolveCatalogSymbol`, so a holding follows its own anchor. A parent code
+  or project id of a multi-class fund names no class, so the main public class stands
+  in for it and the result says so (`assumed`).
+- **A fee is the class's own or unknown.** The fund tools never show the parent's fee
+  for a class that has none published, and a `0` counts as not published. In a
+  single-class fund the two are the same fee. The Explore list does fall back to the
+  parent's fee.
+- `findFundOptions` folds the Explore ranking into one row per fund, led by its
+  cheapest public class (or the class a search names), so a fund with ten classes
+  takes one slot and no code or fee is lost.
+- Classes whose audience isn't the general public are left out of browse results and
+  labelled when a search names them. A blank audience is not read as "open to
+  everyone": the tools show the SEC's class label and leave the rest to the fund
+  company's page.
+- `getCheaperAlternatives` compares within one tax wrapper and keeps a place for a
+  cheaper class of the held fund.
 
 #### Holding metadata ownership
 

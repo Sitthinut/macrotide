@@ -6,6 +6,7 @@ import {
   classifyInvestorType,
   classifyInvestRegion,
   classifyTaxIncentive,
+  classNote,
   deriveAssetClass,
   distributionFromDividendPolicy,
   indexTypeFromManagementStyle,
@@ -14,6 +15,7 @@ import {
   shouldFetchFees,
   statusFromSec,
   stripPolicyHtml,
+  taxWrapperOf,
 } from "./fund-classify";
 
 describe("statusFromSec", () => {
@@ -144,6 +146,44 @@ describe("classifyTaxIncentive", () => {
     expect(classifyTaxIncentive("กองทุนรวมเพื่อการเลี้ยงชีพ")).toBe("RMF");
     expect(classifyTaxIncentive(null)).toBeNull();
   });
+
+  it("keeps the one-off special wrappers apart from the ordinary ones", () => {
+    expect(classifyTaxIncentive("ชนิดเพื่อการออมพิเศษ")).toBe("SSFX");
+    expect(classifyTaxIncentive("กองทุนเปิดตัวอย่าง ไทยเพื่อความยั่งยืนแบบพิเศษ")).toBe("ThaiESGX");
+  });
+});
+
+describe("taxWrapperOf", () => {
+  const rmfName = "กองทุนเปิดตัวอย่าง หุ้นโลก เพื่อการเลี้ยงชีพ";
+
+  it("reads the class detail, then the SEC label, then the fund's name", () => {
+    expect(taxWrapperOf("ชนิดเพื่อการออมพิเศษ", "SSF", null)).toBe("SSFX");
+    expect(taxWrapperOf("ชนิด A", "SSF", rmfName)).toBe("SSF");
+    expect(taxWrapperOf(null, null, rmfName)).toBe("RMF");
+    expect(taxWrapperOf("ชนิดสะสมมูลค่า", null, "กองทุนเปิดตัวอย่าง หุ้นโลก")).toBeNull();
+  });
+
+  it("does not read a provident-fund class as an RMF", () => {
+    expect(taxWrapperOf("ชนิดกองทุนสำรองเลี้ยงชีพ", null, "กองทุนเปิดตัวอย่าง")).toBeNull();
+  });
+});
+
+describe("classNote", () => {
+  it("keeps a detail that names a channel or an audience", () => {
+    for (const d of ["ชนิดช่องทางอิเล็กทรอนิกส์", "ชนิดผู้ลงทุนกลุ่ม/บุคคล", "ชนิดสะสมมูลค่า USD"])
+      expect(classNote(d)).toBe(d);
+  });
+
+  it("drops one that only repeats the dividend policy or the tax wrapper", () => {
+    for (const d of [
+      "ชนิดสะสมมูลค่า",
+      "หน่วยลงทุนชนิดจ่ายเงินปันผล",
+      "ชนิดเพื่อการออมแบบสะสมมูลค่า",
+      "ชนิดผู้ลงทุนทั่วไป",
+      null,
+    ])
+      expect(classNote(d)).toBeNull();
+  });
 });
 
 describe("classifyDistribution", () => {
@@ -169,10 +209,32 @@ describe("classifyInvestorType", () => {
     expect(classifyInvestorType("ชนิดผู้ลงทุนกลุ่ม")).toBe("restricted");
     expect(classifyInvestorType("ชนิดผู้ลงทุนกลุ่มพิเศษ(สะสมมูลค่า)")).toBe("restricted");
     expect(classifyInvestorType("ชนิดผู้ลงทุนพิเศษ")).toBe("restricted");
+    expect(classifyInvestorType("ชนิดรองรับกองทุนสำรองเลี้ยงชีพ")).toBe("restricted");
+    expect(classifyInvestorType("ชนิดหน่วยลงทุน PVD")).toBe("restricted");
+  });
+
+  it("reads ำ written as two characters the same as the single one", () => {
+    expect(classifyInvestorType("ชนิดกองทุนส\u0e4d\u0e32รองเลี้ยงชีพ")).toBe("restricted");
+  });
+
+  it("tags classes for companies or other funds only as restricted, unless individuals may buy too", () => {
+    expect(classifyInvestorType("หน่วยลงทุนชนิดเพื่อผู้ลงทุนนิติบุคคล")).toBe("restricted");
+    expect(classifyInvestorType("หน่วยลงทุนชนิดจ่ายเงินปันผล สำหรับนิติบุคคล (ID)")).toBe("restricted");
+    expect(classifyInvestorType("ชนิดผู้ลงทุนประเภทกองทุนรวม")).toBe("restricted");
+    expect(classifyInvestorType("ชนิดสำหรับผู้ลงทุนประเภทกองทุนส่วนบุคคลและจ่ายเงินปันผล")).toBe("restricted");
+    expect(classifyInvestorType("ชนิดผู้ลงทุนเฉพาะกลุ่มหรือบุคคล")).toBe("restricted");
+    expect(classifyInvestorType("ชนิดสะสมมูลค่าสำหรับบุคคลธรรมดาและนิติบุคคล")).toBeNull();
+  });
+
+  it("tags classes for money already in the fund family as restricted", () => {
+    expect(classifyInvestorType("ชนิดเงินลงทุนเดิม")).toBe("restricted");
+    expect(classifyInvestorType("ชนิดครบเงื่อนไขทางภาษี(สะสมมูลค่า)")).toBe("restricted");
+    expect(classifyInvestorType("ชนิดหมดสิทธิประโยชน์ทางภาษี")).toBe("restricted");
   });
 
   it("tags unit-linked classes as insurance via ควบประกัน", () => {
     expect(classifyInvestorType("ชนิดควบประกัน")).toBe("insurance");
+    expect(classifyInvestorType("ชนิดยูนิตลิงค์")).toBe("insurance");
     expect(classifyInvestorType("ชนิดสะสมมูลค่า สำหรับผู้ที่ลงทุนในกรมธรรม์ประกันชีวิตควบหน่วยลงทุน")).toBe(
       "insurance",
     );

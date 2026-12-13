@@ -258,6 +258,30 @@ export function listShareClassesByProj(projId: string): LiveShareClass[] {
   );
 }
 
+/** {@link listShareClassesByProj} for many funds in one query, keyed by proj_id. */
+export function listShareClassesByProjs(projIds: string[]): Map<string, LiveShareClass[]> {
+  const out = new Map<string, LiveShareClass[]>();
+  if (projIds.length === 0) return out;
+  // json_each carries the id list as one bound value, so it can't hit SQLite's
+  // variable limit however large the catalog grows.
+  const rows = getMarketDb()
+    .select()
+    .from(fundShareClasses)
+    .where(
+      and(
+        sql`${fundShareClasses.projId} IN (SELECT value FROM json_each(${JSON.stringify(projIds)}))`,
+        HAS_TICKER,
+      ),
+    )
+    .all();
+  for (const c of liveTickers(rows)) {
+    const list = out.get(c.projId);
+    if (list) list.push(c);
+    else out.set(c.projId, [c]);
+  }
+  return out;
+}
+
 /** Resolve a priceable ticker to its share class (+ parent proj_id), or undefined. */
 export function getShareClassByTicker(ticker: string): ShareClass | undefined {
   return getMarketDb()

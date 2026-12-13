@@ -137,14 +137,16 @@ All tools run on the caller's data only. The read tools are marked
 | `read_plan` | The written plan (markdown) and its parsed sections |
 | `read_journal` | Journal entries with their ids, newest first (pinned lead), filtered by `kind`, `tag`, `since`; paged |
 | `read_transactions` | Ledger events with their ids, newest first, filtered by `portfolio`, `ticker`, `kind`, `since`, `until`; paged (50 a page, up to 200); marks broker-synced rows |
-| `find_funds` | Thai fund share classes by tracked index, asset class, region, sector or free text, cheapest first |
-| `find_cheaper_alternatives` | Lower-fee funds with the same exposure as a given fund |
+| `find_funds` | Thai funds by tracked index, asset class, region, sector or free text, cheapest first (by relevance for free text). One row per fund, under the share class that fits best, with its other classes listed below it; every code can be held, and carries that class's own fee, tax wrapper and dividend policy. `limit` counts funds |
+| `find_cheaper_alternatives` | Share classes with a lower fee than the one held, with comparable exposure and the same tax wrapper, including a cheaper class of the same fund. Takes a class code, a fund's own code or an SEC project id |
 | `find_us_securities` | US stocks and ETFs by symbol or name |
 
 These are the in-app Advisor's tools ([`lib/advisor/tools.ts`](../../lib/advisor/tools.ts)),
 adapted in [`lib/mcp/server.ts`](../../lib/mcp/server.ts), so an agent sees the
 same figures the Advisor does. `read_journal` and `read_transactions` are
 MCP-native so they can page and return the ids the edit and delete tools take.
+How the fund tools treat unpublished fees and classes not sold to the public:
+[data-model.md § Parent fund vs. share classes](./data-model.md#parent-fund-vs-share-classes).
 
 ### Write tools
 

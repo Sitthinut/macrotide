@@ -1,7 +1,8 @@
 // GET /api/portfolio/fee-creep — fee-creep analysis for the current portfolio.
 //
-// Returns the list of held funds that have a cheaper active peer with the same
-// exposure (asset class + geographic region). Each finding includes the held
+// Returns the list of held share classes that have a cheaper active peer with the
+// same exposure (asset class + geographic region) and tax wrapper, another class of
+// the same fund included. Each finding includes the held
 // fund's name, current TER, up to three cheaper alternatives sorted
 // cheapest-first, the potential annual fee saving in percentage-points, and its
 // deterministic suppression key (so the client can Archive / reject it without

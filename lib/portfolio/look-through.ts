@@ -11,7 +11,7 @@
 
 import { getFeederLookThroughHoldings } from "@/lib/db/queries/feeder-enrichment";
 import { getFundTopHoldings } from "@/lib/db/queries/fund-enrichment";
-import { getFundsByAbbr } from "@/lib/db/queries/funds";
+import { resolveShareClassByTicker } from "@/lib/db/queries/funds";
 import type { Holding } from "@/lib/static/types";
 import type { LookThrough } from "./health";
 import {
@@ -49,6 +49,16 @@ function underlyingFor(projId: string): UnderlyingHolding[] | null {
 }
 
 /**
+ * The parent fund behind a holding — underlying holdings are a fund-level fact. The
+ * catalog anchor names it outright; an unanchored code resolves as a share class
+ * first. Cash accounts and US holdings aren't in the Thai catalog.
+ */
+function fundOf(h: Holding): string | null {
+  if (h.quoteSource === "cash" || h.quoteSource === "market") return null;
+  return h.catalogProjId ?? resolveShareClassByTicker(h.ticker)?.projId ?? null;
+}
+
+/**
  * Build the look-through signal for a set of holdings, or `null` when no held
  * fund publishes any usable underlying data. Holdings are grouped by ticker so a
  * fund held across several buckets counts once.
@@ -58,22 +68,19 @@ export function computeLookThrough(holdings: Holding[]): LookThrough | null {
   if (totalBook <= 0) return null;
 
   // Group by ticker (a fund may sit in several buckets) → value + class.
-  const byTicker = new Map<string, { value: number; isEquity: boolean }>();
+  const byTicker = new Map<string, { value: number; isEquity: boolean; held: Holding }>();
   for (const h of holdings) {
     const prev = byTicker.get(h.ticker);
     byTicker.set(h.ticker, {
       value: (prev?.value ?? 0) + h.value,
       isEquity: prev?.isEquity || h.class === "equity",
+      held: prev?.held ?? h,
     });
   }
 
-  // Resolve held tickers to catalog projIds (holdings.ticker === abbrName).
-  const catalog = getFundsByAbbr([...byTicker.keys()]);
-  const projByAbbr = new Map(catalog.map((f) => [f.abbrName, f.projId]));
-
   const funds: FundLookThroughInput[] = [];
-  for (const [ticker, { value, isEquity }] of byTicker) {
-    const projId = projByAbbr.get(ticker);
+  for (const [ticker, { value, isEquity, held }] of byTicker) {
+    const projId = fundOf(held);
     funds.push({
       ticker,
       bookWeight: value / totalBook,

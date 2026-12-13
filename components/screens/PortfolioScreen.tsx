@@ -218,9 +218,11 @@ function FeeCheckPageCard({
             }}
           >
             <span style={{ fontSize: 12.5, color: "var(--ink-soft)", minWidth: 0 }}>
-              {alt.abbrName}
-              {alt.englishName ? (
-                <span style={{ color: "var(--muted)", marginLeft: 4 }}>· {alt.englishName}</span>
+              {alt.ticker}
+              {alt.sameFund || alt.englishName ? (
+                <span style={{ color: "var(--muted)", marginLeft: 4 }}>
+                  · {alt.sameFund ? "Same fund, another share class" : alt.englishName}
+                </span>
               ) : null}
             </span>
             <span
@@ -2155,10 +2157,10 @@ function PortfolioScreenInner({
                       }}
                     >
                       <span style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>
-                        {alt.abbrName}
-                        {alt.englishName ? (
+                        {alt.ticker}
+                        {alt.sameFund || alt.englishName ? (
                           <span style={{ color: "var(--muted)", marginLeft: 4 }}>
-                            · {alt.englishName}
+                            · {alt.sameFund ? "Same fund, another share class" : alt.englishName}
                           </span>
                         ) : null}
                       </span>

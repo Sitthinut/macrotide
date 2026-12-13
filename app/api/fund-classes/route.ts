@@ -2,8 +2,8 @@
 //
 // Same filters as /api/funds, but each result is a share class (NAV/fees/tax are
 // per class — decision D2b), annotated with its parent metadata + latest NAV.
-// Backed by findShareClasses() in lib/db/queries/funds.ts. /api/funds (parent
-// funds) is unchanged and still backs the advisor's find_funds tool.
+// Backed by findShareClasses() in lib/db/queries/funds.ts; the advisor's fund
+// tools fold the same ranking into one row per fund (findFundOptions).
 //
 // Query params (all optional): assetClass, query, limit (default 50, max 600 —
 // the screener's "Load more" grows the limit to page through the full catalog),

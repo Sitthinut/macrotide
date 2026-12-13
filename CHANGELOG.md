@@ -15,6 +15,18 @@ cut: this section is sliced into a dated/versioned heading and a fresh
 
 ### Added
 
+- **The Advisor and connected apps find the share class you can hold, at its own
+  fee.** Fund search used to rank and show the SEC's parent fund, so a fund's
+  cheap online class was missed and the codes shown often couldn't be held. Each
+  result is now one fund under its cheapest class sold to the public, with its
+  other classes listed below. A fee the SEC hasn't published says so, and a class
+  meant for a specific group is left out, or labelled when you search for its
+  code. Searching for RMF funds now finds them, in Explore too.
+- **Cheaper alternatives compare the share class you hold.** The Advisor and the
+  Portfolio fee check recognize class codes, use that class's own fee, stay within
+  its tax wrapper (an SSF or RMF is never matched with an ordinary fund), and
+  point out a cheaper class of the same fund. The look-through check recognizes
+  every share class too, so it covers more of the portfolio.
 - **Foreign holdings read in baht everywhere.** A cash account or security in
   another currency is valued at today's rate in the holdings list, the health
   checks and the portfolio the Advisor and connected apps read, matching the
