@@ -15,6 +15,14 @@ cut: this section is sliced into a dated/versioned heading and a fresh
 
 ### Added
 
+- **All portfolios together equal the sum of each one.** The same fund recorded as
+  a Balance in two portfolios is counted in both; before, the later Balance
+  replaced the other portfolio's units. Cost, gains, income, money-weighted return
+  and the position chart follow the same rule, so a sale uses the average cost of
+  the portfolio it was recorded in, not a blend across portfolios. History shows
+  each sale its own gain, even two sales of one fund on the same day. In the
+  total, a custom asset is priced from each portfolio's own records. A foreign cash
+  account you have emptied keeps its baht value in past chart dates.
 - **The Advisor and connected apps find the share class you can hold, at its own
   fee.** Fund search used to rank and show the SEC's parent fund, so a fund's
   cheap online class was missed and the codes shown often couldn't be held. Each

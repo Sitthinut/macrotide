@@ -15,7 +15,7 @@ import { isAnchorKind } from "@/lib/portfolio/txn-import";
 import { getDb, getMarketDb, isDemoRequest, type MarketDb } from "../context";
 import { fundCatalog, holdings as holdingsTable, navHistory } from "../schema";
 import { listBuckets } from "./buckets";
-import { navTickerFor, resolveCatalogSymbol } from "./funds";
+import { claimedByOtherFund, navTickerFor, resolveCatalogSymbol } from "./funds";
 import { listHoldings } from "./holdings";
 import { navTickerKey, navTickersForBuckets } from "./nav-tickers";
 import { foldableEvents } from "./resolve-derived-units";
@@ -273,15 +273,19 @@ function holdsDistributingFund(marketDb: MarketDb, tickers: string[]): boolean {
  * THB-priced keys only: the ledger's money fields are THB, so an implied point
  * for a foreign-currency key would corrupt the per-date FX conversion.
  */
-function tradeImpliedRows(
+function tradeImpliedPrices(
   events: readonly Transaction[],
   currencyByKey: ReadonlyMap<string, string>,
-  // The NAV cache key each row's position is valued under, so implied prices join
-  // the same series as the cached NAV (a renamed or retired class's NAV lives
-  // under another ticker than the ledger's code).
-  keyOf: (r: Transaction) => string = (r) => quoteCacheKey(r.quoteSource, r.ticker),
-): { ticker: string; date: string; nav: number }[] {
-  const rows: { ticker: string; date: string; nav: number }[] = [];
+  // The price key each row's position is valued under, so implied prices join the
+  // same series as the cached NAV (a renamed or retired class's NAV lives under
+  // another ticker than the ledger's code).
+  keyOf: (r: Transaction) => string,
+): Map<string, Map<string, number>> {
+  const byKey = new Map<string, Map<string, number>>();
+  const add = (key: string, date: string, price: number) => {
+    const m = byKey.get(key) ?? new Map<string, number>();
+    byKey.set(key, m.set(date, price));
+  };
   for (const r of events) {
     if (r.units == null || r.units <= 0) continue;
     const key = keyOf(r);
@@ -298,10 +302,29 @@ function tradeImpliedRows(
       price = r.value / r.units;
     }
     if (price !== null && Number.isFinite(price)) {
-      rows.push({ ticker: key, date: r.tradeDate, nav: price });
+      add(key, r.tradeDate, price);
+      if (r.quoteSource === "manual") add(anyPortfolioKey(r), r.tradeDate, price);
     }
   }
-  return rows;
+  // A portfolio with no price of its own borrows the other portfolios'.
+  for (const r of events) {
+    const borrowed = byKey.get(anyPortfolioKey(r));
+    if (r.quoteSource === "manual" && borrowed && !byKey.has(keyOf(r)))
+      byKey.set(keyOf(r), new Map(borrowed));
+  }
+  return byKey;
+}
+
+const anyPortfolioKey = (r: Transaction): string => quoteCacheKey(r.quoteSource, r.ticker);
+
+/**
+ * The key a portfolio's position is priced under: the NAV cache key, except that a
+ * custom asset has no shared feed, so each portfolio prices it from its own ledger
+ * (the rule the analytics total follows too).
+ */
+function priceKey(bucketId: string, quoteSource: string, navTicker: string): string {
+  const key = quoteCacheKey(quoteSource, navTicker);
+  return quoteSource === "manual" ? `${key}\n${bucketId}` : key;
 }
 
 /**
@@ -322,6 +345,23 @@ function stepWalker<T extends { date: string }>(points: readonly T[]): (d: strin
 }
 
 /**
+ * Forward-fill one key's prices over the shared dates. Pre-window prices fold into
+ * the seed value before the first axis date.
+ */
+function forwardFill(byDate: ReadonlyMap<string, number>, dates: string[]): Map<string, number> {
+  const rows = Array.from(byDate.entries())
+    .map(([date, nav]) => ({ date, nav }))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const navAt = stepWalker(rows);
+  const out = new Map<string, number>();
+  for (const d of dates) {
+    const row = navAt(d);
+    if (row) out.set(d, row.nav);
+  }
+  return out;
+}
+
+/**
  * Compose per-bucket and aggregate value series by REPLAYING THE LEDGER, plus a
  * contribution (net-invested) line, with every value FX-converted into the base
  * currency (THB) before it is summed.
@@ -338,7 +378,7 @@ function stepWalker<T extends { date: string }>(points: readonly T[]): (d: strin
  * contributing over the dates they were held. NAV gaps are forward-filled per
  * holding so Thai funds (skip weekends) and US ETFs (skip TH holidays) share a
  * timeline; dates a fund was held before its cached NAV coverage are priced
- * from the ledger's own trade-implied prices (`tradeImpliedRows`), falling
+ * from the ledger's own trade-implied prices (`tradeImpliedPrices`), falling
  * back to carrying the position at cost — both reported via
  * `estimatedThrough`. Each holding's native currency is inferred from its
  * routing key (lib/market/currency.ts) and converted at that date's USD/THB
@@ -401,26 +441,25 @@ export async function getPortfolioSeries(
   const keyMeta = new Map<string, { quoteSource: string; ticker: string }>();
   for (const r of events) {
     const navTicker = navTickerByBucketTicker.get(navTickerKey(r.bucketId, r.ticker)) ?? r.ticker;
-    const key = quoteCacheKey(r.quoteSource, navTicker);
+    const key = priceKey(r.bucketId, r.quoteSource, navTicker);
     keyByBucketTicker.set(`${r.bucketId} ${tickerKey(r.ticker)}`, key);
     keyMeta.set(key, { quoteSource: r.quoteSource, ticker: navTicker });
   }
   const cacheKeys = Array.from(keyMeta.keys());
-  // Cash carries its currency on the holding row (the ticker is the account name,
-  // not a symbol) — index it by cache key so inferHoldingCurrency can read it.
-  const cashCurrencyByKey = new Map<string, string | null>();
-  for (const h of allHoldings) {
-    if (h.quoteSource === "cash") {
-      cashCurrencyByKey.set(quoteCacheKey(h.quoteSource, h.ticker), h.currency ?? null);
-    }
+  // Cash carries its currency on its rows (the ticker is the account name, not a
+  // symbol). Per portfolio: two can each have a "Savings" in a different currency.
+  const cashCurrency = new Map<string, string>();
+  for (const r of events) {
+    if (r.quoteSource === "cash")
+      cashCurrency.set(
+        navTickerKey(r.bucketId, r.ticker),
+        inferHoldingCurrency(r.quoteSource, r.ticker, r.tradeCurrency),
+      );
   }
   const currencyByKey = new Map<string, string>();
-  const currencies = new Set<string>();
-  for (const [key, m] of keyMeta) {
-    const ccy = inferHoldingCurrency(m.quoteSource, m.ticker, cashCurrencyByKey.get(key));
-    currencyByKey.set(key, ccy);
-    currencies.add(ccy);
-  }
+  for (const [key, m] of keyMeta)
+    currencyByKey.set(key, inferHoldingCurrency(m.quoteSource, m.ticker));
+  const currencies = new Set([...currencyByKey.values(), ...cashCurrency.values()]);
 
   // DEMO MODE: source NAV history from the committed fixture instead of
   // market.db. Both sources seed a carry-in on `since` so the window's first
@@ -433,19 +472,11 @@ export async function getPortfolioSeries(
   // date collision (the provider's close beats a fee-skewed implied point).
   // Implied rows keep their PRE-WINDOW dates: they never join the axis, but
   // they seed the forward-fill so a window opening mid-gap is still priced.
-  const rowsByKey = new Map<string, Map<string, number>>();
   const firstCachedByKey = new Map<string, string>();
   const valuedUnder = (r: Transaction) =>
     keyByBucketTicker.get(navTickerKey(r.bucketId, r.ticker)) ??
     quoteCacheKey(r.quoteSource, r.ticker);
-  for (const r of tradeImpliedRows(events, currencyByKey, valuedUnder)) {
-    let m = rowsByKey.get(r.ticker);
-    if (!m) {
-      m = new Map();
-      rowsByKey.set(r.ticker, m);
-    }
-    m.set(r.date, r.nav);
-  }
+  const rowsByKey = tradeImpliedPrices(events, currencyByKey, valuedUnder);
   for (const r of navRows) {
     let m = rowsByKey.get(r.ticker);
     if (!m) {
@@ -475,25 +506,8 @@ export async function getPortfolioSeries(
   // null) and reports which currencies failed via `missing`.
   const fx = await buildFxConverter(currencies, range, dates);
 
-  // Forward-fill each key over the shared dates (pre-window implied rows fold
-  // into the seed value before the first axis date).
   const filled = new Map<string, Map<string, number>>();
-  for (const [key, byDate] of rowsByKey) {
-    const rows = Array.from(byDate.entries())
-      .map(([date, nav]) => ({ date, nav }))
-      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-    const out = new Map<string, number>();
-    let i = 0;
-    let last: number | null = null;
-    for (const d of dates) {
-      while (i < rows.length && rows[i].date <= d) {
-        last = rows[i].nav;
-        i++;
-      }
-      if (last !== null) out.set(d, last);
-    }
-    filled.set(key, out);
-  }
+  for (const [key, byDate] of rowsByKey) filled.set(key, forwardFill(byDate, dates));
   // A date is estimate-priced for a key until its first CACHED nav lands.
   const isEstimated = (key: string, d: string): boolean => {
     const first = firstCachedByKey.get(key);
@@ -603,7 +617,10 @@ export async function getPortfolioSeries(
         // Cash: priced EXACTLY at 1.0 in its currency (no NAV), converted to THB.
         // A null rate (cold FX) drops it, reported via missingFx; never estimated.
         if (key !== undefined && keyMeta.get(key)?.quoteSource === "cash") {
-          const rate = fx.rateOn(currencyByKey.get(key) ?? BASE_CURRENCY, d);
+          const rate = fx.rateOn(
+            cashCurrency.get(navTickerKey(bucketId, ticker)) ?? BASE_CURRENCY,
+            d,
+          );
           if (rate === null) continue;
           const thb = cp.units * rate;
           value += thb;
@@ -765,9 +782,9 @@ const EMPTY_HOLDING_SERIES: HoldingValueSeriesResult = {
 /**
  * Value-over-time for a SINGLE holding — the per-position slice of the same
  * ledger replay `getPortfolioSeries` runs (ADR 0005), before it's summed into a
- * bucket. The instrument is folded across every bucket it appears in (matching
- * the ticker-scoped analytics endpoint), so the position screen shows the whole
- * holding, not a per-bucket slice.
+ * bucket. The instrument is folded and priced in each bucket it appears in, then
+ * summed (matching the ticker-scoped analytics endpoint), so the position screen
+ * shows the whole holding, not a per-bucket slice.
  *
  * On each chart date: `value = units(date) × NAV(date) × fx(date)` — 0 before
  * the first event, exited positions still charted over the dates held, history
@@ -791,12 +808,12 @@ export async function getHoldingValueSeries(
 
   // Bridge a fund CODE rename (#235): the param is the symbol the UI shows (the
   // CURRENT catalog code), but the immutable ledger keeps the original code. Find
-  // the held row for this instrument to recover its stored (ledger) code, and the
-  // current code for the NAV cache key (where the re-pointed history lives). For a
+  // the held row for this instrument to recover its stored (ledger) code. For a
   // never-renamed fund / custom asset these are equal, so behavior is unchanged.
   const want = tickerKey(ticker);
   const held = getDb()
     .select({
+      bucketId: holdingsTable.bucketId,
       ticker: holdingsTable.ticker,
       quoteSource: holdingsTable.quoteSource,
       catalogProjId: holdingsTable.catalogProjId,
@@ -815,7 +832,6 @@ export async function getHoldingValueSeries(
     held.find((h) => tickerKey(h.ticker) === want) ??
     held.find((h) => tickerKey(resolveCatalogSymbol(h)?.currentTicker ?? "") === want);
   const ledgerTicker = hit?.ticker ?? ticker;
-  const navTicker = hit ? navTickerFor(hit) : ticker;
 
   // One instrument across every bucket it appears in. `foldableEvents` is the
   // same pre-pass holdings/analytics run, so the chart can't disagree with them.
@@ -824,43 +840,61 @@ export async function getHoldingValueSeries(
   );
   if (events.length === 0) return EMPTY_HOLDING_SERIES;
 
-  const ledgerTxns: LedgerTxn[] = events.map(toLedgerTxn);
-  const { positionTimeline, basisTimeline } = reduceLots(ledgerTxns);
-  // One instrument → one position; fall back to the sole entry if the folded
-  // display case differs from the stored code.
-  const checkpoints = positionTimeline.get(ledgerTicker) ?? [...positionTimeline.values()][0] ?? [];
+  const byBucket = new Map<string, Transaction[]>();
+  for (const r of events) {
+    const rows = byBucket.get(r.bucketId);
+    if (rows) rows.push(r);
+    else byBucket.set(r.bucketId, [r]);
+  }
+  const navTickers = navTickersForBuckets(byBucket.keys());
+  // A portfolio that sold out keeps no holdings row to say where its NAV lives, so it
+  // follows the row found above, unless another fund owns the code now.
+  const heldIn = new Set(held.map((h) => navTickerKey(h.bucketId, h.ticker)));
+  const codeTaken = !!hit?.catalogProjId && claimedByOtherFund(ledgerTicker, hit.catalogProjId);
+  const exitedNavTicker = hit && !codeTaken ? navTickerFor(hit) : ledgerTicker;
+  const navTickerOf = (r: Transaction): string => {
+    const key = navTickerKey(r.bucketId, r.ticker);
+    return navTickers.get(key) ?? (heldIn.has(key) ? ledgerTicker : exitedNavTicker);
+  };
+  const keyOf = (r: Transaction): string => priceKey(r.bucketId, r.quoteSource, navTickerOf(r));
 
-  // Routing key + currency (last event's quote_source wins, mirroring the
-  // holdings projection and getPortfolioSeries).
-  let quoteSource = events[0].quoteSource;
-  for (const r of events) quoteSource = r.quoteSource;
-  const key = quoteCacheKey(quoteSource, ledgerTicker);
-  // NAV is cached under the CURRENT code (re-pointed on a rename); fetch by it.
-  const navKey = quoteCacheKey(quoteSource, navTicker);
-  // Cash carries its currency on the ledger (tradeCurrency); the ticker is the
-  // account name, so it can't be inferred from the symbol.
-  const isCash = quoteSource === "cash";
-  const cashCcy = isCash ? (events.find((r) => r.tradeCurrency)?.tradeCurrency ?? null) : null;
-  const currency = inferHoldingCurrency(quoteSource, ledgerTicker, cashCcy);
-  const currencyByKey = new Map([[key, currency]]);
+  // Each bucket's own replay of the instrument. Its routing (source, NAV key,
+  // currency) is the bucket's last row's, mirroring getPortfolioSeries.
+  const parts = [...byBucket.values()].map((rows) => {
+    const last = rows[rows.length - 1];
+    const { positionTimeline, basisTimeline } = reduceLots(rows.map(toLedgerTxn));
+    return {
+      key: keyOf(last),
+      isCash: last.quoteSource === "cash",
+      // Cash carries its currency on the ledger (tradeCurrency); the ticker is the
+      // account name, so it can't be inferred from the symbol.
+      currency: inferHoldingCurrency(last.quoteSource, ledgerTicker, last.tradeCurrency),
+      navRef: { quoteSource: last.quoteSource, ticker: navTickerOf(last) },
+      unitsAt: stepWalker([...positionTimeline.values()][0] ?? []),
+      basisAt: stepWalker(basisTimeline),
+    };
+  });
+  const currencyByKey = new Map(parts.map((p) => [p.key, p.currency]));
+  const keys = [...currencyByKey.keys()];
 
-  // NAV rows under the current code (demo fixture or market.db), merged with the
-  // ledger's trade-implied prices (keyed by the stored code). Cached rows win on
-  // a date collision.
+  // Cached NAV (demo fixture or market.db) merged with the ledger's trade-implied
+  // prices under the same key. Cached rows win on a date collision.
   const navRows = (
     isDemoRequest()
-      ? demoNavRows([{ quoteSource, ticker: navTicker }], since)
-      : marketNavRows(marketDb, [navKey], since)
-  ).filter((r) => r.ticker === navKey);
+      ? demoNavRows(
+          parts.map((p) => p.navRef),
+          since,
+        )
+      : marketNavRows(marketDb, keys, since)
+  ).filter((r) => currencyByKey.has(r.ticker));
 
-  const byDate = new Map<string, number>();
-  let firstCached: string | undefined;
-  for (const r of tradeImpliedRows(events, currencyByKey)) {
-    if (r.ticker === key) byDate.set(r.date, r.nav);
-  }
+  const rowsByKey = tradeImpliedPrices(events, currencyByKey, keyOf);
+  const firstCached = new Map<string, string>();
   for (const r of navRows) {
-    byDate.set(r.date, r.nav);
-    if (firstCached === undefined || r.date < firstCached) firstCached = r.date;
+    const m = rowsByKey.get(r.ticker) ?? new Map<string, number>();
+    rowsByKey.set(r.ticker, m.set(r.date, r.nav));
+    const first = firstCached.get(r.ticker);
+    if (first === undefined || r.date < first) firstCached.set(r.ticker, r.date);
   }
 
   // Shared axis: every in-window NAV date + every in-window ledger event date
@@ -873,64 +907,50 @@ export async function getHoldingValueSeries(
   const dates = Array.from(dateSet).sort();
   if (dates.length === 0) return EMPTY_HOLDING_SERIES;
 
-  const fx = await buildFxConverter(new Set([currency]), range, dates);
-
-  // Forward-fill NAV over the shared dates (pre-window implied rows fold into
-  // the seed before the first axis date).
-  const sortedNav = Array.from(byDate.entries())
-    .map(([date, nav]) => ({ date, nav }))
-    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  const filled = new Map<string, number>();
-  {
-    let i = 0;
-    let last: number | null = null;
-    for (const d of dates) {
-      while (i < sortedNav.length && sortedNav[i].date <= d) {
-        last = sortedNav[i].nav;
-        i++;
-      }
-      if (last !== null) filled.set(d, last);
-    }
-  }
-  const isEstimated = (d: string): boolean => firstCached === undefined || d < firstCached;
+  const fx = await buildFxConverter(new Set(parts.map((p) => p.currency)), range, dates);
+  const filled = new Map(keys.map((k) => [k, forwardFill(rowsByKey.get(k) ?? new Map(), dates)]));
+  const isEstimated = (key: string, d: string): boolean => {
+    const first = firstCached.get(key);
+    return first === undefined || d < first;
+  };
 
   const firstEvent = events.reduce(
     (min, r) => (r.tradeDate < min ? r.tradeDate : min),
     events[0].tradeDate,
   );
 
-  const unitsAt = stepWalker(checkpoints);
-  const basisAt = stepWalker(basisTimeline);
   const value: SeriesPoint[] = [];
   const costBasis: SeriesPoint[] = [];
   let estimatedThrough: string | null = null;
 
   for (const d of dates) {
     if (d < firstEvent) continue;
-    const cp = unitsAt(d);
-    let v = 0;
-    let estimated = false;
-    if (cp && cp.units > UNIT_EPSILON && isCash) {
-      // Cash: priced EXACTLY at 1.0 in its currency, converted to THB. Not estimated.
-      const rate = fx.rateOn(currency, d);
-      if (rate !== null) v = cp.units * rate;
-    } else if (cp && cp.units > UNIT_EPSILON) {
-      const nav = filled.get(d);
+    let total = 0;
+    let basis = 0;
+    for (const p of parts) {
+      basis += p.basisAt(d)?.costBasis ?? 0;
+      const cp = p.unitsAt(d);
+      if (!cp || cp.units <= UNIT_EPSILON) continue;
+      let v = 0;
+      let estimated = false;
+      const nav = p.isCash ? 1 : filled.get(p.key)?.get(d);
       if (nav !== undefined) {
-        const rate = fx.rateOn(currency, d);
+        // Cash: priced EXACTLY at 1.0 in its currency. Not estimated.
+        const rate = fx.rateOn(p.currency, d);
         if (rate !== null) {
           v = cp.units * nav * rate;
-          estimated = isEstimated(d);
+          estimated = !p.isCash && isEstimated(p.key, d);
         }
       } else if (cp.costBasis !== null && cp.costBasis > 0) {
         // Held but unpriceable on this date: carry at remaining cost.
         v = cp.costBasis;
         estimated = true;
       }
+      if (estimated && v > 0) estimatedThrough = d;
+      total += v;
     }
-    if (estimated && v > 0) estimatedThrough = d;
-    value.push({ date: d, value: v });
-    costBasis.push({ date: d, value: basisAt(d)?.costBasis ?? 0 });
+    value.push({ date: d, value: total });
+    costBasis.push({ date: d, value: basis });
   }
 
   return {

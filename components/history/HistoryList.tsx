@@ -25,7 +25,7 @@ import { useHoldings } from "@/lib/fetchers/portfolio";
 import { cachedQuoteSource, resolveQuoteSources } from "@/lib/fetchers/quote-source";
 import { invalidate, useResource } from "@/lib/fetchers/swr";
 import { fmtRatioPct, fmtTHBClean, fmtTHBSigned } from "@/lib/format";
-import type { QuoteSource } from "@/lib/market/sources";
+import { type QuoteSource, tickerKey } from "@/lib/market/sources";
 import type { TxnKind } from "@/lib/portfolio/lots";
 import type { TransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
 import { TXN_KIND_HELP, typeSelectOptions } from "@/lib/portfolio/txn-display";
@@ -195,13 +195,16 @@ export function HistoryList({ ticker = null, showRecap = true, onAddEntry }: His
   const [deleting, setDeleting] = useState(false);
 
   const txns = useMemo(
-    () => (ticker ? (allTxns ?? []).filter((t) => t.ticker === ticker) : (allTxns ?? [])),
+    () =>
+      ticker
+        ? (allTxns ?? []).filter((t) => tickerKey(t.ticker) === tickerKey(ticker))
+        : (allTxns ?? []),
     [allTxns, ticker],
   );
 
-  const realizedByKey = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const e of analytics?.realized ?? []) m.set(`${e.ticker}|${e.tradeDate}`, e.realizedGain);
+  const realizedById = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const e of analytics?.realized ?? []) if (e.id != null) m.set(e.id, e.realizedGain);
     return m;
   }, [analytics]);
 
@@ -392,9 +395,14 @@ export function HistoryList({ ticker = null, showRecap = true, onAddEntry }: His
     void doDelete(t);
   }
 
+  // Only this portfolio's events replay: a position never depends on another's.
   const downstreamCount = (a: Transaction): number =>
     (allTxns ?? []).filter(
-      (t) => t.ticker === a.ticker && t.id !== a.id && t.tradeDate >= a.tradeDate,
+      (t) =>
+        t.bucketId === a.bucketId &&
+        tickerKey(t.ticker) === tickerKey(a.ticker) &&
+        t.id !== a.id &&
+        t.tradeDate >= a.tradeDate,
     ).length;
 
   // Without this branch the empty-state ("Your record is empty") flashes on
@@ -520,7 +528,7 @@ export function HistoryList({ ticker = null, showRecap = true, onAddEntry }: His
                 <EventLine
                   key={t.id}
                   txn={t}
-                  realized={realizedByKey.get(`${t.ticker}|${t.tradeDate}`)}
+                  realized={realizedById.get(t.id)}
                   onOpen={() => startEdit(t)}
                   hideTicker={!!ticker}
                 />

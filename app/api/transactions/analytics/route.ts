@@ -6,6 +6,7 @@ import {
   listTransactionsByBucket,
   listTransactionsForBuckets,
 } from "@/lib/db/queries/transactions";
+import { tickerKey } from "@/lib/market/sources";
 import type { CostBasisMethod } from "@/lib/portfolio/lots";
 import { computeTransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
 
@@ -48,7 +49,7 @@ export async function GET(req: Request) {
         : listTransactionsForBuckets(bucketIds);
     // Optional single-instrument scope for a position page. The math is the same;
     // it just runs over that fund's events only.
-    const txns = ticker ? all.filter((t) => t.ticker === ticker) : all;
+    const txns = ticker ? all.filter((t) => tickerKey(t.ticker) === tickerKey(ticker)) : all;
 
     // Reserved cash accounts (#149) are excluded from the return — collect their tickers.
     const reservedTickers = new Set(

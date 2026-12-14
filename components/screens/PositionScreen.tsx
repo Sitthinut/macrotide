@@ -20,7 +20,7 @@ import {
 } from "@/lib/fetchers/portfolio";
 import { useResource } from "@/lib/fetchers/swr";
 import { fmtPct, fmtRatioPct, fmtTHBClean, fmtTHBSigned } from "@/lib/format";
-import { fundLookupId } from "@/lib/market/sources";
+import { fundLookupId, tickerKey } from "@/lib/market/sources";
 import { DetailStackProvider, useDetailStack } from "@/lib/nav/detail-stack";
 import { NAV_CHART_HEIGHT } from "@/lib/portfolio/adapter";
 import { sumPositions } from "@/lib/portfolio/lots";
@@ -82,7 +82,7 @@ function PositionScreenInner({ ticker, onBack, onRecord }: PositionScreenProps) 
   );
   const cashReserved = cashMark?.role === "reserved";
   // Two entries when two funds held under one code: the value covers both, so do these.
-  const matches = a?.positions.filter((p) => p.ticker === ticker) ?? [];
+  const matches = a?.positions.filter((p) => tickerKey(p.ticker) === tickerKey(ticker)) ?? [];
   const pos = matches.length > 1 ? sumPositions(matches) : (matches[0] ?? a?.positions[0]);
   const value = a?.marketValue ?? null;
   const costBasis = pos?.costBasis ?? null;

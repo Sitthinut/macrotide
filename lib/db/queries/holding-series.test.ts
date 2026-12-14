@@ -65,6 +65,7 @@ function seedBucket(db: AppDb, id = "core"): void {
 function seedTxn(
   db: AppDb,
   t: {
+    bucketId?: string;
     ticker: string;
     quoteSource: string;
     kind: string;
@@ -76,7 +77,7 @@ function seedTxn(
 ): void {
   db.insert(transactions)
     .values({
-      bucketId: "core",
+      bucketId: t.bucketId ?? "core",
       ticker: t.ticker,
       englishName: t.ticker,
       quoteSource: t.quoteSource,
@@ -176,6 +177,16 @@ describe("getHoldingValueSeries", () => {
     // an empty series (ledger filtered by NEW-B, NAV read under the dead key).
     const { value } = await run(() => getHoldingValueSeries("NEW-B", "1mo"));
     expect(value.map((p) => p.value)).toEqual([1000, 1100, 1200]);
+
+    // A second portfolio that has since sold out has no holdings row, but its past
+    // units still price at the same fund's NAV.
+    seedBucket(appDb, "sold");
+    const past = { bucketId: "sold", ticker: "OLD-A", quoteSource: "thai_mutual_fund" };
+    seedTxn(appDb, { ...past, kind: "buy", tradeDate: "2020-01-01", units: 50, amount: -500 });
+    seedTxn(appDb, { ...past, kind: "sell", tradeDate: DATES[2], units: 50, amount: 600 });
+    const both = await run(() => getHoldingValueSeries("NEW-B", "1mo"));
+    expect(both.value.map((p) => p.value)).toEqual([1500, 1650, 1200]);
+    expect(both.estimatedThrough).toBeNull();
   });
 
   it("contributes 0 before the position's first event — no back-projection", async () => {

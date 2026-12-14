@@ -10,6 +10,7 @@ import { type ContributionSummary, summarizeContributions } from "./contribution
 import { type EstimatedPrice, isLaterRecordedPrice, retiredFallbackPrice } from "./estimated-price";
 import {
   type BasisPoint,
+  type BucketPosition,
   type CostBasisMethod,
   type LedgerTxn,
   type PositionState,
@@ -43,7 +44,8 @@ export interface TransactionAnalytics {
    * Σ remaining cost basis of still-held units in THB — the capital actually
    * still invested. Deducts the COST of sold units (via the lots fold), not
    * their proceeds, so it never double-counts realized gain (that's `realizedTotal`)
-   * and can't go negative. Uncosted held units (cost_unknown) contribute 0.
+   * and can't go negative. Uncosted held units (cost_unknown) contribute 0; a fund
+   * whose cost is known in only some portfolios contributes the known part.
    */
   costBasisTotal: number;
   /** Current market value of still-held units in THB, or null if unpriced. */
@@ -86,20 +88,23 @@ export interface AnalyticsOptions {
 
 const MIN_IRR_DAYS = 28; // annualized XIRR over < ~1 month is meaningless
 
-// Latest positive market_price per ticker (latest trade date, then latest entry) — the current price for
-// a holding with no live NAV (a "manual" / custom asset). Prices come straight
-// from the ledger: a Balance's current-price field, or a trade's execution price.
-function latestMarketPriceByTicker(rows: readonly Transaction[]): Map<string, number> {
+// Latest positive market_price per `keyOf` (latest trade date, then latest entry) — the
+// current price for a holding with no live NAV (a "manual" / custom asset). Prices come
+// straight from the ledger: a Balance's current-price field, or a trade's execution price.
+function latestMarketPriceBy(
+  rows: readonly Transaction[],
+  keyOf: (r: Transaction) => string,
+): Map<string, number> {
   const best = new Map<string, { tradeDate: string; id: number; price: number }>();
   for (const r of rows) {
     const price = r.marketPrice;
     if (price == null || price <= 0) continue;
-    const cur = best.get(r.ticker);
+    const cur = best.get(keyOf(r));
     if (!cur || isLaterRecordedPrice(r, cur))
-      best.set(r.ticker, { tradeDate: r.tradeDate, id: r.id, price });
+      best.set(keyOf(r), { tradeDate: r.tradeDate, id: r.id, price });
   }
   const out = new Map<string, number>();
-  for (const [ticker, v] of best) out.set(ticker, v.price);
+  for (const [key, v] of best) out.set(key, v.price);
   return out;
 }
 
@@ -110,9 +115,9 @@ export async function computeTransactionAnalytics(
   // Where each held ticker's NAV is cached (a renamed fund's current code, or a
   // retired class's anchor-scoped ticker after a different fund took its code).
   const navTickers = navTickersForBuckets(ledger.map((r) => r.bucketId));
-  // Positions fold by ticker across portfolios, so two funds that carried the same
-  // code would merge. Fold a holding priced elsewhere than its code under both, and
-  // give it its code back (`codeOf`) in the result.
+  // Positions are reported per ticker across portfolios, so two funds that carried the
+  // same code would merge. Fold a holding priced elsewhere than its code under both,
+  // and give it its code back (`codeOf`) in the result.
   const codes = new Map<string, string>();
   const navTickerOf = new Map<string, string>();
   const underOwnFund = (r: Transaction): Transaction => {
@@ -152,20 +157,25 @@ export async function computeTransactionAnalytics(
     : [];
 
   // Price still-held positions → THB, to form the terminal cash flow.
-  const held = lots.positions.filter((p) => p.units > 0);
+  // Each portfolio's position is priced on its own (two portfolios can give one name
+  // a different source, currency or recorded price), so the totals are the sum of the
+  // single-portfolio views.
+  const held = lots.positionsByBucket.filter((p) => p.units > 0);
   const costBasisTotal = held.reduce((s, p) => s + (p.costBasis ?? 0), 0);
-  const sourceByTicker = new Map<string, string>();
-  const cashCurrencyByTicker = new Map<string, string>();
+  const keyOf = (x: { bucketId: string; ticker: string }) => navTickerKey(x.bucketId, x.ticker);
+  const sourceByKey = new Map<string, string>();
+  const cashCurrencyByKey = new Map<string, string>();
   for (const r of rows) {
-    sourceByTicker.set(r.ticker, r.quoteSource);
+    sourceByKey.set(keyOf(r), r.quoteSource);
     // A cash account's currency rides on its rows (tradeCurrency); the ticker is
     // the account name, so currency can't be inferred from it.
     if (r.quoteSource === "cash" && r.tradeCurrency) {
-      cashCurrencyByTicker.set(r.ticker, r.tradeCurrency);
+      cashCurrencyByKey.set(keyOf(r), r.tradeCurrency);
     }
   }
-  const currencyFor = (source: string, ticker: string): string =>
-    inferHoldingCurrency(source, ticker, cashCurrencyByTicker.get(ticker));
+  const sourceOf = (p: BucketPosition): string => sourceByKey.get(keyOf(p)) ?? "market";
+  const currencyOf = (p: BucketPosition): string =>
+    inferHoldingCurrency(sourceOf(p), p.ticker, cashCurrencyByKey.get(keyOf(p)));
 
   let marketValue: number | null = null;
   let irr: number | null = null;
@@ -181,51 +191,51 @@ export async function computeTransactionAnalytics(
   } else {
     const navKeyOf = (source: string, ticker: string) =>
       quoteCacheKey(source, navTickerOf.get(ticker) ?? ticker);
-    const cacheKeys = held.map((p) => navKeyOf(sourceByTicker.get(p.ticker) ?? "market", p.ticker));
+    const cacheKeys = held.map((p) => navKeyOf(sourceOf(p), p.ticker));
     const navByKey = new Map<string, number>();
     for (const q of listFundQuotes(cacheKeys)) {
       if (q.nav > 0) navByKey.set(q.ticker, q.nav);
     }
     // A "manual" holding has no live provider — it's priced from the LATEST
     // market_price the user recorded in its own ledger (the current-price field on
-    // a Balance, or a trade's execution price). Known funds never use this.
-    const manualPrice = latestMarketPriceByTicker(rows);
+    // a Balance, or a trade's execution price), else the latest from another of the
+    // user's portfolios. Known funds never use this.
+    const ownPrice = latestMarketPriceBy(rows, keyOf);
+    const anyPrice = latestMarketPriceBy(rows, (r) => tickerKey(r.ticker));
 
-    const currencies = new Set<string>();
-    for (const p of held) {
-      currencies.add(currencyFor(sourceByTicker.get(p.ticker) ?? "market", p.ticker));
-    }
-    const fx = await buildFxConverter(currencies, "1mo", [opts.asOf]);
+    const fx = await buildFxConverter(new Set(held.map(currencyOf)), "1mo", [opts.asOf]);
     for (const c of fx.missing) missingFx.push(c);
 
     let total = 0;
     let cashValue = 0; // THB value of ALL cash positions — dropped from the RETURN terminal in mode B
     let reservedCashValue = 0; // reserved cash — ALWAYS dropped from the return terminal
-    const unpriced: string[] = [];
+    const unpriced = new Set<string>();
     for (const p of held) {
-      const source = sourceByTicker.get(p.ticker) ?? "market";
+      const source = sourceOf(p);
       // Cash is priced at 1.0 in its currency; manual uses the latest recorded
       // price; everything else uses the cached NAV.
       let nav =
         source === "cash"
           ? 1
           : source === "manual"
-            ? manualPrice.get(p.ticker)
+            ? (ownPrice.get(keyOf(p)) ?? anyPrice.get(tickerKey(p.ticker)))
             : navByKey.get(navKeyOf(source, p.ticker));
       // A class whose code a different fund took keeps its own NAV under its anchor
       // key, but until that series is fetched it may have none. Value it at its last
       // recorded price, then its average cost, and say so in `estimatedPrices`; with
       // neither it is unpriced like any other position, never silently dropped.
       if (nav === undefined && parseRetiredClassTicker(navTickerOf.get(p.ticker) ?? "")) {
-        const fallback = retiredFallbackPrice(manualPrice.get(p.ticker), p.costBasis, p.units);
+        const fallback = retiredFallbackPrice(ownPrice.get(keyOf(p)), p.costBasis, p.units);
         if (fallback) {
           nav = fallback.price;
-          estimatedPrices.push({ ticker: p.ticker, basis: fallback.basis });
+          const { basis } = fallback;
+          if (!estimatedPrices.some((e) => e.ticker === p.ticker && e.basis === basis))
+            estimatedPrices.push({ ticker: p.ticker, basis });
         }
       }
-      const rate = fx.rateOn(currencyFor(source, p.ticker), opts.asOf);
+      const rate = fx.rateOn(currencyOf(p), opts.asOf);
       if (nav === undefined || rate === null) {
-        unpriced.push(p.ticker);
+        unpriced.add(p.ticker);
         continue;
       }
       const thb = p.units * nav * rate;
@@ -236,14 +246,14 @@ export async function computeTransactionAnalytics(
       }
     }
 
-    if (unpriced.length > 0) {
+    if (unpriced.size > 0) {
       // A missing price must NOT masquerade as a zero terminal value (that would
       // read as a total loss). Refuse to compute rather than mislead.
       marketValue = null;
       irrUnavailable =
-        unpriced.length === 1
+        unpriced.size === 1
           ? "Waiting on a current price for 1 holding."
-          : `Waiting on current prices for ${unpriced.length} holdings.`;
+          : `Waiting on current prices for ${unpriced.size} holdings.`;
     } else {
       // Net worth always includes cash; the RETURN terminal drops reserved cash always,
       // and the rest of the cash too in mode B (sidecar).

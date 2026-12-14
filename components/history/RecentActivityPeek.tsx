@@ -25,9 +25,9 @@ export function RecentActivityPeek({
   const { data: txns } = useResource<Transaction[]>("/api/transactions");
   const { data: analytics } = useResource<AnalyticsResponse>("/api/transactions/analytics");
 
-  const realizedByKey = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const e of analytics?.realized ?? []) m.set(`${e.ticker}|${e.tradeDate}`, e.realizedGain);
+  const realizedById = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const e of analytics?.realized ?? []) if (e.id != null) m.set(e.id, e.realizedGain);
     return m;
   }, [analytics]);
 
@@ -49,12 +49,7 @@ export function RecentActivityPeek({
       </div>
       <div className="holdings-list">
         {recent.map((t) => (
-          <EventLine
-            key={t.id}
-            txn={t}
-            realized={realizedByKey.get(`${t.ticker}|${t.tradeDate}`)}
-            onOpen={onSeeAll}
-          />
+          <EventLine key={t.id} txn={t} realized={realizedById.get(t.id)} onOpen={onSeeAll} />
         ))}
       </div>
     </div>

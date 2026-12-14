@@ -334,7 +334,8 @@ describe("NAV after a code changes hands", () => {
     expect(old.refs).toEqual(expect.arrayContaining([retired, "TERM-CODE"]));
 
     const series = await runWithDbContext(ctx(), () => getHoldingValueSeries("TERM-CODE", "max"));
-    expect(series.value.at(-1)?.value).toBe(120);
+    // The code's position covers both portfolios, each fund at its own NAV (120 + 500).
+    expect(series.value.at(-1)?.value).toBe(620);
 
     const fresh = await valuations("b2");
     expect(run(() => heldRowIn("b2")?.catalogProjId)).toBe("P-TERM2");
@@ -946,6 +947,28 @@ describe("the class refresh hands a closed fund's code to the active fund", () =
     fund_class_name: "main",
   });
 
+  /** The position chart's latest value once another portfolio has bought 10 units of the
+   * code's new fund at 50 and sold them all again. */
+  async function chartAfterOtherPortfolioSoldOut() {
+    const trade = (kind: string, daysAgo: number, amount: number) => ({
+      bucketId: "b2",
+      ticker: CODE,
+      englishName: "New Fund",
+      quoteSource: "thai_mutual_fund",
+      kind,
+      tradeDate: new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10),
+      units: 10,
+      amount,
+      tradeCurrency: "THB",
+    });
+    run(() => {
+      createBucket({ ...BUCKET, id: "b2", name: "Sold out" });
+      insertTransactions([trade("buy", 3, -500), trade("sell", 2, 500)]);
+    });
+    const chart = await runWithDbContext(ctx(), () => getHoldingValueSeries(CODE, "max"));
+    return chart.value.at(-1)?.value;
+  }
+
   /** A holding of the closed fund from before the active fund takes the code. */
   async function holdClosedThenHandOver() {
     h.feed = [profile("P-CLOSED")];
@@ -1000,6 +1023,25 @@ describe("the class refresh hands a closed fund's code to the active fund", () =
     expect(all.positions.map((p) => p.ticker)).toEqual([CODE, CODE]);
     expect(all.positions.map((p) => p.costBasis).sort()).toEqual([100, 400]);
     expect(sumPositions(all.positions)).toMatchObject({ units: 20, costBasis: 500, avgCost: 25 });
+  });
+
+  it("keeps the closed fund's price on the chart after another portfolio sold out of the new fund", async () => {
+    await holdClosedThenHandOver();
+    expect(await chartAfterOtherPortfolioSoldOut()).toBe(120);
+  });
+
+  it("keeps a renamed fund's price on the chart after another portfolio sold out of the fund that took its code", async () => {
+    run(() => {
+      seedCatalog("P-RENAMED", CODE, "Renamed Fund");
+      upsertShareClasses([{ projId: "P-RENAMED", className: "main", ticker: CODE }]);
+      hold(CODE, "b1", 10);
+      upsertShareClasses([{ projId: "P-RENAMED", className: "main", ticker: "NEW-CODE" }]);
+      cacheNav("NEW-CODE", 12, "2026-01-01");
+      seedCatalog("P-TAKER", CODE, "Taking Fund");
+      upsertShareClasses([{ projId: "P-TAKER", className: "main", ticker: CODE }]);
+      cacheNav(CODE, 50, "2026-01-01");
+    });
+    expect(await chartAfterOtherPortfolioSoldOut()).toBe(120);
   });
 
   it("keeps a renamed fund apart from the fund that took its old code in the total", async () => {

@@ -1246,7 +1246,7 @@ export function resolveShareClassByAnchor(
 }
 
 /** True when a live share class of a fund OTHER than `projId` claims `ticker`. */
-function claimedByOtherFund(ticker: string, projId: string): boolean {
+export function claimedByOtherFund(ticker: string, projId: string): boolean {
   const owner = getMarketDb()
     .select({ projId: fundShareClasses.projId })
     .from(fundShareClasses)

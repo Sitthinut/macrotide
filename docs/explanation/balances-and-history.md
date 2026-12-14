@@ -70,6 +70,17 @@ these are how it *behaves* — kept current here.)
   ledger entry and the position recomputes. (A holdings row still exists for
   portfolio/source/color and custom-asset metadata; it stores **no** units or
   average cost at all, so there's nothing derived to go stale.)
+- **A position belongs to one portfolio.** A Balance, split or sell acts only on the
+  portfolio it was recorded in. A fund held in several portfolios is shown as one
+  position, but each portfolio's entries are replayed on their own and the results
+  added up, so the all-portfolios figures equal the sum of the single-portfolio
+  ones. Two things follow:
+  - A sale takes the average cost (or the oldest lots) of **its own** portfolio.
+    Say you hold 10 units bought at ฿10 in one portfolio and 10 bought at ฿20 in
+    another, and sell the second 10 for ฿220: the gain is ฿20 (220 − 200), not ฿70
+    against a blended ฿15 average.
+  - If one portfolio's cost is unknown, the fund's average cost and unrealised gain
+    stay blank, while the totals still count the cost and gains that are known.
 - **Catalog facts come from the catalog.** When a ticker resolves in
   `market.db`'s fund catalog, the app reads its name, asset class, region,
   category, and TER from that catalog on every read. Those fields are locked in
@@ -269,7 +280,9 @@ a **custom** asset (`quote_source: "manual"`). An unrecognized symbol defaults t
 custom rather than assuming a market feed that would return nothing and read as a
 total loss. You supply its **current price** on a Balance, and the app values the
 holding from the **latest price recorded in its own ledger** — a Balance's current
-price, or a trade's execution price, whichever is most recent by date. Cost basis
+price, or a trade's execution price, whichever is most recent by date. In the
+all-portfolios total each portfolio uses its own latest price, and borrows another
+portfolio's only when it has none. Cost basis
 still comes from what you paid; only the *current value* uses the price you set.
 There's deliberately no separate one-price-per-asset field — the ledger already
 holds that series.

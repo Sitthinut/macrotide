@@ -24,6 +24,10 @@
 //     later sell.
 //   • A full exit resets the position (next buy starts a fresh average, never a
 //     stale blend). An oversell is flagged, never allowed to go negative.
+//   • A position belongs to ONE portfolio: state is kept per (bucketId, ticker), so
+//     an anchor, split or sell recorded in one portfolio never touches another's
+//     units or cost. Folding several portfolios' rows together therefore equals the
+//     sum of folding each alone; only the output is grouped back by ticker.
 //
 // Two event categories (ADR 0004): DELTAS (buy/sell/dividend/fee/split/reinvest)
 // move the position relatively; ANCHORS (opening/snapshot) assert an absolute
@@ -68,9 +72,9 @@ export type CostBasisMethod = "average" | "fifo";
 export interface LedgerTxn {
   /** Stable tie-breaker for same-date ordering (the DB row id). */
   id?: number;
-  /** Owning portfolio — read ONLY by the settlement-cash fold to scope in-transit
-   * lots and absorption per bucket when a caller folds several buckets' rows
-   * together (the analytics path). Position math never crosses buckets anyway. */
+  /** Owning portfolio. Positions and in-transit cash are folded per bucket when a
+   * caller passes several buckets' rows together (the analytics path); rows without
+   * one fold as a single portfolio. */
   bucketId?: string;
   ticker: string;
   kind: TxnKind;
@@ -118,6 +122,11 @@ export interface PositionState {
   costBasis: number | null;
   /** Derived average cost per unit in THB; null when nothing is held OR cost is unknown. */
   avgCost: number | null;
+}
+
+/** One portfolio's own position — a part of the ticker's {@link PositionState}. */
+export interface BucketPosition extends PositionState {
+  bucketId: string;
 }
 
 /** Several positions read as one; the cost is unknown as soon as one part's is. */
@@ -186,7 +195,10 @@ export interface PositionCheckpoint {
 
 export interface LotEngineResult {
   method: CostBasisMethod;
+  /** One position per ticker, summed over the portfolios that hold it. */
   positions: PositionState[];
+  /** The same positions before that sum: one per (portfolio, ticker). */
+  positionsByBucket: BucketPosition[];
   realized: RealizedEvent[];
   realizedTotal: number;
   income: CashEvent[];
@@ -251,13 +263,16 @@ export function reduceLots(
 ): LotEngineResult {
   const sorted = [...foldTickerCase(txns)].sort(compareTxns);
 
-  // Per-ticker state. Average tracks {units, basis}; FIFO tracks a lot queue.
+  // Per-position state, keyed by (portfolio, ticker). Average tracks {units, basis};
+  // FIFO tracks a lot queue.
   const avg = new Map<string, AverageState>();
   const fifo = new Map<string, Lot[]>();
-  // A ticker is cost-known until an uncosted anchor (or a buy onto an already-
+  const owners = new Map<string, { bucketId: string; ticker: string }>();
+  const keysByTicker = new Map<string, string[]>();
+  // A position is cost-known until an uncosted anchor (or a buy onto an already-
   // unknown position) makes its basis unblendable. Default true; absence = true.
   const costKnown = new Map<string, boolean>();
-  const isKnown = (ticker: string): boolean => costKnown.get(ticker) ?? true;
+  const isKnown = (key: string): boolean => costKnown.get(key) ?? true;
 
   const realized: RealizedEvent[] = [];
   const income: CashEvent[] = [];
@@ -271,34 +286,45 @@ export function reduceLots(
   const aggregateBasis = (): number => {
     let total = 0;
     if (method === "fifo") {
-      for (const [ticker, lots] of fifo) {
-        if (!isKnown(ticker)) continue;
+      for (const [key, lots] of fifo) {
+        if (!isKnown(key)) continue;
         for (const lot of lots) total += lot.units * lot.costPerUnit;
       }
       return total;
     }
-    for (const [ticker, s] of avg) {
-      if (!isKnown(ticker)) continue;
+    for (const [key, s] of avg) {
+      if (!isKnown(key)) continue;
       total += s.basis;
     }
     return total;
   };
 
-  // One ticker's current cost basis (units × avg cost). Uncosted → 0 (it has
+  // One position's current cost basis (units × avg cost). Uncosted → 0 (it has
   // contributed nothing to net-invested). Drives the anchor basis-delta below.
-  const tickerBasis = (ticker: string): number => {
-    if (!isKnown(ticker)) return 0;
+  const positionBasis = (key: string): number => {
+    if (!isKnown(key)) return 0;
     if (method === "fifo") {
       let total = 0;
-      for (const lot of fifo.get(ticker) ?? []) total += lot.units * lot.costPerUnit;
+      for (const lot of fifo.get(key) ?? []) total += lot.units * lot.costPerUnit;
       return total;
     }
-    return avg.get(ticker)?.basis ?? 0;
+    return avg.get(key)?.basis ?? 0;
   };
 
   for (const txn of sorted) {
     const { ticker, kind, tradeDate } = txn;
     const magnitude = Math.abs(txn.amount);
+    const bucketId = txn.bucketId ?? "";
+    const key = `${bucketId}\n${ticker}`;
+    let tickerKeys = keysByTicker.get(ticker);
+    if (!tickerKeys) {
+      tickerKeys = [];
+      keysByTicker.set(ticker, tickerKeys);
+    }
+    if (!owners.has(key)) {
+      owners.set(key, { bucketId, ticker });
+      tickerKeys.push(key);
+    }
 
     switch (kind) {
       case "buy":
@@ -313,7 +339,7 @@ export function reduceLots(
           });
           break;
         }
-        applyBuy(method, avg, fifo, ticker, units, magnitude, isKnown(ticker));
+        applyBuy(method, avg, fifo, key, units, magnitude, isKnown(key));
         // A reinvested (accumulating) dividend adds basis but is NOT external
         // cash — XIRR excludes it. A cash buy IS external. Either way it adds to
         // net-invested for the cost-basis timeline.
@@ -335,15 +361,16 @@ export function reduceLots(
           method,
           avg,
           fifo,
+          key,
           ticker,
           units,
           magnitude,
           tradeDate,
-          isKnown(ticker),
+          isKnown(key),
           warnings,
         );
         // A full exit resets the position to a fresh, cost-known slate.
-        if (positionUnits(method, avg, fifo, ticker) <= UNIT_EPSILON) costKnown.set(ticker, true);
+        if (positionUnits(method, avg, fifo, key) <= UNIT_EPSILON) costKnown.set(key, true);
         if (ev) {
           ev.id = txn.id;
           realized.push(ev);
@@ -362,35 +389,35 @@ export function reduceLots(
           });
           break;
         }
-        applySplit(method, avg, fifo, ticker, ratio);
+        applySplit(method, avg, fifo, key, ratio);
         break;
       }
       case "opening":
       case "snapshot": {
         const units = txn.units ?? 0;
         // Cost basis (units × avg cost) already counted into net-invested for this
-        // fund — 0 if uncosted. Its CHANGE across this anchor is the money added or
+        // position — 0 if uncosted. Its CHANGE across this anchor is the money added or
         // removed this period: market-immune, because avg cost only moves when you
         // buy or sell, never when the price changes.
-        const priorBasis = tickerBasis(ticker);
+        const priorBasis = positionBasis(key);
         if (units <= 0) {
           // A zero-unit anchor clears the position; its basis leaves net-invested.
-          applyAnchor(method, avg, fifo, ticker, 0, null, false);
-          costKnown.set(ticker, true);
+          applyAnchor(method, avg, fifo, key, 0, null, false);
+          costKnown.set(key, true);
           netInvested -= priorBasis;
           break;
         }
         // Avg cost: explicit pricePerUnit, else carry the prior per-unit cost
         // forward (a value-only restatement keeps its basis). A fresh anchor with
         // no price is a genuinely uncosted balance.
-        const hasPriorPosition = positionUnits(method, avg, fifo, ticker) > UNIT_EPSILON;
+        const hasPriorPosition = positionUnits(method, avg, fifo, key) > UNIT_EPSILON;
         const explicit = txn.pricePerUnit ?? null;
         const prior =
-          hasPriorPosition && isKnown(ticker) ? priorAvgCost(method, avg, fifo, ticker) : null;
+          hasPriorPosition && isKnown(key) ? priorAvgCost(method, avg, fifo, key) : null;
         const perUnit = explicit !== null && explicit > 0 ? explicit : prior;
         const known = perUnit !== null;
-        applyAnchor(method, avg, fifo, ticker, units, known ? perUnit : null, known);
-        costKnown.set(ticker, known);
+        applyAnchor(method, avg, fifo, key, units, known ? perUnit : null, known);
+        costKnown.set(key, known);
         if (!known) {
           warnings.push({
             code: "cost_unknown",
@@ -427,7 +454,7 @@ export function reduceLots(
         // cash contribution rides the settlement-cash external-flow fold (in THB),
         // not the fund cost-basis timeline.
         const units = txn.units ?? 0;
-        if (units > 0) applyBuy(method, avg, fifo, ticker, units, units * cashFx(txn), true);
+        if (units > 0) applyBuy(method, avg, fifo, key, units, units * cashFx(txn), true);
         break;
       }
       case "withdraw": {
@@ -435,7 +462,7 @@ export function reduceLots(
         // realized event (cash gains nothing); over-withdraw is flagged like an oversell.
         const units = txn.units ?? 0;
         if (units > 0) {
-          applySell(method, avg, fifo, ticker, units, units, tradeDate, true, warnings);
+          applySell(method, avg, fifo, key, ticker, units, units, tradeDate, true, warnings);
         }
         break;
       }
@@ -445,8 +472,8 @@ export function reduceLots(
         // value-only row), at a THB basis of the trade-date rate per unit. Resets the
         // position; never touches net-invested.
         const units = txn.units ?? 0;
-        applyAnchor(method, avg, fifo, ticker, units, units > 0 ? cashFx(txn) : null, units > 0);
-        costKnown.set(ticker, true);
+        applyAnchor(method, avg, fifo, key, units, units > 0 ? cashFx(txn) : null, units > 0);
+        costKnown.set(key, true);
         break;
       }
     }
@@ -454,7 +481,8 @@ export function reduceLots(
     basisTimeline.push({ date: tradeDate, costBasis: aggregateBasis(), netInvested });
 
     // Point-in-time checkpoint from the same state the terminal fold reports —
-    // the replay can never disagree with `positions`.
+    // the replay can never disagree with `positions`. Summed over the ticker's
+    // portfolios by the same rule: one unknown cost makes the sum unknown.
     let checkpoints = positionTimeline.get(ticker);
     if (!checkpoints) {
       checkpoints = [];
@@ -462,12 +490,21 @@ export function reduceLots(
     }
     checkpoints.push({
       date: tradeDate,
-      units: positionUnits(method, avg, fifo, ticker),
-      costBasis: isKnown(ticker) ? tickerBasis(ticker) : null,
+      units: tickerKeys.reduce((s, k) => s + positionUnits(method, avg, fifo, k), 0),
+      costBasis: tickerKeys.every(isKnown)
+        ? tickerKeys.reduce((s, k) => s + positionBasis(k), 0)
+        : null,
     });
   }
 
-  const positions = collectPositions(method, avg, fifo, isKnown);
+  const positionsByBucket = collectPositions(method, avg, fifo, owners, isKnown);
+  const byTicker = new Map<string, BucketPosition[]>();
+  for (const p of positionsByBucket) {
+    const parts = byTicker.get(p.ticker);
+    if (parts) parts.push(p);
+    else byTicker.set(p.ticker, [p]);
+  }
+  const positions = [...byTicker.values()].map(sumPositions);
   const realizedTotal = realized.reduce((s, e) => s + e.realizedGain, 0);
   const incomeTotal = income.reduce((s, e) => s + e.amount, 0);
   const expenseTotal = expenses.reduce((s, e) => s + e.amount, 0);
@@ -475,6 +512,7 @@ export function reduceLots(
   return {
     method,
     positions,
+    positionsByBucket,
     realized,
     realizedTotal,
     income,
@@ -496,15 +534,15 @@ export function compareTxns(a: LedgerTxn, b: LedgerTxn): number {
   return (a.id ?? 0) - (b.id ?? 0);
 }
 
-/** Current held units for a ticker (method-aware). */
+/** Current held units of a position (method-aware). */
 function positionUnits(
   method: CostBasisMethod,
   avg: Map<string, AverageState>,
   fifo: Map<string, Lot[]>,
-  ticker: string,
+  key: string,
 ): number {
-  if (method === "fifo") return (fifo.get(ticker) ?? []).reduce((s, l) => s + l.units, 0);
-  return avg.get(ticker)?.units ?? 0;
+  if (method === "fifo") return (fifo.get(key) ?? []).reduce((s, l) => s + l.units, 0);
+  return avg.get(key)?.units ?? 0;
 }
 
 /** Per-unit cost of the current position (for carrying forward across a snapshot). */
@@ -512,16 +550,16 @@ function priorAvgCost(
   method: CostBasisMethod,
   avg: Map<string, AverageState>,
   fifo: Map<string, Lot[]>,
-  ticker: string,
+  key: string,
 ): number | null {
   if (method === "fifo") {
-    const lots = fifo.get(ticker) ?? [];
+    const lots = fifo.get(key) ?? [];
     const units = lots.reduce((s, l) => s + l.units, 0);
     if (units <= UNIT_EPSILON) return null;
     const basis = lots.reduce((s, l) => s + l.units * l.costPerUnit, 0);
     return basis / units;
   }
-  const s = avg.get(ticker);
+  const s = avg.get(key);
   if (!s || s.units <= UNIT_EPSILON) return null;
   return s.basis / s.units;
 }
@@ -536,29 +574,30 @@ function applyBuy(
   method: CostBasisMethod,
   avg: Map<string, AverageState>,
   fifo: Map<string, Lot[]>,
-  ticker: string,
+  key: string,
   units: number,
   costThb: number,
   known: boolean,
 ): void {
   if (method === "fifo") {
-    const lots = fifo.get(ticker) ?? [];
+    const lots = fifo.get(key) ?? [];
     // Onto an already-unknown position the per-unit cost can't be blended; carry a
     // zero-cost lot so the unit count stays right (basis is reported as unknown).
     lots.push({ units, costPerUnit: known ? costThb / units : 0 });
-    fifo.set(ticker, lots);
+    fifo.set(key, lots);
     return;
   }
-  const s = avg.get(ticker) ?? { units: 0, basis: 0 };
+  const s = avg.get(key) ?? { units: 0, basis: 0 };
   s.units += units;
   if (known) s.basis += costThb;
-  avg.set(ticker, s);
+  avg.set(key, s);
 }
 
 function applySell(
   method: CostBasisMethod,
   avg: Map<string, AverageState>,
   fifo: Map<string, Lot[]>,
+  key: string,
   ticker: string,
   unitsSold: number,
   proceeds: number,
@@ -567,7 +606,7 @@ function applySell(
   warnings: LotWarning[],
 ): RealizedEvent | null {
   if (method === "fifo") {
-    const lots = fifo.get(ticker) ?? [];
+    const lots = fifo.get(key) ?? [];
     const held = lots.reduce((s, l) => s + l.units, 0);
     let remaining = unitsSold;
     let costRemoved = 0;
@@ -587,7 +626,7 @@ function applySell(
         detail: `sold ${unitsSold} units but only ${held} held`,
       });
     }
-    fifo.set(ticker, lots);
+    fifo.set(key, lots);
     // Cost unknown → no computable capital gain; units still leave the position.
     if (!known) return null;
     return {
@@ -600,7 +639,7 @@ function applySell(
     };
   }
 
-  const s = avg.get(ticker) ?? { units: 0, basis: 0 };
+  const s = avg.get(key) ?? { units: 0, basis: 0 };
   const avgCost = s.units > UNIT_EPSILON ? s.basis / s.units : 0;
   const sellable = Math.min(unitsSold, s.units);
   if (unitsSold > s.units + UNIT_EPSILON) {
@@ -619,7 +658,7 @@ function applySell(
     s.units = 0;
     s.basis = 0;
   }
-  avg.set(ticker, s);
+  avg.set(key, s);
   if (!known) return null;
   return {
     ticker,
@@ -635,7 +674,7 @@ function applySplit(
   method: CostBasisMethod,
   avg: Map<string, AverageState>,
   fifo: Map<string, Lot[]>,
-  ticker: string,
+  key: string,
   ratio: number,
 ): void {
   // Total dollar basis is unchanged; units scale by the ratio, so per-unit cost
@@ -643,7 +682,7 @@ function applySplit(
   // demand, so only `units` needs scaling. With FIFO each lot's per-unit cost
   // must be rescaled explicitly.
   if (method === "fifo") {
-    const lots = fifo.get(ticker);
+    const lots = fifo.get(key);
     if (!lots) return;
     for (const lot of lots) {
       lot.units *= ratio;
@@ -651,7 +690,7 @@ function applySplit(
     }
     return;
   }
-  const s = avg.get(ticker);
+  const s = avg.get(key);
   if (!s) return;
   s.units *= ratio;
 }
@@ -664,55 +703,43 @@ function applyAnchor(
   method: CostBasisMethod,
   avg: Map<string, AverageState>,
   fifo: Map<string, Lot[]>,
-  ticker: string,
+  key: string,
   units: number,
   perUnit: number | null,
   known: boolean,
 ): void {
   if (units <= UNIT_EPSILON) {
-    if (method === "fifo") fifo.set(ticker, []);
-    else avg.set(ticker, { units: 0, basis: 0 });
+    if (method === "fifo") fifo.set(key, []);
+    else avg.set(key, { units: 0, basis: 0 });
     return;
   }
   if (method === "fifo") {
-    fifo.set(ticker, [{ units, costPerUnit: known ? (perUnit as number) : 0 }]);
+    fifo.set(key, [{ units, costPerUnit: known ? (perUnit as number) : 0 }]);
     return;
   }
-  avg.set(ticker, { units, basis: known ? units * (perUnit as number) : 0 });
+  avg.set(key, { units, basis: known ? units * (perUnit as number) : 0 });
 }
 
 function collectPositions(
   method: CostBasisMethod,
   avg: Map<string, AverageState>,
   fifo: Map<string, Lot[]>,
-  isKnown: (ticker: string) => boolean,
-): PositionState[] {
-  const out: PositionState[] = [];
-  if (method === "fifo") {
-    for (const [ticker, lots] of fifo) {
-      const units = lots.reduce((s, l) => s + l.units, 0);
-      if (units <= UNIT_EPSILON) continue;
-      if (!isKnown(ticker)) {
-        out.push({ ticker, units, costBasis: null, avgCost: null });
-        continue;
-      }
-      const basis = lots.reduce((s, l) => s + l.units * l.costPerUnit, 0);
-      out.push({ ticker, units, costBasis: basis, avgCost: basis / units });
+  owners: ReadonlyMap<string, { bucketId: string; ticker: string }>,
+  isKnown: (key: string) => boolean,
+): BucketPosition[] {
+  const out: BucketPosition[] = [];
+  for (const [key, owner] of owners) {
+    const units = positionUnits(method, avg, fifo, key);
+    if (units <= UNIT_EPSILON) continue;
+    if (!isKnown(key)) {
+      out.push({ ...owner, units, costBasis: null, avgCost: null });
+      continue;
     }
-  } else {
-    for (const [ticker, s] of avg) {
-      if (s.units <= UNIT_EPSILON) continue;
-      if (!isKnown(ticker)) {
-        out.push({ ticker, units: s.units, costBasis: null, avgCost: null });
-        continue;
-      }
-      out.push({
-        ticker,
-        units: s.units,
-        costBasis: s.basis,
-        avgCost: s.basis / s.units,
-      });
-    }
+    const costBasis =
+      method === "fifo"
+        ? (fifo.get(key) ?? []).reduce((s, l) => s + l.units * l.costPerUnit, 0)
+        : (avg.get(key)?.basis ?? 0);
+    out.push({ ...owner, units, costBasis, avgCost: costBasis / units });
   }
   out.sort((a, b) => (a.ticker < b.ticker ? -1 : a.ticker > b.ticker ? 1 : 0));
   return out;

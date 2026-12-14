@@ -437,3 +437,28 @@ describe("reduceLots — cash holdings (issue #149)", () => {
     expect(cash?.units).toBeCloseTo(500, 9);
   });
 });
+
+describe("reduceLots — several portfolios in one ledger", () => {
+  it("replays the summed position at every event, its cost unknown while one part's is", () => {
+    const r = reduceLots([
+      tx({ bucketId: "p1", kind: "buy", units: 10, amount: -100, tradeDate: "2024-01-01" }),
+      tx({ bucketId: "p2", kind: "opening", units: 5, amount: 0, tradeDate: "2024-01-02" }),
+      tx({ bucketId: "p1", kind: "sell", units: 4, amount: 60, tradeDate: "2024-01-03" }),
+      tx({ bucketId: "p2", kind: "sell", units: 5, amount: 80, tradeDate: "2024-01-04" }),
+      tx({ bucketId: "p2", kind: "buy", units: 2, amount: -40, tradeDate: "2024-01-05" }),
+    ]);
+    // p2's full exit clears its unknown cost, so its next buy is known again.
+    expect(r.positionTimeline.get(A)).toEqual([
+      { date: "2024-01-01", units: 10, costBasis: 100 },
+      { date: "2024-01-02", units: 15, costBasis: null },
+      { date: "2024-01-03", units: 11, costBasis: null },
+      { date: "2024-01-04", units: 6, costBasis: 60 },
+      { date: "2024-01-05", units: 8, costBasis: 100 },
+    ]);
+    expect(r.positions).toEqual([{ ticker: A, units: 8, costBasis: 100, avgCost: 12.5 }]);
+    expect(r.positionsByBucket).toEqual([
+      { bucketId: "p1", ticker: A, units: 6, costBasis: 60, avgCost: 10 },
+      { bucketId: "p2", ticker: A, units: 2, costBasis: 40, avgCost: 20 },
+    ]);
+  });
+});
