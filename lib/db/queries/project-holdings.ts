@@ -1,16 +1,33 @@
 import "server-only";
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { tickerKey } from "@/lib/market/sources";
+import { compareTxns, reduceLots } from "@/lib/portfolio/lots";
 import {
   type ProjectedPosition,
   type ProjectionEvent,
   projectPositions,
 } from "@/lib/portfolio/project-positions";
+import { isAnchorKind } from "@/lib/portfolio/txn-import";
 import { getDb } from "../context";
 import { earmarks, holdings, transactions } from "../schema";
-import { canonicalTicker, resolveCatalogSymbol, resolveShareClassByTicker } from "./funds";
+import {
+  type CatalogSymbol,
+  canonicalTicker,
+  closedFundOnDate,
+  listFundsUnderCode,
+  navTickerFor,
+  resolveCatalogSymbol,
+  resolveShareClassByTicker,
+  sharedCodes,
+} from "./funds";
 import type { Holding, HoldingRow } from "./holdings";
-import { foldableEvents } from "./resolve-derived-units";
+import { navTickerKey } from "./nav-tickers";
+import {
+  awaitsUnits,
+  foldableEvents,
+  heldEvents,
+  resolveDerivedUnits,
+} from "./resolve-derived-units";
 import type { Transaction, TransactionInsert } from "./transactions";
 import { getUsSecurityFigi, resolveUsHolding } from "./us-securities";
 
@@ -139,6 +156,82 @@ function withFoldedPosition(row: HoldingRow): Holding {
   return { ...row, units: p?.units ?? 0, avgCost: p?.avgCost ?? null };
 }
 
+const ADDS_UNITS = new Set(["buy", "reinvest", "opening", "snapshot"]);
+const UNIT_EPSILON = 1e-9;
+
+/** A catalog symbol as the anchor fields a holdings row stores. */
+const anchorOf = (s: CatalogSymbol) => ({
+  catalogProjId: s.projId,
+  catalogClassName: s.className,
+  catalogIsin: s.isin,
+});
+
+/**
+ * One ticker's rows in order, split where the position was last empty. `current` are
+ * the trades behind the units held now: a Balance restates the position, so nothing
+ * before it counts. Past a baht-only row whose units aren't known yet, nothing can be
+ * called empty.
+ */
+function currentTrades(rows: readonly Transaction[]) {
+  const events = resolveDerivedUnits(rows).sort(compareRows);
+  const unknown = events.findIndex(awaitsUnits);
+  const [checkpoints = []] = reduceLots(events.map(toProjectionEvent)).positionTimeline.values();
+  const emptiedAt = checkpoints
+    .slice(0, unknown < 0 ? undefined : unknown)
+    .map((c) => c.units <= UNIT_EPSILON)
+    .lastIndexOf(true);
+  const balanceAt = events.map((r) => isAnchorKind(r.kind)).lastIndexOf(true);
+  const current = events
+    .slice(Math.max(emptiedAt + 1, balanceAt))
+    .filter((r) => ADDS_UNITS.has(r.kind));
+  return { current, emptied: events.slice(0, emptiedAt + 1).some((r) => ADDS_UNITS.has(r.kind)) };
+}
+
+/**
+ * The closed fund an unbound position is in, when its code has since gone to another
+ * one. `rows` are one ticker's ledger rows in one bucket. The trades behind the units
+ * held now must all point at the same fund, so a closed fund that was sold off never
+ * claims a later buy of its successor. Null means the code's current owner, as for any
+ * other code: it is the right fund, or the dates don't say.
+ */
+function closedFundBehind(rows: readonly Transaction[]): CatalogSymbol | null {
+  const ticker = rows[0]?.ticker ?? "";
+  const funds = listFundsUnderCode(ticker);
+  const last = rows
+    .filter((r) => ADDS_UNITS.has(r.kind))
+    .sort(compareRows)
+    .at(-1);
+  const fund = last ? closedFundOnDate(funds, last.tradeDate) : null;
+  if (!fund || fund.projId === resolveShareClassByTicker(ticker)?.projId) return null;
+  const { current } = currentTrades(rows);
+  return current.every((r) => closedFundOnDate(funds, r.tradeDate)?.projId === fund.projId)
+    ? fund
+    : null;
+}
+
+/**
+ * True when a bound holding is over and its code was bought again: the ledger sells it
+ * out, and everything bought since is dated after its fund closed. Trades entered one
+ * by one can reach that state without the holdings row ever being dropped.
+ */
+function endedBeforeReuse(rows: readonly Transaction[], projId: string): boolean {
+  const fund = listFundsUnderCode(rows[0].ticker).find((f) => f.symbol.projId === projId);
+  if (!fund) return false;
+  const { current, emptied } = currentTrades(rows);
+  return emptied && current.length > 0 && current.every((r) => r.tradeDate > fund.until);
+}
+
+const compareRows = (a: Transaction, b: Transaction) =>
+  compareTxns(toProjectionEvent(a), toProjectionEvent(b));
+
+const navOverride = (r: Transaction, fund: CatalogSymbol) =>
+  new Map([
+    [
+      navTickerKey(r.bucketId, r.ticker),
+      navTickerFor({ ticker: r.ticker, quoteSource: r.quoteSource, ...anchorOf(fund) }),
+    ],
+  ]);
+
 /**
  * Reconcile the `holdings` rows for one bucket with its ledger. A `holdings` row
  * is the home for instrument metadata that has no place in the ledger (thaiName,
@@ -150,7 +243,7 @@ function withFoldedPosition(row: HoldingRow): Holding {
  */
 export function rebuildHoldingsForBucket(bucketId: string): void {
   const db = getDb();
-  const positions = projectBucketPositions(bucketId);
+  const ledger = db.select().from(transactions).where(eq(transactions.bucketId, bucketId)).all();
 
   const existing = db.select().from(holdings).where(eq(holdings.bucketId, bucketId)).all();
   // Group by the case-folded ticker (#235): the ledger and the holdings row store
@@ -170,17 +263,37 @@ export function rebuildHoldingsForBucket(bucketId: string): void {
   // Cash accounts carry their currency on the ledger (tradeCurrency); surface it +
   // the "cash" asset class onto a NEW holding row so allocation / net-worth see it.
   const cashCurrency = new Map<string, string | null>();
-  for (const t of db
-    .select({
-      ticker: transactions.ticker,
-      currency: transactions.tradeCurrency,
-      quoteSource: transactions.quoteSource,
-    })
-    .from(transactions)
-    .where(eq(transactions.bucketId, bucketId))
-    .all()) {
-    if (t.quoteSource === "cash") cashCurrency.set(tickerKey(t.ticker), t.currency ?? null);
+  const rowsByCode = new Map<string, Transaction[]>();
+  for (const t of ledger) {
+    const k = tickerKey(t.ticker);
+    if (t.quoteSource === "cash") cashCurrency.set(k, t.tradeCurrency ?? null);
+    else {
+      const rows = rowsByCode.get(k);
+      if (rows) rows.push(t);
+      else rowsByCode.set(k, [t]);
+    }
   }
+  // Decided before the fold: it says which fund's NAV turns baht into units.
+  const closedFunds = new Map<string, CatalogSymbol>();
+  const reused = new Set<string>();
+  const navOverrides = new Map<string, string>();
+  for (const k of sharedCodes([...rowsByCode.keys()])) {
+    const rows = rowsByCode.get(k) ?? [];
+    const boundTo = byTicker.get(k)?.catalogProjId;
+    if (boundTo) {
+      if (!endedBeforeReuse(rows, boundTo)) continue;
+      reused.add(k);
+      navOverrides.set(navTickerKey(bucketId, k), rows[0].ticker);
+    }
+    const fund = closedFundBehind(rows);
+    if (!fund) continue;
+    closedFunds.set(k, fund);
+    for (const [key, nav] of navOverride(rows[0], fund)) navOverrides.set(key, nav);
+  }
+  const positions = projectPositions(
+    heldEvents(ledger, navOverrides).map(toProjectionEvent),
+    DEFAULT_METHOD,
+  );
 
   db.transaction((tx) => {
     const seen = new Set<string>();
@@ -192,7 +305,10 @@ export function rebuildHoldingsForBucket(bucketId: string): void {
       // existing anchor rather than nulling it (the anchor is what survives a
       // rename). A custom position resolves to null and stays unanchored; a cash
       // account never anchors, even when a fund shares its name.
-      const sc = p.quoteSource === "cash" ? null : resolveShareClassByTicker(p.ticker);
+      const sc =
+        p.quoteSource === "cash"
+          ? null
+          : (closedFunds.get(tickerKey(p.ticker)) ?? resolveShareClassByTicker(p.ticker));
       // US (`market`) holdings anchor on the rename-persistent FIGI from the US
       // catalog (null until the symbol is FIGI-enriched, then the bare ticker
       // anchors — like a Thai class with no ISIN).
@@ -201,7 +317,13 @@ export function rebuildHoldingsForBucket(bucketId: string): void {
         // Never re-bind an anchored row to a DIFFERENT fund: when its class gave
         // up the code and another fund now owns it (a recycled fixed-term code, a
         // re-registration), the ticker match names that stranger, not this holding.
-        const rebind = sc && (!prev.catalogProjId || prev.catalogProjId === sc.projId) ? sc : null;
+        const rebind =
+          sc &&
+          (!prev.catalogProjId ||
+            prev.catalogProjId === sc.projId ||
+            reused.has(tickerKey(p.ticker)))
+            ? sc
+            : null;
         // Refresh only the ledger-carried identity; leave metadata untouched. No
         // position columns to write — units/avgCost are folded on read.
         tx.update(holdings)
@@ -220,13 +342,7 @@ export function rebuildHoldingsForBucket(bucketId: string): void {
             acquiredOn: prev.acquiredOn ?? p.acquiredOn,
             // Only (re)bind when the current ticker resolves; never wipe a renamed
             // fund's anchor with the now-stale ticker's miss.
-            ...(rebind
-              ? {
-                  catalogProjId: rebind.projId,
-                  catalogClassName: rebind.className,
-                  catalogIsin: rebind.isin,
-                }
-              : {}),
+            ...(rebind ? anchorOf(rebind) : {}),
             ...(usFigi ? { catalogFigi: usFigi } : {}),
             updatedAt: now,
           })
@@ -243,9 +359,7 @@ export function rebuildHoldingsForBucket(bucketId: string): void {
             ticker: p.ticker,
             englishName: p.englishName || p.ticker,
             quoteSource: p.quoteSource,
-            catalogProjId: sc?.projId,
-            catalogClassName: sc?.className,
-            catalogIsin: sc?.isin,
+            ...(sc ? anchorOf(sc) : {}),
             catalogFigi: usFigi ?? undefined,
             assetClass: isCash ? "cash" : undefined,
             currency: isCash ? (cashCurrency.get(tickerKey(p.ticker)) ?? null) : undefined,
@@ -533,6 +647,18 @@ export function deleteHoldingViaLedger(id: number): boolean {
   });
 }
 
+/** The closed fund a custom (`manual`) holding is bound to, so it gets that fund's
+ * price like any promoted one. Its code now belongs to another fund. */
+function ownClosedFund(h: HoldingRow): CatalogSymbol | null {
+  if (h.quoteSource !== "manual" || !h.catalogProjId || !h.catalogClassName) return null;
+  return {
+    projId: h.catalogProjId,
+    className: h.catalogClassName,
+    currentTicker: h.ticker,
+    isin: h.catalogIsin,
+  };
+}
+
 /**
  * Reconcile holdings against the live catalog (#235) — the seamless no-data → data
  * transition. A custom (`manual`) holding whose ticker has since JOINED the catalog
@@ -551,16 +677,34 @@ export function reconcileHoldingCatalog(): { promoted: number; bound: number } {
   const db = getDb();
   // All users' holdings (multi-user prod) — a nightly batch reconciles everyone.
   const rows = db.select().from(holdings).all();
+  const unboundShared = sharedCodes(
+    rows.filter((h) => !h.catalogProjId).map((h) => tickerKey(h.ticker)),
+  );
   let promoted = 0;
   let bound = 0;
   for (const h of rows) {
     // Cash accounts are never cataloged funds — even if a user names one like a
     // real fund code, it must not pick up catalog metadata or get promoted (#235).
     if (h.quoteSource === "cash") continue;
+    const closed =
+      h.catalogProjId || !unboundShared.has(tickerKey(h.ticker))
+        ? null
+        : closedFundBehind(
+            db
+              .select()
+              .from(transactions)
+              .where(
+                and(
+                  eq(transactions.bucketId, h.bucketId),
+                  tickerEqSql(transactions.ticker, h.ticker),
+                ),
+              )
+              .all(),
+          );
     // Resolve via the STORED ANCHOR first (resolveCatalogSymbol), so a holding that
     // was already renamed still resolves and gets its anchor refreshed (e.g. an
     // ISIN added to the class later) — a bare ticker lookup would miss it.
-    const sc = resolveCatalogSymbol(h);
+    const sc = closed ?? resolveCatalogSymbol(h) ?? ownClosedFund(h);
     if (sc) {
       const anchorStale =
         h.catalogProjId !== sc.projId ||
@@ -584,9 +728,7 @@ export function reconcileHoldingCatalog(): { promoted: number; bound: number } {
         db.update(holdings)
           .set({
             ...(promote ? { quoteSource: "thai_mutual_fund" } : {}),
-            catalogProjId: sc.projId,
-            catalogClassName: sc.className,
-            catalogIsin: sc.isin,
+            ...anchorOf(sc),
             updatedAt: new Date().toISOString(),
           })
           .where(eq(holdings.id, h.id))

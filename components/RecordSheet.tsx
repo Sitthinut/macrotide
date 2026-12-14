@@ -955,6 +955,7 @@ export function RecordSheet({
       invalidate(/^\/api\/transactions/);
       invalidate(/^\/api\/holdings/);
       invalidate(/^\/api\/portfolios/);
+      invalidate("/api/quotes?refresh=1&mine=1"); // a baht-only row needs a price to be listed
       invalidate("/api/earmarks");
       // Funded-from-cash nudges (#232) outlive the sheet — the parent shows them
       // where the user lands after saving.

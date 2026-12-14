@@ -144,6 +144,46 @@ export function isCatalogHolding(ticker: string): boolean {
   return catalogMetadataForHoldings([ticker]).has(ticker.trim().toUpperCase());
 }
 
+/** A fund's own catalog facts, looked up past its code (which another fund now has). */
+function catalogMetadataForFund(
+  projId: string,
+  className: string | null,
+): CatalogHoldingMetadata | null {
+  const r = getMarketDb()
+    .select({ fund: fundCatalog, classTer: fundShareClasses.currentTer })
+    .from(fundCatalog)
+    .leftJoin(
+      fundShareClasses,
+      and(
+        eq(fundShareClasses.projId, fundCatalog.projId),
+        eq(fundShareClasses.className, className ?? "main"),
+      ),
+    )
+    .where(eq(fundCatalog.projId, projId))
+    .get();
+  if (!r) return null;
+  return {
+    thaiName: r.fund.thaiName,
+    englishName: r.fund.englishName,
+    category: r.fund.policyDescTh ?? r.fund.policyDesc ?? r.fund.fundType,
+    assetClass: r.fund.assetClass,
+    region: displayRegion(r.fund.investRegion),
+    ter: r.classTer ?? r.fund.currentTer,
+    riskSpectrum: r.fund.riskSpectrum,
+  };
+}
+
+/**
+ * Balanced Thai funds (SEC policy ผสม) carry no catalog asset_class, so they'd fall
+ * into "Unclassified". Classify them "mixed" from the translated policy so they read as
+ * a real (opaque, un-decomposed) sleeve; genuinely unclassifiable funds keep the empty
+ * class.
+ */
+function classifyMixed<T extends Holding>(h: T): T {
+  if (!h.assetClass && translateThaiPolicy(h.category) === "Mixed") h.assetClass = "mixed";
+  return h;
+}
+
 /**
  * Overlay live catalog metadata onto holdings (#235). Each holding is resolved to
  * its current share class through {@link resolveCatalogSymbol} — by the stable
@@ -198,15 +238,27 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
     }
     // An anchored holding that no longer resolves has lost its code to a DIFFERENT
     // fund (see resolveCatalogSymbol); a ticker lookup would dress it in that fund's
-    // name, fees and risk, so it keeps its own stored metadata instead, and prices
-    // under its retired class's own NAV key rather than the code's.
+    // name, fees and risk, so its facts come from its own fund, then from what is
+    // stored, and it prices under its retired class's own NAV key, not the code's.
     if (!sym && h.catalogProjId) {
       const navTicker = navTickerFor(h);
       if (navTicker === h.ticker) return h;
       // Until its own series is fetched, the holdings view values it like the
       // analytics do: its last recorded price, else its average cost.
       const recordedPrice = latestRecordedPrice(h.bucketId, h.ticker);
-      return { ...h, navTicker, ...(recordedPrice ? { recordedPrice } : {}) } as T;
+      // The name is recorded from whatever the code showed that day: recorded after
+      // the handover, it is blank (the code) or the other fund's.
+      const other = metadata.get(h.ticker.trim().toUpperCase())?.englishName;
+      const nameUnknown = h.englishName === h.ticker || h.englishName === other;
+      const own = catalogMetadataForFund(h.catalogProjId, h.catalogClassName);
+      const known = Object.entries(own ?? {}).filter(([, v]) => v != null);
+      return classifyMixed({
+        ...h,
+        ...Object.fromEntries(known),
+        englishName: (nameUnknown && own?.englishName) || h.englishName,
+        navTicker,
+        ...(recordedPrice ? { recordedPrice } : {}),
+      } as T);
     }
     const lookupTicker = sym?.currentTicker ?? h.ticker;
     const meta = metadata.get(lookupTicker.trim().toUpperCase());
@@ -215,14 +267,6 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
     // the old code); a no-op when the held ticker is already current.
     const tickerOverlay =
       sym && sym.currentTicker !== h.ticker ? { ticker: sym.currentTicker } : {};
-    const enriched = { ...h, ...meta, ...tickerOverlay } as T;
-    // Balanced Thai funds (SEC policy ผสม) carry no catalog asset_class, so they'd
-    // fall into "Unclassified". Classify them "mixed" from the translated policy so
-    // they read as a real (opaque, un-decomposed) sleeve; genuinely unclassifiable
-    // funds keep the empty class (#267).
-    if (!enriched.assetClass && translateThaiPolicy(meta.category) === "Mixed") {
-      enriched.assetClass = "mixed";
-    }
-    return enriched;
+    return classifyMixed({ ...h, ...meta, ...tickerOverlay } as T);
   });
 }

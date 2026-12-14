@@ -402,6 +402,7 @@ export function listHeldShareClassTickers(): ShareClassTicker[] {
     }
   }
   const out = new Map<string, ShareClassTicker>();
+  const unlistedPairs = new Set(anchorPairs.keys());
   if (projIds.size > 0) {
     for (const r of db
       .select(cols)
@@ -411,6 +412,7 @@ export function listHeldShareClassTickers(): ShareClassTicker[] {
       .all()) {
       const heldTickers = anchorPairs.get(`${r.projId} ${r.className}`);
       if (heldTickers === undefined) continue;
+      unlistedPairs.delete(`${r.projId}\u0000${r.className}`);
       // The anchored class gave up its code (NULL ticker). Fall through to the
       // ticker pass on the code the user actually holds, but accept its new owner
       // only when it is the SAME fund (a single-class fund going multi-class), so
@@ -430,7 +432,23 @@ export function listHeldShareClassTickers(): ShareClassTicker[] {
       out.set(r.ticker, { ...r, ticker: r.ticker });
     }
   }
-  const tickerKeys = new Set([...unanchoredKeys, ...retiredByCode.keys(), ...pinnedTo.keys()]);
+  // A closed fund another fund beat to the code has no class row at all. It is warmed
+  // the same way, once the pass below confirms that another fund owns the code.
+  const unlistedByCode = new Map<string, Array<Omit<ShareClassTicker, "ticker">>>();
+  for (const pair of unlistedPairs) {
+    const [projId, className] = pair.split("\u0000");
+    for (const name of anchorPairs.get(pair) ?? []) {
+      const k = tickerKey(name);
+      const anchor = { projId, className, investorType: null, name };
+      unlistedByCode.set(k, [...(unlistedByCode.get(k) ?? []), anchor]);
+    }
+  }
+  const tickerKeys = new Set([
+    ...unanchoredKeys,
+    ...retiredByCode.keys(),
+    ...unlistedByCode.keys(),
+    ...pinnedTo.keys(),
+  ]);
   const followed = new Set<string>(); // `${code} ${projId}` handed over within a fund
   if (tickerKeys.size > 0) {
     for (const r of liveTickers(
@@ -442,6 +460,11 @@ export function listHeldShareClassTickers(): ShareClassTicker[] {
         .all(),
     )) {
       const k = tickerKey(r.ticker);
+      for (const a of unlistedByCode.get(k) ?? []) {
+        if (a.projId === r.projId) continue;
+        const ticker = retiredClassTicker(a.projId, a.className);
+        out.set(ticker, { ...a, ticker });
+      }
       const sameFund = retiredByCode.get(k)?.some((a) => a.projId === r.projId) ?? false;
       if (sameFund) followed.add(`${k} ${r.projId}`);
       const pinned = pinnedTo.get(k)?.has(r.projId) ?? false;

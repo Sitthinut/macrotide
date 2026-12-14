@@ -32,11 +32,21 @@ import { runWithDbContext } from "@/lib/db/context";
 import { createBucket, getBucket } from "@/lib/db/queries/buckets";
 import { navTickerFor, resolveCatalogSymbol } from "@/lib/db/queries/funds";
 import { listHeldQuoteKeys, listHeldQuoteRefs, listHoldings } from "@/lib/db/queries/holdings";
-import { createHoldingViaLedger, reconcileHoldingCatalog } from "@/lib/db/queries/project-holdings";
+import {
+  createHoldingViaLedger,
+  deleteHoldingViaLedger,
+  reconcileHoldingCatalog,
+} from "@/lib/db/queries/project-holdings";
 import { listFundQuotes } from "@/lib/db/queries/quotes";
 import { getHoldingValueSeries, getPortfolioSeries } from "@/lib/db/queries/series";
 import { listHeldShareClassTickers, upsertShareClasses } from "@/lib/db/queries/share-classes";
-import { insertTransactions, listTransactionsByBucket } from "@/lib/db/queries/transactions";
+import {
+  deleteTransaction,
+  insertTransactions,
+  insertTransactionsDeduped,
+  listTransactionsByBucket,
+  updateTransaction,
+} from "@/lib/db/queries/transactions";
 import {
   fundCatalog,
   fundQuotes,
@@ -50,6 +60,7 @@ import { __resetSecThailandCache } from "@/lib/market/providers/sec-thailand";
 import { fundLookupId, quoteCacheKey, retiredClassTicker } from "@/lib/market/sources";
 import { adaptPortfolios } from "@/lib/portfolio/adapter";
 import { sumPositions } from "@/lib/portfolio/lots";
+import { recordTransactions, txnInput } from "@/lib/portfolio/record-transactions";
 import { computeTransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
 import { makeTestDbContext } from "@/tests/db-helpers";
 
@@ -1092,5 +1103,344 @@ describe("the class refresh hands a closed fund's code to the active fund", () =
     expect(run(() => listHoldings("b1")[0].navTicker)).toBe(retired);
     const v = await valuations("b1");
     expect([v.holdingValue, v.marketValue]).toEqual([100, 100]); // its cost, not 500
+  });
+
+  describe("a holding first recorded after the handover", () => {
+    const day = (daysAgo: number) =>
+      new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
+    type Dates = Partial<Record<"initDate" | "regisDate" | "cancelDate", string | null>>;
+    const setDates = (projId: string, dates: Dates) =>
+      run(() =>
+        ctx().marketDb.update(fundCatalog).set(dates).where(eq(fundCatalog.projId, projId)).run(),
+      );
+    type Row = Parameters<typeof insertTransactions>[0][number];
+    const txn = (daysAgo: number, over: Partial<Row> = {}): Row => ({
+      bucketId: "b1",
+      ticker: CODE,
+      englishName: null,
+      quoteSource: "thai_mutual_fund",
+      kind: "buy",
+      tradeDate: day(daysAgo),
+      units: 10,
+      amount: -110,
+      tradeCurrency: "THB",
+      fxToThb: 1,
+      ...over,
+    });
+    const sell = (daysAgo: number, over: Partial<Row> = {}) =>
+      txn(daysAgo, { kind: "sell", amount: 120, ...over });
+    const record = (...rows: Row[]) => run(() => insertTransactions(rows));
+    const fund = () => run(() => heldRow()?.catalogProjId);
+    /** Fetch the prices the app asks for: whatever the holdings rows point at. One
+     * with no provider never stops the others, as in the quotes route. */
+    const refreshQuotes = () =>
+      runWithDbContext(ctx(), () =>
+        Promise.allSettled(
+          listHeldQuoteRefs().map(async (r) => getCachedSeries(r.source, r.ticker, "6mo")),
+        ),
+      );
+
+    // The closed fund ran from 400 to 45 days ago; the active one started 20 days ago.
+    beforeEach(async () => {
+      run(() => seedCatalog("P-ACTIVE", CODE, "Active Fund"));
+      setDates("P-CLOSED", { initDate: day(400), cancelDate: day(45) });
+      setDates("P-ACTIVE", { initDate: day(20), cancelDate: null });
+      h.feed = [profile("P-CLOSED"), profile("P-ACTIVE")];
+      await refresh();
+    });
+
+    it("is the closed fund when bought in its lifetime: price, name, total and chart", async () => {
+      record(txn(60, { englishName: "Active Fund" }));
+      await refreshQuotes();
+      expect(fund()).toBe("P-CLOSED");
+      expect(navUnder(retired)).toEqual([11, 12]);
+      expect(navUnder(CODE)).toEqual([]);
+      const v = await valuations("b1");
+      expect([v.holdingValue, v.marketValue, v.estimated]).toEqual([120, 120, []]);
+      const chart = await runWithDbContext(ctx(), () => getHoldingValueSeries(CODE, "max"));
+      expect(chart.value.at(-1)?.value).toBe(120);
+      const all = await runWithDbContext(ctx(), () => getPortfolioSeries("max"));
+      expect(all.perBucket.b1?.at(-1)?.value).toBe(120);
+      const held = run(() => listHoldings("b1")[0]);
+      expect(held.englishName).toBe("Closed Fund");
+      expect(fundLookupId(held)).toBe("P-CLOSED");
+    });
+
+    it("is the closed fund whichever way it is recorded", async () => {
+      const ways: Array<() => unknown> = [
+        () =>
+          recordTransactions("b1", [
+            txnInput.parse({
+              ticker: CODE,
+              kind: "buy",
+              tradeDate: day(60),
+              units: 10,
+              amount: 110,
+            }),
+          ]),
+        () => insertTransactionsDeduped([txn(60, { externalId: "broker:1:a" })]),
+        () =>
+          createHoldingViaLedger({
+            bucketId: "b1",
+            ticker: CODE,
+            englishName: "Active Fund",
+            quoteSource: "thai_mutual_fund",
+            units: 10,
+            acquiredOn: day(60),
+          }),
+      ];
+      for (const way of ways) {
+        run(way);
+        expect(fund()).toBe("P-CLOSED");
+        run(() => deleteHoldingViaLedger(heldRow()?.id ?? 0));
+      }
+    });
+
+    it("turns a baht-only buy into units at the closed fund's price, once fetched", async () => {
+      run(() => cacheNav(CODE, 50, day(4)));
+      record(txn(60, { units: null }));
+      expect(fund()).toBe("P-CLOSED");
+      // Nothing to count units with yet: not shown, but kept, so its price is asked for.
+      expect(run(() => listHoldings("b1"))).toEqual([]);
+      record(txn(70, { ticker: "OTHER-ASSET", quoteSource: "manual" })); // another rebuild
+      await refreshQuotes();
+      expect(run(() => listHoldings("b1").find((x) => x.ticker === CODE)?.units)).toBe(10);
+    });
+
+    it("turns a baht-only balance into units at the closed fund's price, once fetched", async () => {
+      record(txn(60, { kind: "opening", units: null, value: 110, amount: 0 }));
+      expect(fund()).toBe("P-CLOSED");
+      await refreshQuotes();
+      expect((await valuations("b1")).holdingValue).toBe(120);
+    });
+
+    it("warms the closed fund's prices overnight even when it has no class row", async () => {
+      ctx().marketDb.delete(fundShareClasses).run();
+      await refresh();
+      record(txn(60));
+      expect(fund()).toBe("P-CLOSED");
+      expect(run(() => listHeldShareClassTickers()).map((t) => [t.projId, t.ticker])).toEqual([
+        ["P-CLOSED", retired],
+      ]);
+    });
+
+    it("picks the fund alive on the trade date when every fund under the code is closed", () => {
+      run(() => seedCatalog("P-EARLIER", CODE, "Earlier Fund", "inactive"));
+      setDates("P-EARLIER", { initDate: day(900), cancelDate: day(500) });
+      run(() => {
+        ctx()
+          .marketDb.update(fundCatalog)
+          .set({ status: "inactive", cancelDate: day(2) })
+          .where(eq(fundCatalog.projId, "P-ACTIVE"))
+          .run();
+        createBucket({ ...BUCKET, id: "b2", name: "Two" });
+        createBucket({ ...BUCKET, id: "b3", name: "Three" });
+      });
+      record(txn(600), txn(60, { bucketId: "b2" }), txn(10, { bucketId: "b3" }));
+      expect(fund()).toBe("P-EARLIER");
+      expect(run(() => heldRowIn("b2")?.catalogProjId)).toBe("P-CLOSED");
+      expect(run(() => heldRowIn("b3")?.catalogProjId)).toBe("P-ACTIVE");
+    });
+
+    it.each<[string, string, Dates]>([
+      ["the closed fund's start is unknown", "P-CLOSED", { initDate: null }],
+      ["the closed fund's end is unknown", "P-CLOSED", { cancelDate: null }],
+      ["the active fund's start is unknown", "P-ACTIVE", { initDate: null }],
+      ["a date is unreadable", "P-CLOSED", { cancelDate: "unknown" }],
+      ["both funds existed", "P-ACTIVE", { initDate: day(100) }],
+      ["the active fund was registered earlier", "P-ACTIVE", { regisDate: day(100) }],
+    ])("stays with the code's owner when %s", (_why, projId, dates) => {
+      setDates(projId, dates);
+      record(txn(60));
+      expect(fund()).toBe("P-ACTIVE");
+    });
+
+    it("falls back to the registration date when a fund has no start date", () => {
+      setDates("P-CLOSED", { initDate: null, regisDate: day(400) });
+      setDates("P-ACTIVE", { initDate: null, regisDate: day(20) });
+      record(txn(60));
+      expect(fund()).toBe("P-CLOSED");
+    });
+
+    it("stays with the code's owner when the parent code of a multi-class fund is all that matches", () => {
+      run(() => {
+        ctx().marketDb.delete(fundShareClasses).run();
+        upsertShareClasses([
+          { projId: "P-CLOSED", className: "REUSED-A", ticker: "REUSED-A" },
+          { projId: "P-ACTIVE", className: "main", ticker: CODE },
+        ]);
+      });
+      record(txn(60));
+      expect(fund()).toBe("P-ACTIVE");
+    });
+
+    it("finds a closed fund's named class by the code it once had", () => {
+      run(() => {
+        ctx().marketDb.delete(fundShareClasses).run();
+        ctx()
+          .marketDb.update(fundCatalog)
+          .set({ abbrName: "PARENT" })
+          .where(eq(fundCatalog.projId, "P-CLOSED"))
+          .run();
+        upsertShareClasses([{ projId: "P-CLOSED", className: CODE, ticker: CODE }]);
+        upsertShareClasses([{ projId: "P-ACTIVE", className: "main", ticker: CODE }]);
+      });
+      record(txn(60));
+      expect(run(() => listHoldings("b1")[0].navTicker)).toBe(retiredClassTicker("P-CLOSED", CODE));
+    });
+
+    it("keeps a subscription in the new fund's offering period on the new fund", () => {
+      record(txn(22)); // the closed fund was gone by then
+      expect(fund()).toBe("P-ACTIVE");
+      run(() => deleteHoldingViaLedger(heldRow()?.id ?? 0));
+      // A fixed-term rollover: the new term sells while the old one still runs.
+      setDates("P-CLOSED", { cancelDate: day(19) });
+      record(txn(22));
+      expect(fund()).toBe("P-ACTIVE");
+    });
+
+    it("is the new fund when the closed one was sold before the new one was bought", () => {
+      record(txn(60), sell(50), txn(5, { amount: -500 }));
+      expect(fund()).toBe("P-ACTIVE");
+    });
+
+    it("is the closed fund when an even earlier one was sold before it was bought", () => {
+      run(() => seedCatalog("P-EARLIER", CODE, "Earlier Fund", "inactive"));
+      setDates("P-EARLIER", { initDate: day(900), cancelDate: day(500) });
+      record(txn(600), sell(550), txn(60));
+      expect(fund()).toBe("P-CLOSED");
+    });
+
+    it("counts a baht-only sale at the closed fund's price", async () => {
+      await runWithDbContext(ctx(), () => getCachedSeries("thai_mutual_fund", retired, "max"));
+      run(() => cacheNav(CODE, 50, day(4)));
+      // ฿110 at 11, then ฿110 at 12: some units are left. At one flat price, none would be.
+      record(txn(60, { units: null }), sell(50, { units: null, amount: 110 }));
+      expect(fund()).toBe("P-CLOSED");
+      expect(run(() => listHoldings("b1")[0].units)).toBeCloseTo(10 - 110 / 12, 6);
+    });
+
+    it("keeps a baht-only buy waiting for its price when some units were already sold", async () => {
+      record(txn(60, { units: null }));
+      record(sell(50, { units: 4, amount: 48 }));
+      expect(fund()).toBe("P-CLOSED");
+      await refreshQuotes();
+      expect(run(() => listHoldings("b1")[0].units)).toBe(6);
+    });
+
+    it("cannot call a position empty while a baht-only buy has no price", () => {
+      run(() => seedCatalog("P-EARLIER", CODE, "Earlier Fund", "inactive"));
+      setDates("P-EARLIER", { initDate: day(900), cancelDate: day(500) });
+      record(txn(600, { units: null }), sell(550), txn(60));
+      expect(fund()).toBe("P-ACTIVE");
+    });
+
+    it.each<[string, Row[][]]>([
+      ["newest first", [[txn(60)], [txn(5, { amount: -500 })], [sell(50)]]],
+      ["at once, over the closed holding", [[txn(60)], [sell(50), txn(5, { amount: -500 })]]],
+    ])("is the new fund once the closed one is sold off, entered %s", async (_how, writes) => {
+      for (const rows of writes) record(...rows);
+      expect(fund()).toBe("P-ACTIVE");
+      run(() => cacheNav(CODE, 50, day(4)));
+      expect((await valuations("b1")).holdingValue).toBe(500);
+    });
+
+    it("is the new fund when the closed one's baht-only buy was priced after its sale", async () => {
+      record(txn(60, { units: null }));
+      record(sell(50));
+      await refreshQuotes();
+      record(txn(5, { amount: -500 }));
+      expect(fund()).toBe("P-ACTIVE");
+    });
+
+    it("stays on the closed fund when a Balance is recorded after it closed", () => {
+      record(txn(60));
+      record(txn(0, { kind: "snapshot", amount: 0 }));
+      expect(fund()).toBe("P-CLOSED");
+    });
+
+    it("lets a Balance replace the trades before it", () => {
+      run(() => seedCatalog("P-EARLIER", CODE, "Earlier Fund", "inactive"));
+      setDates("P-EARLIER", { initDate: day(900), cancelDate: day(500) });
+      record(txn(600), txn(60, { kind: "snapshot", amount: 0 }));
+      expect(fund()).toBe("P-CLOSED");
+    });
+
+    it("is the closed fund when subscribed in its own offering period", () => {
+      record(txn(405));
+      expect(fund()).toBe("P-CLOSED");
+    });
+
+    it("leaves a code two live funds share with its owner, whose prices still move", () => {
+      run(() =>
+        ctx()
+          .marketDb.update(fundCatalog)
+          .set({ status: "active", cancelDate: null })
+          .where(eq(fundCatalog.projId, "P-CLOSED"))
+          .run(),
+      );
+      record(txn(60));
+      expect(fund()).toBe("P-ACTIVE");
+    });
+
+    it("shows the closed fund's own class, fee and risk", () => {
+      const facts = (projId: string, assetClass: string, currentTer: number, risk: string) =>
+        ctx()
+          .marketDb.update(fundCatalog)
+          .set({ assetClass, currentTer, riskSpectrum: risk })
+          .where(eq(fundCatalog.projId, projId))
+          .run();
+      facts("P-CLOSED", "bond", 0.4, "RS4");
+      facts("P-ACTIVE", "equity", 1.5, "RS6");
+      record(txn(60));
+      expect(run(() => listHoldings("b1")[0])).toMatchObject({
+        assetClass: "bond",
+        ter: 0.4,
+        riskSpectrum: "RS4",
+      });
+    });
+
+    it("stays with the code's owner when both funds were bought and neither sold", () => {
+      record(txn(60), txn(5, { amount: -500 }));
+      expect(fund()).toBe("P-ACTIVE");
+    });
+
+    it("reads a balance by its own date", () => {
+      record(txn(0, { kind: "opening" })); // the closed fund no longer existed
+      expect(fund()).toBe("P-ACTIVE");
+      run(() => deleteHoldingViaLedger(heldRow()?.id ?? 0));
+      record(txn(60, { kind: "opening" }));
+      expect(fund()).toBe("P-CLOSED");
+    });
+
+    it("never moves once recorded: a corrected date needs the trade recorded again", () => {
+      const [buy] = record(txn(5));
+      run(() => updateTransaction(buy.id, ["b1"], { tradeDate: day(60) }));
+      expect(fund()).toBe("P-ACTIVE");
+      run(() => deleteTransaction(buy.id, ["b1"]));
+      const [again] = record(txn(60));
+      expect(fund()).toBe("P-CLOSED");
+      run(() => updateTransaction(again.id, ["b1"], { tradeDate: day(5) }));
+      expect(fund()).toBe("P-CLOSED");
+      run(() => reconcileHoldingCatalog());
+      expect(fund()).toBe("P-CLOSED");
+    });
+
+    it.each([
+      ["already bound", true],
+      ["not bound yet", false],
+    ])("gives a custom asset the closed fund's price overnight, %s", async (_how, bound) => {
+      record(txn(60, { quoteSource: "manual" }));
+      if (!bound)
+        ctx()
+          .appDb.update(holdingsTable)
+          .set({ catalogProjId: null, catalogClassName: null, catalogIsin: null })
+          .run();
+      expect(run(() => reconcileHoldingCatalog())).toEqual({ promoted: 1, bound: 0 });
+      expect(fund()).toBe("P-CLOSED");
+      await refreshQuotes();
+      expect((await valuations("b1")).holdingValue).toBe(120);
+      expect(run(() => reconcileHoldingCatalog())).toEqual({ promoted: 0, bound: 0 });
+    });
   });
 });

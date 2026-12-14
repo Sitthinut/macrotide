@@ -1,5 +1,5 @@
 import "server-only";
-import { quoteCacheKey } from "@/lib/market/sources";
+import { parseRetiredClassTicker, quoteCacheKey } from "@/lib/market/sources";
 import type { TxnKind } from "@/lib/portfolio/lots";
 import { isAnchorKind, isCashKind, signedAmount, signFor } from "@/lib/portfolio/txn-import";
 import { deriveUnits } from "@/lib/portfolio/value-ledger";
@@ -55,12 +55,17 @@ const moneyTotal = (r: Transaction): number =>
  * trades) into folded inputs. Returns a new array; rows that already carry a read
  * unit count pass through untouched. Server-only — reads NAV from the shared
  * market.db. Call before mapping rows into the pure lot engine (`reduceLots`).
+ * `unsaved` gives the NAV tickers (keyed by `navTickerKey`) of holdings being bound
+ * right now, whose rows don't say it yet.
  */
-export function resolveDerivedUnits(rows: readonly Transaction[]): Transaction[] {
+export function resolveDerivedUnits(
+  rows: readonly Transaction[],
+  unsaved?: ReadonlyMap<string, string>,
+): Transaction[] {
   const targets = rows.filter(isDerivable);
   if (targets.length === 0) return [...rows];
 
-  const cacheKey = cacheKeyWith(navTickersForBuckets(targets.map((r) => r.bucketId)));
+  const cacheKey = cacheKeyWith(navTickersOf(targets, unsaved));
 
   const keys = [...new Set(targets.map(cacheKey))];
   const latest = new Map<string, number>();
@@ -127,6 +132,39 @@ export function resolveDerivedUnits(rows: readonly Transaction[]): Transaction[]
   });
 }
 
+const navTickersOf = (
+  rows: readonly Transaction[],
+  unsaved?: ReadonlyMap<string, string>,
+): Map<string, string> =>
+  new Map([...navTickersForBuckets(rows.map((r) => r.bucketId)), ...(unsaved ?? [])]);
+
+const isFoldable = (r: Transaction): boolean => !(isAnchorKind(r.kind) && r.units == null);
+
+/** True for a resolved row that adds or asserts units, but how many isn't known yet. */
+export const awaitsUnits = (r: Transaction): boolean => r.kind !== "sell" && needsUnits(r);
+
+/**
+ * {@link foldableEvents} for deciding which holdings rows to KEEP, not what they are
+ * worth. A closed fund's NAV is fetched only because a holdings row asks for it, so a
+ * baht-only buy or Balance still waiting for that NAV counts as held: dropping the
+ * row would leave it waiting forever.
+ */
+export function heldEvents(
+  rows: readonly Transaction[],
+  unsaved?: ReadonlyMap<string, string>,
+): Transaction[] {
+  const navTickers = navTickersOf(rows, unsaved);
+  const awaitsClosedFund = (r: Transaction) =>
+    awaitsUnits(r) &&
+    parseRetiredClassTicker(navTickers.get(navTickerKey(r.bucketId, r.ticker)) ?? "") !== null;
+  return (
+    resolveDerivedUnits(rows, unsaved)
+      // Infinity: more than any later sale can take away.
+      .map((r) => (awaitsClosedFund(r) ? { ...r, units: Number.POSITIVE_INFINITY } : r))
+      .filter(isFoldable)
+  );
+}
+
 /**
  * The fold-ready event set: resolve derived units, then DROP any anchor whose units
  * still couldn't be derived (no NAV anywhere). An unresolved anchor folded as zero
@@ -137,5 +175,5 @@ export function resolveDerivedUnits(rows: readonly Transaction[]): Transaction[]
  * folding into positions/analytics.
  */
 export function foldableEvents(rows: readonly Transaction[]): Transaction[] {
-  return resolveDerivedUnits(rows).filter((r) => !(isAnchorKind(r.kind) && r.units == null));
+  return resolveDerivedUnits(rows).filter(isFoldable);
 }

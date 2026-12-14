@@ -38,6 +38,9 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   point out a cheaper class of the same fund. A mixed fund is compared only with
   other mixed funds, never with a money-market or equity one. The look-through
   check recognizes every share class too, so it covers more of the portfolio.
+- **A past buy of a closed fund stays with that fund, even under a reused code.**
+  Recording one after another fund took the code used to price it as the new fund.
+  The trade's date now decides, when it fits only one of the funds.
 - **A fund code that was reused belongs to the active fund.** When a fund house
   registers a new fund under a closed fund's code, Explore now lists the active
   fund, and a new holding under that code is priced as it. A holding of the closed

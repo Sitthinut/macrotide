@@ -1278,6 +1278,139 @@ export function resolveShareClassByTicker(ticker: string): CatalogSymbol | null 
   return null;
 }
 
+/** One of the funds that have carried a code, with the days it can have been held. */
+export interface FundUnderCode {
+  symbol: CatalogSymbol;
+  /** First and last day ("" / {@link FOREVER} when the SEC publishes none). */
+  from: string;
+  until: string;
+  /** A closed fund with both its dates published: certain enough to bind to. */
+  datedAndClosed: boolean;
+}
+
+const FOREVER = "9999-12-31";
+/** A new fund takes subscriptions before its inception, and a fixed-term fund's
+ * successor sells while the old term is still running. */
+const OFFERING_DAYS = 14;
+
+/** A fund class that has carried a code. A named class's code IS its class name, which
+ * outlives its claim on the code. */
+const carriedCode = (keys: string[]) =>
+  or(
+    inArray(sql`upper(${fundShareClasses.ticker})`, keys),
+    and(
+      inArray(sql`upper(${fundShareClasses.className})`, keys),
+      not(eq(fundShareClasses.className, "main")),
+    ),
+  );
+
+/**
+ * Which of these codes (as {@link tickerKey}s) two or more funds have carried. One
+ * query for all of them, since nearly every code is used once.
+ */
+export function sharedCodes(keys: string[]): Set<string> {
+  const wanted = new Set(keys.filter(Boolean));
+  if (wanted.size === 0) return new Set();
+  const db = getMarketDb();
+  const fundsOf = new Map<string, Set<string>>();
+  const add = (code: string | null, projId: string) => {
+    const k = code ? tickerKey(code) : "";
+    if (wanted.has(k)) fundsOf.set(k, (fundsOf.get(k) ?? new Set()).add(projId));
+  };
+  for (const f of db
+    .select({ projId: fundCatalog.projId, abbr: fundCatalog.abbrName })
+    .from(fundCatalog)
+    .where(inArray(sql`upper(${fundCatalog.abbrName})`, [...wanted]))
+    .all())
+    add(f.abbr, f.projId);
+  for (const c of db
+    .select(SHARE_CLASS_COLS)
+    .from(fundShareClasses)
+    .where(carriedCode([...wanted]))
+    .all()) {
+    add(c.ticker, c.projId);
+    if (c.className !== "main") add(c.className, c.projId);
+  }
+  return new Set([...fundsOf].filter(([, funds]) => funds.size > 1).map(([k]) => k));
+}
+
+/**
+ * The funds in the catalog that have carried `ticker`, as their own code or as the
+ * code of one of their share classes (retired ones included).
+ */
+export function listFundsUnderCode(ticker: string): FundUnderCode[] {
+  const key = tickerKey(ticker);
+  if (!key) return [];
+  const db = getMarketDb();
+  const classOf = new Map<string, ShareClassRow>();
+  for (const c of db
+    .select(SHARE_CLASS_COLS)
+    .from(fundShareClasses)
+    .where(carriedCode([key]))
+    .all())
+    if (c.ticker || !classOf.has(c.projId)) classOf.set(c.projId, c);
+  const funds = db
+    .select({
+      projId: fundCatalog.projId,
+      status: fundCatalog.status,
+      initDate: fundCatalog.initDate,
+      regisDate: fundCatalog.regisDate,
+      cancelDate: fundCatalog.cancelDate,
+    })
+    .from(fundCatalog)
+    .where(
+      or(
+        sql`upper(${fundCatalog.abbrName}) = ${key}`,
+        inArray(fundCatalog.projId, [...classOf.keys()]),
+      ),
+    )
+    .all();
+  const classNames = new Map<string, string[]>();
+  for (const c of db
+    .select({ projId: fundShareClasses.projId, className: fundShareClasses.className })
+    .from(fundShareClasses)
+    .where(
+      inArray(
+        fundShareClasses.projId,
+        funds.map((f) => f.projId),
+      ),
+    )
+    .all())
+    classNames.set(c.projId, [...(classNames.get(c.projId) ?? []), c.className]);
+  const day = (d: string | null) => (d && /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 10) : null);
+  return funds.map((f) => {
+    const cls = classOf.get(f.projId);
+    const names = classNames.get(f.projId);
+    // A fund sold only as named classes was never held under its parent code, so which
+    // class was meant is unknown: it can contest the code but not be bound to.
+    const holdable = !!cls || !names || names.includes("main");
+    const [start] = [f.initDate, f.regisDate].map(day).filter(Boolean).sort();
+    const end = f.status === "active" ? null : day(f.cancelDate);
+    return {
+      symbol: {
+        projId: f.projId,
+        className: cls?.className ?? "main",
+        currentTicker: ticker,
+        isin: cls?.isin ?? null,
+      },
+      from: start
+        ? new Date(Date.parse(start) - OFFERING_DAYS * 86_400_000).toISOString().slice(0, 10)
+        : "",
+      until: end ?? FOREVER,
+      datedAndClosed: holdable && !!start && !!end,
+    };
+  });
+}
+
+/**
+ * The closed fund a trade dated `date` was in: the only one under the code that can
+ * have been held that day. Null when that is a live fund, or the dates don't settle it.
+ */
+export function closedFundOnDate(funds: FundUnderCode[], date: string): CatalogSymbol | null {
+  const possible = funds.filter((f) => f.from <= date && date <= f.until);
+  return possible.length === 1 && possible[0].datedAndClosed ? possible[0].symbol : null;
+}
+
 /**
  * Resolve a holding to its current catalog share class — the single chokepoint
  * (#235). Tries the stored anchor in order of STABILITY: the `isin` (a global

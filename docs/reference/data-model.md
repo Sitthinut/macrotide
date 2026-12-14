@@ -138,6 +138,24 @@ fetched as the fund that owns it in this table (`primeFromClassTable` in
 `lib/market/cache.ts`), since the SEC's lookup by code can answer with the closed
 fund.
 
+A holding **first recorded after the handover** is anchored by its trade dates
+(`closedFundBehind` in `lib/db/queries/project-holdings.ts`, run by every ledger
+write). It goes to a closed fund only when, for every trade behind the units held
+now, that is the one fund under the code that can have been held that day. A fund's
+days run from 14 days before its start (`init_date` or `regis_date`, the earlier) for
+the offering period, to its `cancel_date`. Trades from before the position was last
+sold out, or before its latest Balance, don't count, and a Balance counts by the date
+it is recorded for. When a date is missing, or two funds fit, the holding goes to the
+code's current owner.
+
+The anchor is chosen once: correcting a trade's date later doesn't move it, so a
+holding on the wrong fund has to be deleted and recorded again. The exception is a
+closed fund's holding that the ledger shows sold out and then bought again after the
+fund's `cancel_date` (trades entered out of order): that is a new holding, and is
+anchored like one. A baht-only buy or Balance of a closed fund whose NAV isn't cached
+yet keeps its holdings row, so the quote refresh fetches the NAV, but stays out of the
+holdings list until it arrives.
+
 Rows are populated by the same SEC general-info/profiles enumeration that builds
 the catalog, de-duped per class — **no extra API calls**. Queries live in
 [lib/db/queries/share-classes.ts](../../lib/db/queries/share-classes.ts)

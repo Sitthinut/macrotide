@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useRef } from "react";
 import type { FundQuote } from "@/lib/db/queries/quotes";
-import { quoteCacheKey } from "@/lib/market/sources";
+import { parseRetiredClassTicker, quoteCacheKey } from "@/lib/market/sources";
 import {
   adaptAggregate,
   adaptJournal,
@@ -76,7 +76,11 @@ export function usePortfolioView(range: SeriesRange = "6mo") {
     if (!okKey || invalidatedKey.current === okKey) return;
     invalidatedKey.current = okKey;
     invalidate(/^\/api\/portfolios\/series/);
-  }, [refreshed]);
+    // A baht-only trade in a closed fund is listed only once that fund's price is in.
+    const listed = new Set(holdings?.map((h) => h.navTicker));
+    if (refreshed.some((r) => r.ok && parseRetiredClassTicker(r.ticker) && !listed.has(r.ticker)))
+      invalidate(/^\/api\/(holdings|transactions)/);
+  }, [refreshed, holdings]);
 
   // Overlay refreshed values onto the cached quote list so the adapter
   // sees the freshest NAVs without needing a separate revalidation pass.
