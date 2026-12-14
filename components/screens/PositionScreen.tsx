@@ -19,7 +19,7 @@ import {
   useHoldings,
 } from "@/lib/fetchers/portfolio";
 import { useResource } from "@/lib/fetchers/swr";
-import { fmtPct, fmtRatioPct, fmtTHBClean, fmtTHBSigned } from "@/lib/format";
+import { fmtRatioPct, fmtTHBClean, fmtTHBSigned } from "@/lib/format";
 import { fundLookupId, tickerKey } from "@/lib/market/sources";
 import { DetailStackProvider, useDetailStack } from "@/lib/nav/detail-stack";
 import { NAV_CHART_HEIGHT } from "@/lib/portfolio/adapter";
@@ -204,7 +204,7 @@ function PositionScreenInner({ ticker, onBack, onRecord }: PositionScreenProps) 
                   />
                 </svg>
                 ฿{Math.abs(Math.round(unrealised)).toLocaleString("en-US")}
-                {unrealisedPct != null ? ` · ${fmtPct(unrealisedPct)}` : ""} unrealised
+                {unrealisedPct != null ? ` · ${fmtRatioPct(unrealisedPct)}` : ""} unrealised
               </span>
             ) : value == null ? (
               <span className="muted">price unavailable</span>

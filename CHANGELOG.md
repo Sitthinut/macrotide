@@ -15,6 +15,8 @@ cut: this section is sliced into a dated/versioned heading and a fresh
 
 ### Added
 
+- **A position's unrealised gain shows its real percentage.** The figure beside the
+  baht gain on a holding's page was 100 times too small: a 10% gain read +0.10%.
 - **All portfolios together equal the sum of each one.** The same fund recorded as
   a Balance in two portfolios is counted in both; before, the later Balance
   replaced the other portfolio's units. Cost, gains, income, money-weighted return
