@@ -269,16 +269,8 @@ export interface LearnArticle {
   tag: string;
 }
 
-export interface LearnTopic {
-  id: string;
-  label: string;
-  count: number;
-}
-
 export interface LearnContent {
   startHere: LearnArticle[];
-  topics: LearnTopic[];
-  recommendedForYou: LearnArticle[];
 }
 
 export interface UserPlan {

@@ -15,6 +15,11 @@ cut: this section is sliced into a dated/versioned heading and a fresh
 
 ### Added
 
+- **Learn no longer makes false claims.** The "Recommended for you"
+  cards quoted figures that weren't yours, the prompt to paste a link for the
+  Advisor promised reading it couldn't do, and the topic chips counted articles
+  that don't exist; all three are gone, and "When NOT to rebalance" joins the
+  Start here reading.
 - **A position's unrealised gain shows its real percentage.** The figure beside the
   baht gain on a holding's page was 100 times too small: a 10% gain read +0.10%.
 - **All portfolios together equal the sum of each one.** The same fund recorded as

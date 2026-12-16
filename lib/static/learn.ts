@@ -34,36 +34,12 @@ export const LEARN_CONTENT: LearnContent = {
       readTime: 8,
       tag: "REBALANCE",
     },
-  ],
-  topics: [
-    { id: "t1", label: "Allocation", count: 12 },
-    { id: "t2", label: "Rebalancing", count: 8 },
-    { id: "t3", label: "Fees & taxes", count: 6 },
-    { id: "t4", label: "Behavior", count: 9 },
-    { id: "t5", label: "Thai market", count: 5 },
-    { id: "t6", label: "Global indices", count: 7 },
-  ],
-  recommendedForYou: [
     {
-      id: "rl1",
-      title: "Should you tilt toward US equity?",
-      blurb: "Your portfolio is currently 46% US. Here's the case for and against.",
-      readTime: 9,
-      tag: "FOR YOU",
-    },
-    {
-      id: "rl2",
-      title: "Understanding fund overlap",
-      blurb: "Three of your funds all hold the same top 10 companies. Why this matters.",
-      readTime: 7,
-      tag: "FOR YOU",
-    },
-    {
-      id: "rl3",
+      id: "l5",
       title: "When NOT to rebalance",
       blurb: "Sometimes drift is your friend. Tax drag, fee drag, and patience.",
       readTime: 6,
-      tag: "FOR YOU",
+      tag: "REBALANCE",
     },
   ],
 };
