@@ -168,34 +168,80 @@ export function isCatalogHolding(ticker: string): boolean {
   return catalogMetadataForHoldings([ticker]).has(ticker.trim().toUpperCase());
 }
 
+const classKey = (projId: string, className: string | null) =>
+  `${projId}\u0000${className ?? "main"}`;
+
+/**
+ * Each class's own catalog facts by its fund, whatever code it has: a bound holding
+ * takes them from the fund it is bound to, never from another fund under its code.
+ */
+function catalogMetadataForClasses(
+  classes: ReadonlyArray<{ projId: string; className: string | null }>,
+): Map<string, CatalogHoldingMetadata> {
+  const out = new Map<string, CatalogHoldingMetadata>();
+  const projIds = [...new Set(classes.map((c) => c.projId))];
+  if (projIds.length === 0) return out;
+  const db = getMarketDb();
+  const funds = new Map(
+    db
+      .select({
+        projId: fundCatalog.projId,
+        thaiName: fundCatalog.thaiName,
+        englishName: fundCatalog.englishName,
+        fundType: fundCatalog.fundType,
+        policyDesc: fundCatalog.policyDesc,
+        policyDescTh: fundCatalog.policyDescTh,
+        assetClass: fundCatalog.assetClass,
+        investRegion: fundCatalog.investRegion,
+        riskSpectrum: fundCatalog.riskSpectrum,
+        currentTer: fundCatalog.currentTer,
+        status: fundCatalog.status,
+        secStatus: fundCatalog.secStatus,
+        cancelDate: fundCatalog.cancelDate,
+      })
+      .from(fundCatalog)
+      .where(inArray(fundCatalog.projId, projIds))
+      .all()
+      .map((f) => [f.projId, f]),
+  );
+  const classTer = new Map(
+    db
+      .select({
+        projId: fundShareClasses.projId,
+        className: fundShareClasses.className,
+        ter: fundShareClasses.currentTer,
+      })
+      .from(fundShareClasses)
+      .where(inArray(fundShareClasses.projId, projIds))
+      .all()
+      .map((c) => [classKey(c.projId, c.className), c.ter]),
+  );
+  for (const { projId, className } of classes) {
+    const fund = funds.get(projId);
+    if (!fund) continue;
+    const key = classKey(projId, className);
+    out.set(key, {
+      thaiName: fund.thaiName,
+      englishName: fund.englishName,
+      category: fund.policyDescTh ?? fund.policyDesc ?? fund.fundType,
+      assetClass: fund.assetClass,
+      region: displayRegion(fund.investRegion),
+      ter: classTer.get(key) ?? fund.currentTer,
+      riskSpectrum: fund.riskSpectrum,
+      fundClosure: fundClosure(fund),
+    });
+  }
+  return out;
+}
+
 /** A fund's own catalog facts, looked up past its code (which another fund now has). */
 function catalogMetadataForFund(
   projId: string,
   className: string | null,
 ): CatalogHoldingMetadata | null {
-  const r = getMarketDb()
-    .select({ fund: fundCatalog, classTer: fundShareClasses.currentTer })
-    .from(fundCatalog)
-    .leftJoin(
-      fundShareClasses,
-      and(
-        eq(fundShareClasses.projId, fundCatalog.projId),
-        eq(fundShareClasses.className, className ?? "main"),
-      ),
-    )
-    .where(eq(fundCatalog.projId, projId))
-    .get();
-  if (!r) return null;
-  return {
-    thaiName: r.fund.thaiName,
-    englishName: r.fund.englishName,
-    category: r.fund.policyDescTh ?? r.fund.policyDesc ?? r.fund.fundType,
-    assetClass: r.fund.assetClass,
-    region: displayRegion(r.fund.investRegion),
-    ter: r.classTer ?? r.fund.currentTer,
-    riskSpectrum: r.fund.riskSpectrum,
-    fundClosure: fundClosure(r.fund),
-  };
+  return (
+    catalogMetadataForClasses([{ projId, className }]).get(classKey(projId, className)) ?? null
+  );
 }
 
 /**
@@ -235,10 +281,15 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
             catalogIsin: h.catalogIsin,
           }),
   }));
+  // A bound holding's facts are its own fund's. Only an unbound one goes by its code,
+  // where a live fund wins the code from a closed one.
+  const isBound = (h: T) => !!(h.catalogProjId || h.catalogIsin);
+  const thai = resolved.filter((r) => r.h.quoteSource !== "market" && r.h.quoteSource !== "cash");
   const metadata = catalogMetadataForHoldings(
-    resolved
-      .filter((r) => r.h.quoteSource !== "market" && r.h.quoteSource !== "cash")
-      .map((r) => r.sym?.currentTicker ?? r.h.ticker),
+    thai.filter((r) => !(r.sym && isBound(r.h))).map((r) => r.sym?.currentTicker ?? r.h.ticker),
+  );
+  const boundMetadata = catalogMetadataForClasses(
+    thai.flatMap((r) => (r.sym && isBound(r.h) ? [r.sym] : [])),
   );
   return resolved.map(({ h, sym }) => {
     if (h.quoteSource === "cash") return h;
@@ -289,8 +340,10 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
         ...(recordedPrice ? { recordedPrice } : {}),
       } as T);
     }
-    const lookupTicker = sym?.currentTicker ?? h.ticker;
-    const meta = metadata.get(lookupTicker.trim().toUpperCase());
+    const meta =
+      sym && isBound(h)
+        ? boundMetadata.get(classKey(sym.projId, sym.className))
+        : metadata.get((sym?.currentTicker ?? h.ticker).trim().toUpperCase());
     if (!meta) return h;
     // Show the CURRENT symbol when the fund was renamed (stored ledger ticker is
     // the old code); a no-op when the held ticker is already current.

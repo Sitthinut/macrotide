@@ -146,7 +146,14 @@ days run from 14 days before its start (`init_date` or `regis_date`, the earlier
 the offering period, to its `cancel_date`. Trades from before the position was last
 sold out, or before its latest Balance, don't count, and a Balance counts by the date
 it is recorded for. When a date is missing, or two funds fit, the holding goes to the
-code's current owner.
+code's current owner (`resolveFundToBind` in `lib/db/queries/funds.ts`). That is the
+fund whose class claims the code, except that a live fund wins it from a closed one.
+The class refresh already gives the code to a live fund it lists; until it does, a
+live fund with a catalog row and no class rows still wins, and its holding prices
+under the fund's own anchor-scoped ticker, since the code's cached NAV is still the
+closed fund's. Once the refresh lists the live fund, the holding resolves to its new
+class under the code. A live fund sold only as named classes can't be held under its
+parent code, so the code stays with the closed fund's class.
 
 The anchor is chosen once: correcting a trade's date later doesn't move it, so a
 holding on the wrong fund has to be deleted and recorded again. The exception is a

@@ -1278,6 +1278,47 @@ export function resolveShareClassByTicker(ticker: string): CatalogSymbol | null 
   return null;
 }
 
+/**
+ * The fund a holding recorded under `ticker` is bound to when nothing else decides:
+ * the code's owner ({@link resolveShareClassByTicker}), except that a live fund wins
+ * the code from a closed one. The class refresh already hands a code to the live
+ * fund, so the exception covers only a live fund it hasn't listed yet: one with a
+ * catalog row and no class rows. Until the refresh lists it, the closed fund's class
+ * still claims the code and its cached prices, so the live fund prices under its own
+ * anchor key ({@link navTickerFor}), never the code's.
+ */
+export function resolveFundToBind(ticker: string): CatalogSymbol | null {
+  const owner = resolveShareClassByTicker(ticker);
+  if (!owner) return null;
+  const db = getMarketDb();
+  const ownerStatus = db
+    .select({ status: fundCatalog.status })
+    .from(fundCatalog)
+    .where(eq(fundCatalog.projId, owner.projId))
+    .get()?.status;
+  if (ownerStatus === "active") return owner;
+  const live = db
+    .select({ projId: fundCatalog.projId, abbr: fundCatalog.abbrName })
+    .from(fundCatalog)
+    .where(
+      and(
+        eq(fundCatalog.status, "active"),
+        sql`upper(${fundCatalog.abbrName}) = ${tickerKey(ticker)}`,
+        sql`not exists (select 1 from ${fundShareClasses} where ${fundShareClasses.projId} = ${fundCatalog.projId})`,
+      ),
+    )
+    // The class refresh's tie-break between claimants: the latest registered, then
+    // the highest proj_id.
+    .orderBy(
+      desc(sql`coalesce(${fundCatalog.regisDate}, ${fundCatalog.initDate})`),
+      desc(fundCatalog.projId),
+    )
+    .get();
+  return live?.abbr
+    ? { projId: live.projId, className: "main", currentTicker: live.abbr, isin: null }
+    : owner;
+}
+
 /** One of the funds that have carried a code, with the days it can have been held. */
 export interface FundUnderCode {
   symbol: CatalogSymbol;

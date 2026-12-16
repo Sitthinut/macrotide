@@ -1443,4 +1443,141 @@ describe("the class refresh hands a closed fund's code to the active fund", () =
       expect(run(() => reconcileHoldingCatalog())).toEqual({ promoted: 0, bound: 0 });
     });
   });
+
+  describe("a live fund the class refresh hasn't listed yet", () => {
+    const day = (daysAgo: number) =>
+      new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
+    const liveKey = retiredClassTicker("P-ACTIVE", "main");
+    type Row = Parameters<typeof insertTransactions>[0][number];
+    const txn = (daysAgo: number, over: Partial<Row> = {}): Row => ({
+      bucketId: "b1",
+      ticker: CODE,
+      englishName: null,
+      quoteSource: "thai_mutual_fund",
+      kind: "buy",
+      tradeDate: day(daysAgo),
+      units: 10,
+      amount: -500,
+      tradeCurrency: "THB",
+      fxToThb: 1,
+      ...over,
+    });
+    const record = (...rows: Row[]) => run(() => insertTransactions(rows));
+    const anchor = () =>
+      run(() => {
+        const row = heldRow();
+        return [row?.catalogProjId, row?.catalogClassName];
+      });
+    const refreshQuotes = () =>
+      runWithDbContext(ctx(), () =>
+        Promise.allSettled(
+          listHeldQuoteRefs().map(async (r) => getCachedSeries(r.source, r.ticker, "6mo")),
+        ),
+      );
+
+    // The closed fund ran from 400 to 45 days ago and still claims the code's class
+    // row; the active fund started 20 days ago and is in the catalog alone.
+    beforeEach(async () => {
+      run(() =>
+        ctx()
+          .marketDb.update(fundCatalog)
+          .set({ initDate: day(400), cancelDate: day(45) })
+          .where(eq(fundCatalog.projId, "P-CLOSED"))
+          .run(),
+      );
+      h.feed = [profile("P-CLOSED")];
+      await refresh();
+      run(() => {
+        seedCatalog("P-ACTIVE", CODE, "Active Fund");
+        ctx()
+          .marketDb.update(fundCatalog)
+          .set({ initDate: day(20) })
+          .where(eq(fundCatalog.projId, "P-ACTIVE"))
+          .run();
+      });
+    });
+
+    it("binds a new holding to the live fund and prices it as that fund, not the code", async () => {
+      run(() => cacheNav(CODE, 12, day(50))); // the closed fund's last price
+      record(txn(5));
+      expect(anchor()).toEqual(["P-ACTIVE", "main"]);
+      const held = run(() => listHoldings("b1")[0]);
+      expect(held.englishName).toBe("Active Fund");
+      expect(held.fundClosure ?? null).toBeNull();
+      expect(held.navTicker).toBe(liveKey);
+      await refreshQuotes();
+      const v = await valuations("b1");
+      expect([v.holdingValue, v.marketValue]).toEqual([500, 500]);
+    });
+
+    it("keeps a baht-only buy of the live fund until its own price arrives", async () => {
+      record(txn(5, { units: null }));
+      expect(anchor()).toEqual(["P-ACTIVE", "main"]);
+      await refreshQuotes();
+      expect(run(() => listHoldings("b1")[0].units)).toBeCloseTo(500 / 49, 6); // that day's NAV
+    });
+
+    it("still binds a holding bought in the closed fund's lifetime to the closed fund", () => {
+      record(txn(60));
+      expect(anchor()).toEqual(["P-CLOSED", "main"]);
+    });
+
+    it("binds to the live fund when the closed fund's dates don't settle it", () => {
+      run(() =>
+        ctx()
+          .marketDb.update(fundCatalog)
+          .set({ cancelDate: null })
+          .where(eq(fundCatalog.projId, "P-CLOSED"))
+          .run(),
+      );
+      record(txn(60));
+      expect(anchor()).toEqual(["P-ACTIVE", "main"]);
+    });
+
+    it("never moves a holding already bound to the closed fund", () => {
+      run(() => ctx().marketDb.delete(fundCatalog).where(eq(fundCatalog.projId, "P-ACTIVE")).run());
+      record(txn(5));
+      expect(anchor()).toEqual(["P-CLOSED", "main"]);
+      run(() => seedCatalog("P-ACTIVE", CODE, "Active Fund"));
+      record(txn(4));
+      run(() => reconcileHoldingCatalog());
+      expect(anchor()).toEqual(["P-CLOSED", "main"]);
+    });
+
+    it("binds an unbound holding to the live fund overnight, once", () => {
+      record(txn(5));
+      run(() =>
+        ctx()
+          .appDb.update(holdingsTable)
+          .set({ catalogProjId: null, catalogClassName: null, catalogIsin: null })
+          .run(),
+      );
+      expect(run(() => reconcileHoldingCatalog())).toEqual({ promoted: 0, bound: 1 });
+      expect(anchor()).toEqual(["P-ACTIVE", "main"]);
+      expect(run(() => reconcileHoldingCatalog())).toEqual({ promoted: 0, bound: 0 });
+    });
+
+    it("keeps the holding on the live fund once the refresh lists it and takes the code", async () => {
+      record(txn(5));
+      h.feed = [profile("P-CLOSED"), profile("P-ACTIVE")];
+      await refresh();
+      expect(anchor()).toEqual(["P-ACTIVE", "main"]);
+      expect(run(() => listHoldings("b1")[0].navTicker)).toBeUndefined();
+      expect(
+        run(() =>
+          navTickerFor({ ticker: CODE, catalogProjId: "P-ACTIVE", catalogClassName: "main" }),
+        ),
+      ).toBe(CODE);
+      await refreshQuotes();
+      expect((await valuations("b1")).holdingValue).toBe(500);
+    });
+
+    it("leaves a code with the closed class when the live fund has classes of its own", () => {
+      run(() =>
+        upsertShareClasses([{ projId: "P-ACTIVE", className: "REUSED-A", ticker: "REUSED-A" }]),
+      );
+      record(txn(5));
+      expect(anchor()).toEqual(["P-CLOSED", "main"]);
+    });
+  });
 });

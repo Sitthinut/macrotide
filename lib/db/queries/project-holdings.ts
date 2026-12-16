@@ -17,7 +17,7 @@ import {
   listFundsUnderCode,
   navTickerFor,
   resolveCatalogSymbol,
-  resolveShareClassByTicker,
+  resolveFundToBind,
   sharedCodes,
 } from "./funds";
 import type { Holding, HoldingRow } from "./holdings";
@@ -202,7 +202,7 @@ function closedFundBehind(rows: readonly Transaction[]): CatalogSymbol | null {
     .sort(compareRows)
     .at(-1);
   const fund = last ? closedFundOnDate(funds, last.tradeDate) : null;
-  if (!fund || fund.projId === resolveShareClassByTicker(ticker)?.projId) return null;
+  if (!fund || fund.projId === resolveFundToBind(ticker)?.projId) return null;
   const { current } = currentTrades(rows);
   return current.every((r) => closedFundOnDate(funds, r.tradeDate)?.projId === fund.projId)
     ? fund
@@ -283,12 +283,14 @@ export function rebuildHoldingsForBucket(bucketId: string): void {
     if (boundTo) {
       if (!endedBeforeReuse(rows, boundTo)) continue;
       reused.add(k);
-      navOverrides.set(navTickerKey(bucketId, k), rows[0].ticker);
     }
-    const fund = closedFundBehind(rows);
-    if (!fund) continue;
-    closedFunds.set(k, fund);
-    for (const [key, nav] of navOverride(rows[0], fund)) navOverrides.set(key, nav);
+    const closed = closedFundBehind(rows);
+    if (closed) closedFunds.set(k, closed);
+    // A live fund the class refresh hasn't listed yet prices under its own anchor key,
+    // not the code's (still the closed fund's prices).
+    const fund = closed ?? resolveFundToBind(rows[0].ticker);
+    if (fund) for (const [key, nav] of navOverride(rows[0], fund)) navOverrides.set(key, nav);
+    else if (boundTo) navOverrides.set(navTickerKey(bucketId, k), rows[0].ticker);
   }
   const positions = projectPositions(
     heldEvents(ledger, navOverrides).map(toProjectionEvent),
@@ -308,7 +310,7 @@ export function rebuildHoldingsForBucket(bucketId: string): void {
       const sc =
         p.quoteSource === "cash"
           ? null
-          : (closedFunds.get(tickerKey(p.ticker)) ?? resolveShareClassByTicker(p.ticker));
+          : (closedFunds.get(tickerKey(p.ticker)) ?? resolveFundToBind(p.ticker));
       // US (`market`) holdings anchor on the rename-persistent FIGI from the US
       // catalog (null until the symbol is FIGI-enriched, then the bare ticker
       // anchors — like a Thai class with no ISIN).
@@ -703,8 +705,12 @@ export function reconcileHoldingCatalog(): { promoted: number; bound: number } {
           );
     // Resolve via the STORED ANCHOR first (resolveCatalogSymbol), so a holding that
     // was already renamed still resolves and gets its anchor refreshed (e.g. an
-    // ISIN added to the class later) — a bare ticker lookup would miss it.
-    const sc = closed ?? resolveCatalogSymbol(h) ?? ownClosedFund(h);
+    // ISIN added to the class later) — a bare ticker lookup would miss it. An
+    // unbound one is bound like a new holding.
+    const sc =
+      closed ??
+      (h.catalogProjId || h.catalogIsin ? resolveCatalogSymbol(h) : resolveFundToBind(h.ticker)) ??
+      ownClosedFund(h);
     if (sc) {
       const anchorStale =
         h.catalogProjId !== sc.projId ||

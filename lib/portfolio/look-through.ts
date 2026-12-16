@@ -11,7 +11,7 @@
 
 import { getFeederLookThroughHoldings } from "@/lib/db/queries/feeder-enrichment";
 import { getFundTopHoldings } from "@/lib/db/queries/fund-enrichment";
-import { resolveShareClassByTicker } from "@/lib/db/queries/funds";
+import { resolveFundToBind } from "@/lib/db/queries/funds";
 import type { Holding } from "@/lib/static/types";
 import type { LookThrough } from "./health";
 import {
@@ -55,7 +55,7 @@ function underlyingFor(projId: string): UnderlyingHolding[] | null {
  */
 function fundOf(h: Holding): string | null {
   if (h.quoteSource === "cash" || h.quoteSource === "market") return null;
-  return h.catalogProjId ?? resolveShareClassByTicker(h.ticker)?.projId ?? null;
+  return h.catalogProjId ?? resolveFundToBind(h.ticker)?.projId ?? null;
 }
 
 /**

@@ -25,6 +25,12 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   in 2020–2024. Thai ESG shows its ฿300,000 cap and 5-year hold for 2024–2026
   purchases, Thai ESGX and SSFX show their closed offers, and RMF its shared
   ฿500,000 retirement cap. The rules live in one place for every surface.
+- **A reused fund code goes to the live fund.** A holding recorded under a code
+  that a closed fund still claimed, while a newer live fund was taking it over, was
+  bound to the closed fund for good, with its price and facts. It now goes to the
+  live fund unless its trade dates fit only the closed one. A holding of the closed
+  fund keeps that fund's own name, fees, risk and closed mark when a live fund also
+  uses its code.
 - **A closed fund you hold is marked closed** (#254). When the SEC liquidates,
   matures or cancels a fund, its holding row's tile shows an archive mark and
   "Closed" replaces the 1-day change, and its position page and fund details open

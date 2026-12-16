@@ -108,7 +108,9 @@ its name and last-known NAV (the quote cache is never pruned), and never
 vanishes. The holding row, position page and fund details then flag it as closed
 (with the SEC's `cancel_date`), so the holder knows to record the payout or a
 switch. The flag reads the bound fund's own `status`, so a fund that only changed
-its code, which the anchor follows, is never flagged.
+its code, which the anchor follows, is never flagged. A bound holding takes its
+facts and closure from that fund, even when a live fund now uses its code; only a
+holding not bound yet goes by its code, where a live fund wins over a closed one.
 
 `jobs:refresh-share-classes` runs after the catalog (FK dependency) to populate
 the priceable share-class tickers the series cache keys on.

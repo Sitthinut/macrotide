@@ -296,6 +296,35 @@ describe("closed held funds", () => {
     expect(read[0].ter).toBe(0.25);
   });
 
+  it.each([
+    ["a live fund the class refresh hasn't listed yet", []],
+    ["a live fund sold only as named classes", [{ className: "SHARED-A", ticker: "SHARED-A" }]],
+  ])("keeps a bound closed fund's own facts and closure beside %s", (_shape, classes) => {
+    const read = run(() => {
+      seedFund("P-OLD", "SHARED", {
+        ...CLOSED,
+        englishName: "Old Fund",
+        currentTer: 0.4,
+        riskSpectrum: "RS4",
+      });
+      hold("SHARED");
+      seedFund(
+        "P-NEW",
+        "SHARED",
+        { englishName: "New Fund", currentTer: 1.5, riskSpectrum: "RS6" },
+        classes,
+      );
+      return listHoldings("b1");
+    });
+    expect(run(() => ctx().appDb.select().from(holdingsTable).get()?.catalogProjId)).toBe("P-OLD");
+    expect(read[0]).toMatchObject({
+      englishName: "Old Fund",
+      ter: 0.4,
+      riskSpectrum: "RS4",
+      fundClosure: { secStatus: "Liquidated", closedOn: "2026-03-03" },
+    });
+  });
+
   it("does not flag a parent-code holding by a closed fund that once used the code", () => {
     const read = run(() => {
       seedFund("P-GONE", "REUSED", CLOSED, []);
