@@ -104,9 +104,11 @@ fund house can merge, which narrows candidates but still gives no successor link
 
 The current behavior is the right automatic one: a merged holding's
 ISIN / `(proj_id, class_name)` anchor resolves to the now-inactive fund, keeps
-its name (marked closed) and last-known NAV (the quote cache is never pruned),
-and never vanishes. The only worthwhile follow-up is a detect-and-flag nudge
-when a held fund flips to `Canceled` or `Liquidated`.
+its name and last-known NAV (the quote cache is never pruned), and never
+vanishes. The holding row, position page and fund details then flag it as closed
+(with the SEC's `cancel_date`), so the holder knows to record the payout or a
+switch. The flag reads the bound fund's own `status`, so a fund that only changed
+its code, which the anchor follows, is never flagged.
 
 `jobs:refresh-share-classes` runs after the catalog (FK dependency) to populate
 the priceable share-class tickers the series cache keys on.

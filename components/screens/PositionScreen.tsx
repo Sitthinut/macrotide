@@ -11,6 +11,9 @@ import { HistoryList } from "@/components/history/HistoryList";
 import { Icon } from "@/components/Icon";
 import { NavChart } from "@/components/InteractiveCharts";
 import { PrivateAmount } from "@/components/PrivateAmount";
+import type { RecordTarget } from "@/components/RecordSheet";
+import { ClosedFundCallout } from "@/components/ui/ClosedFundCallout";
+import { MiniTag } from "@/components/ui/MiniTag";
 import { Stat } from "@/components/ui/Stat";
 import {
   type SeriesRange,
@@ -23,6 +26,7 @@ import { fmtRatioPct, fmtTHBClean, fmtTHBSigned } from "@/lib/format";
 import { fundLookupId, tickerKey } from "@/lib/market/sources";
 import { DetailStackProvider, useDetailStack } from "@/lib/nav/detail-stack";
 import { NAV_CHART_HEIGHT } from "@/lib/portfolio/adapter";
+import { holdingReviewNote } from "@/lib/portfolio/fund-closure";
 import { sumPositions } from "@/lib/portfolio/lots";
 import type { TransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
 import { usePrivacy } from "@/lib/stores/privacy";
@@ -45,6 +49,8 @@ export interface PositionScreenProps {
   ticker: string;
   onBack: () => void;
   onRecord: () => void;
+  /** Opens the Record flow pre-filled for this holding (a closed fund's payout or switch). */
+  onRecordHolding?: (target: RecordTarget) => void;
 }
 
 // Wraps the position page in a DetailStackProvider so its detail overlays share
@@ -57,7 +63,7 @@ export function PositionScreen(props: PositionScreenProps) {
   );
 }
 
-function PositionScreenInner({ ticker, onBack, onRecord }: PositionScreenProps) {
+function PositionScreenInner({ ticker, onBack, onRecord, onRecordHolding }: PositionScreenProps) {
   const { hidden: valuesHidden } = usePrivacy();
   const [range, setRange] = useState<SeriesRange>("6mo");
   // Detail overlays share one stack (modal-as-page): the US security sheet's
@@ -70,6 +76,28 @@ function PositionScreenInner({ ticker, onBack, onRecord }: PositionScreenProps) 
   const { data: vs } = useHoldingSeries(ticker, range);
 
   const holding = (holdings ?? []).find((h) => h.ticker === ticker);
+  // A closed fund keeps its last NAV, and a class whose code a different fund took
+  // may be valued at a stand-in price: say so, so the holder reviews it. Two funds
+  // can share this code (one closed, one taken over), so word it for that too.
+  const held = (holdings ?? []).filter((h) => h.ticker === ticker);
+  const closedHolding = held.find((h) => h.fundClosure) ?? null;
+  const closure = closedHolding?.fundClosure ?? null;
+  const estimate =
+    a?.estimatedPrices?.find((e) => tickerKey(e.ticker) === tickerKey(ticker))?.basis ?? null;
+  const shared = closure != null && held.some((h) => !h.fundClosure);
+  const unpriced = a != null && a.marketValue == null;
+  // A closed fund gets the callout; a value that is only estimated keeps a tag + note.
+  const estimateNote = closure ? null : holdingReviewNote({ estimate });
+  const recordClosed =
+    onRecordHolding && closedHolding
+      ? () =>
+          onRecordHolding({
+            ticker: closedHolding.ticker,
+            name: closedHolding.englishName,
+            quoteSource: closedHolding.quoteSource,
+            bucketId: closedHolding.bucketId,
+          })
+      : undefined;
   // Cash accounts (#149) get a balance-focused view, not the fund metrics (avg
   // cost / NAV / unrealised / cost basis / realized all collapse to noise).
   const isCash = holding?.quoteSource === "cash";
@@ -153,21 +181,35 @@ function PositionScreenInner({ ticker, onBack, onRecord }: PositionScreenProps) 
             adds its own 16px, double-indenting the hero past the 4px-margin boxes
             below. Drop the horizontal padding here so the 3 rows line up with them. */}
         <div className="hero-block" style={{ padding: "6px 4px 4px" }}>
+          {closure && (
+            <ClosedFundCallout
+              closure={closure}
+              estimate={estimate}
+              shared={shared}
+              unpriced={unpriced}
+              onRecord={recordClosed}
+            />
+          )}
           {/* Ticker headlines the position at full width (it no longer fits in the
               topbar), with the fund's full name muted beneath it. */}
           {/* Same 3-line hero for cash + funds: mono headline, muted subtitle, value.
               Cash headlines its account name and shows its role in the subtitle slot. */}
-          <div
-            style={{
-              fontFamily: "var(--font-mono)",
-              fontSize: 15,
-              fontWeight: 700,
-              letterSpacing: "0.02em",
-              color: "var(--ink)",
-              lineHeight: 1.2,
-            }}
-          >
-            {isCash ? holding?.englishName || ticker : ticker}
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <div
+              style={{
+                fontFamily: "var(--font-mono)",
+                fontSize: 15,
+                fontWeight: 700,
+                letterSpacing: "0.02em",
+                color: "var(--ink)",
+                lineHeight: 1.2,
+              }}
+            >
+              {isCash ? holding?.englishName || ticker : ticker}
+            </div>
+            {estimateNote && (
+              <MiniTag label="Estimated" color="var(--muted)" bg="var(--card-soft)" />
+            )}
           </div>
           {isCash ? (
             <div style={{ fontSize: 13, color: "var(--ink-soft)", marginTop: 2, marginBottom: 4 }}>
@@ -210,6 +252,11 @@ function PositionScreenInner({ ticker, onBack, onRecord }: PositionScreenProps) 
               <span className="muted">price unavailable</span>
             ) : null}
           </div>
+          {estimateNote && (
+            <p className="muted" style={{ fontSize: 11, lineHeight: 1.5, margin: "6px 0 0" }}>
+              {estimateNote}
+            </p>
+          )}
         </div>
 
         {/* Composition — what you hold, near the value. A soft stats-strip (the
@@ -325,7 +372,9 @@ function PositionScreenInner({ ticker, onBack, onRecord }: PositionScreenProps) 
 
       {/* One host: US security or Thai fund detail, plus the funds its cross-links
           push — one modal with Back/Close (modal-as-page). */}
-      <DetailSheetHost />
+      <DetailSheetHost
+        heldFund={recordClosed ? { code: ticker, onRecord: recordClosed } : undefined}
+      />
     </div>
   );
 }

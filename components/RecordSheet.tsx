@@ -36,7 +36,7 @@ import { invalidate, useResource } from "@/lib/fetchers/swr";
 import { fmtDate, fmtTHBClean } from "@/lib/format";
 import { readExifCapture } from "@/lib/image-exif";
 import { normalizeImage } from "@/lib/image-normalize";
-import type { QuoteSource } from "@/lib/market/sources";
+import { isQuoteSource, type QuoteSource } from "@/lib/market/sources";
 import { looksLikeBrokerExport, parseBrokerExport } from "@/lib/portfolio/broker-import";
 import type { LedgerTxn, TxnKind } from "@/lib/portfolio/lots";
 import type { NativeInputs } from "@/lib/portfolio/native-inputs";
@@ -305,6 +305,15 @@ function seedTxnToRow(e: ExtractedTxnRow, asOf = ""): Row {
   };
 }
 
+/** A holding to record activity for: the sheet opens on a Sell row for it, in its
+ * portfolio (a closed fund's payout, or the sell leg of a switch). */
+export interface RecordTarget {
+  ticker: string;
+  name?: string;
+  quoteSource?: string;
+  bucketId?: string;
+}
+
 export interface RecordSheetProps {
   open: boolean;
   onClose: () => void;
@@ -322,6 +331,8 @@ export interface RecordSheetProps {
   holdingsSeed?: ImportSeedRow[] | null;
   /** Rows seeded from a handoff (→ activity). */
   txnSeed?: ExtractedTxnRow[] | null;
+  /** Open on a Sell row for this holding, in its portfolio. */
+  target?: RecordTarget | null;
   /** Open the standalone broker-connect wizard (closes this sheet first). */
   onConnectBroker?: () => void;
 }
@@ -336,6 +347,7 @@ export function RecordSheet({
   defaultMode = "investment",
   holdingsSeed,
   txnSeed,
+  target,
   onConnectBroker,
 }: RecordSheetProps) {
   const { data: buckets } = useBuckets();
@@ -393,9 +405,10 @@ export function RecordSheet({
   // it never clobbers a bucket the user changes mid-session.
   useEffect(() => {
     if (!open) return;
-    if (defaultBucketId) setBucketId(defaultBucketId);
+    const bucket = target?.bucketId ?? defaultBucketId;
+    if (bucket) setBucketId(bucket);
     else setBucketId((prev) => prev || buckets?.[0]?.id || "");
-  }, [open, defaultBucketId, buckets]);
+  }, [open, defaultBucketId, target, buckets]);
 
   // Consume seeds once per open.
   const seededRef = useRef(false);
@@ -422,10 +435,17 @@ export function RecordSheet({
     if (!open || holdingsSeed?.length || txnSeed?.length) return;
     // Open straight into the requested family — "cash" (the split-button "Add cash"
     // path) seeds a scoped Set-balance row; otherwise the usual fund row.
-    const r =
+    const r: Row =
       defaultMode === "cash"
         ? newCashRow()
-        : blankRow(defaultKind === "opening" ? "opening" : "buy");
+        : target
+          ? {
+              ...blankRow("sell"),
+              ticker: target.ticker,
+              englishName: target.name,
+              quoteSource: isQuoteSource(target.quoteSource) ? target.quoteSource : undefined,
+            }
+          : blankRow(defaultKind === "opening" ? "opening" : "buy");
     setRows([r]);
     setEditing(r.id);
     setPasteText("");

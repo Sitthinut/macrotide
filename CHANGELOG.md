@@ -25,6 +25,13 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   in 2020–2024. Thai ESG shows its ฿300,000 cap and 5-year hold for 2024–2026
   purchases, Thai ESGX and SSFX show their closed offers, and RMF its shared
   ฿500,000 retirement cap. The rules live in one place for every surface.
+- **A closed fund you hold is marked closed** (#254). When the SEC liquidates,
+  matures or cancels a fund, its holding row's tile shows an archive mark and
+  "Closed" replaces the 1-day change, and its position page and fund details open
+  with a callout saying when and how it closed and that its last published price
+  is final, with a link to record the payout or switch. A fund that only changed
+  its code is not flagged. A holding valued at an estimated price, because its own
+  prices aren't available yet, says so too.
 - **A position's unrealised gain shows its real percentage.** The figure beside the
   baht gain on a holding's page was 100 times too small: a 10% gain read +0.10%.
 - **All portfolios together equal the sum of each one.** The same fund recorded as

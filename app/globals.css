@@ -4406,6 +4406,47 @@ button.chip {
   line-height: 1.5;
 }
 
+/* Status callout: a full-width notice that asks the reader to act on a status
+   (a held fund that has closed). Amber is the app's "needs your attention" tone
+   (the .rec-ask tint, .tag.amber); red stays for money lost. The text stays in
+   ink for contrast, the icon carries the tone, and every line of text shares
+   one left edge in the second column. */
+.status-callout {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: start;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--amber) 12%, transparent);
+  margin: 0 0 12px;
+}
+.status-callout__icon {
+  display: flex;
+  /* Optically centred on the title's first line. */
+  padding-top: 1px;
+  color: var(--amber);
+}
+.status-callout__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.status-callout__body {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+.status-callout__action {
+  /* Taller hit area (24px+) without moving the text off the shared edge. */
+  margin-top: 2px;
+  padding: 6px 0;
+  font-size: 12px;
+  color: var(--accent-ink);
+}
+
 /* Broker-import "connect" call-to-action banner (top of the Add sheet) */
 .import-cta {
   display: flex;

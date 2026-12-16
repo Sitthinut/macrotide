@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { NavChart } from "@/components/InteractiveChartsLazy";
 import { Modal } from "@/components/Modal";
+import { ClosedFundCallout } from "@/components/ui/ClosedFundCallout";
 import { KebabMenu } from "@/components/ui/KebabMenu";
 import { ShowMoreToggle } from "@/components/ui/ShowMoreToggle";
 import { Skeleton, SkeletonRows } from "@/components/ui/Skeleton";
@@ -38,6 +39,7 @@ import {
 } from "@/lib/fund-detail-format";
 import { fundLookupId } from "@/lib/market/sources";
 import { NAV_CHART_HEIGHT, seriesReturnPct } from "@/lib/portfolio/adapter";
+import { fundClosure } from "@/lib/portfolio/fund-closure";
 import { buildHoldingDetailRows } from "@/lib/portfolio/holding-detail";
 import {
   buildPortfolioGroups,
@@ -1211,11 +1213,13 @@ function FundHeader({
   shareClasses,
   selectedTicker,
   onSelectClass,
+  onRecord,
 }: {
   fund: FundDetailResponse;
   shareClasses: LiveShareClass[];
   selectedTicker: string | null;
   onSelectClass: (ticker: string) => void;
+  onRecord?: () => void;
 }) {
   const headlineTicker = selectedTicker ?? fund.abbrName ?? fund.projId;
   const name = fund.englishName ?? fund.thaiName ?? fund.abbrName ?? fund.projId;
@@ -1227,6 +1231,8 @@ function FundHeader({
   const selected = shareClasses.find((c) => c.ticker === selectedTicker) ?? null;
   const ter = selected?.currentTer ?? fund.ter;
   const dist = selected?.distributionPolicy;
+  // Status is fund-level: every class of a closed fund is closed with it.
+  const closure = fundClosure(fund);
 
   const headlineFont: React.CSSProperties = {
     fontFamily: "var(--font-mono)",
@@ -1238,6 +1244,7 @@ function FundHeader({
 
   return (
     <div style={{ marginBottom: 4 }}>
+      {closure && <ClosedFundCallout closure={closure} onRecord={onRecord} />}
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         {multi ? (
           // The class IS what you're viewing — keep the ticker as the title and
@@ -1500,10 +1507,12 @@ function FundDetailBody({
   projId,
   holding,
   onOpenSymbol,
+  onRecord,
 }: {
   projId: string;
   holding?: Holding | null;
   onOpenSymbol?: (symbol: string) => void;
+  onRecord?: () => void;
 }) {
   const { data, isLoading, error } = useResource<FundDetailResponse>(
     projId ? `/api/funds/${encodeURIComponent(projId)}` : null,
@@ -1539,6 +1548,7 @@ function FundDetailBody({
         shareClasses={shareClasses}
         selectedTicker={activeTicker}
         onSelectClass={setSelectedTicker}
+        onRecord={onRecord}
       />
 
       {/* A fund with no live class may have lost its code to another fund: chart it by id. */}
@@ -1602,6 +1612,8 @@ export interface FundDetailSheetProps {
   onEdit?: () => void;
   /** When set (holding view), the kebab offers "Position" → the position page. */
   onHistory?: () => void;
+  /** When set (the fund is held), a closed fund's callout links to the Record flow. */
+  onRecord?: () => void;
   /**
    * When set, the sheet shows an "Ask Advisor" action that hands the shown class
    * ticker back to the caller (Explore wires this to the Advisor screen). Omit to
@@ -1625,6 +1637,7 @@ export function FundDetailSheet({
   holding,
   onEdit,
   onHistory,
+  onRecord,
   onAskAdvisor,
   hosted,
   onBack,
@@ -1702,7 +1715,14 @@ export function FundDetailSheet({
         }
       />
       <Modal.Body scrollResetKey={lookupId}>
-        {open && <FundDetailBody projId={lookupId} holding={holding} onOpenSymbol={onOpenSymbol} />}
+        {open && (
+          <FundDetailBody
+            projId={lookupId}
+            holding={holding}
+            onOpenSymbol={onOpenSymbol}
+            onRecord={onRecord}
+          />
+        )}
       </Modal.Body>
     </>
   );

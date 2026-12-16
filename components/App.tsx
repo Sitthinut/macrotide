@@ -15,7 +15,7 @@ import { CashNudgeCard } from "@/components/CashNudgeCard";
 import { FundSelectScreen } from "@/components/FundSelect";
 import { Icon } from "@/components/Icon";
 import { type PortfolioFormValues, PortfolioSheet } from "@/components/PortfolioSheet";
-import { RecordSheet } from "@/components/RecordSheet";
+import { RecordSheet, type RecordTarget } from "@/components/RecordSheet";
 import { AccountScreen } from "@/components/screens/AccountScreen";
 import { AdminScreen } from "@/components/screens/AdminScreen";
 import { AppChangesScreen } from "@/components/screens/AppChangesScreen";
@@ -394,6 +394,14 @@ export function App({ isDemo }: { isDemo: boolean }) {
   // into the Add sheet's Activity mode. The all-activity ledger is now its own
   // screen (setScreen("activity")), not a modal.
   const [txnSeed, setTxnSeed] = useState<ExtractedTxnRow[] | null>(null);
+  // A holding the Add sheet opens on (a closed fund's "Record payout or switch").
+  const [recordTarget, setRecordTarget] = useState<RecordTarget | null>(null);
+  const recordHolding = (t: RecordTarget) => {
+    setRecordTarget(t);
+    setAddEntryMode("investment");
+    setAddMode("activity");
+    setAddOpen(true);
+  };
   // Funded-from-cash nudges from the last save (#232) — dismissible cards on the
   // History screen the save lands on. Session-only; replaced by the next save.
   const [cashNudges, setCashNudges] = useState<{ bucketId: string; nudges: CashNudge[] } | null>(
@@ -837,6 +845,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
             setPositionTicker(t);
             navigate("position");
           }}
+          onRecordHolding={recordHolding}
           onOpenPortfolios={() => (isWide ? setActiveApp("portfolios") : navigate("portfolios"))}
         />
       );
@@ -908,6 +917,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
             setAddMode("activity");
             setAddOpen(true);
           }}
+          onRecordHolding={recordHolding}
         />
       );
     }
@@ -1029,16 +1039,19 @@ export function App({ isDemo }: { isDemo: boolean }) {
         defaultBucketId={activeId === "all" ? undefined : activeId}
         holdingsSeed={importSeed}
         txnSeed={txnSeed}
+        target={recordTarget}
         onClose={() => {
           setAddOpen(false);
           setImportSeed(null);
           setTxnSeed(null);
+          setRecordTarget(null);
           setAddEntryMode("investment"); // next open defaults to Investment
         }}
         onConnectBroker={() => {
           setAddOpen(false);
           setImportSeed(null);
           setTxnSeed(null);
+          setRecordTarget(null);
           openConnect();
         }}
         onSaved={() => navigate("activity")}

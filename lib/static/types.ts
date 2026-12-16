@@ -1,5 +1,8 @@
 // Shared types for the mock data layer
 
+import type { EstimatedPrice } from "@/lib/portfolio/estimated-price";
+import type { FundClosure } from "@/lib/portfolio/fund-closure";
+
 export type AssetClass = "equity" | "bond" | "mixed" | "alternative" | "cash" | "unknown";
 
 export interface Holding {
@@ -64,6 +67,13 @@ export interface Holding {
    * "synced" icon in the holdings list.
    */
   syncedBroker?: string | null;
+  /** Set when the held fund has closed; its value stays at the last NAV. */
+  fundClosure?: FundClosure | null;
+  /**
+   * Set when the value comes from a stand-in price (a class whose code a different
+   * fund took, before its own NAV is cached): what the price was taken from.
+   */
+  priceEstimate?: EstimatedPrice["basis"] | null;
 }
 
 export interface PerfPct {

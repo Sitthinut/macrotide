@@ -1,6 +1,7 @@
 import "server-only";
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { cleanUsSecurityName } from "../../market/us-security-name";
+import { type FundClosure, fundClosure } from "../../portfolio/fund-closure";
 import { translateThaiPolicy } from "../../portfolio/holding-taxonomy";
 import { getDb, getMarketDb } from "../context";
 import { fundCatalog, fundShareClasses, transactions } from "../schema";
@@ -17,6 +18,8 @@ export interface CatalogHoldingMetadata {
   ter: number | null;
   /** SEC risk-spectrum code (RS1…RS8, RS81) — drives the holding swatch color. */
   riskSpectrum: string | null;
+  /** Set when the fund has closed (its catalog status is inactive), else null. */
+  fundClosure: FundClosure | null;
 }
 
 const CATALOG_FIELDS = [
@@ -70,13 +73,20 @@ export function catalogMetadataForHoldings(tickers: string[]): Map<string, Catal
       riskSpectrum: fundCatalog.riskSpectrum,
       shareTer: fundShareClasses.currentTer,
       fundTer: fundCatalog.currentTer,
+      status: fundCatalog.status,
+      secStatus: fundCatalog.secStatus,
+      cancelDate: fundCatalog.cancelDate,
     })
     .from(fundShareClasses)
     .innerJoin(fundCatalog, eq(fundShareClasses.projId, fundCatalog.projId))
     .where(inArray(sql`upper(${fundShareClasses.ticker})`, cleaned))
+    // "active" sorts before "inactive": a live class wins a code it shares with a
+    // closed one.
+    .orderBy(fundCatalog.status)
     .all()) {
-    if (!r.ticker) continue;
-    out.set(r.ticker.toUpperCase(), {
+    const ticker = r.ticker?.toUpperCase();
+    if (!ticker || out.has(ticker)) continue;
+    out.set(ticker, {
       thaiName: r.thaiName,
       englishName: r.englishName,
       category: r.policyDescTh ?? r.policyDesc ?? r.fundType,
@@ -84,6 +94,7 @@ export function catalogMetadataForHoldings(tickers: string[]): Map<string, Catal
       region: displayRegion(r.investRegion),
       ter: r.shareTer ?? r.fundTer,
       riskSpectrum: r.riskSpectrum,
+      fundClosure: fundClosure(r),
     });
   }
 
@@ -99,12 +110,24 @@ export function catalogMetadataForHoldings(tickers: string[]): Map<string, Catal
       investRegion: fundCatalog.investRegion,
       riskSpectrum: fundCatalog.riskSpectrum,
       ter: fundCatalog.currentTer,
+      status: fundCatalog.status,
+      secStatus: fundCatalog.secStatus,
+      cancelDate: fundCatalog.cancelDate,
     })
     .from(fundCatalog)
     .where(inArray(sql`upper(${fundCatalog.abbrName})`, cleaned))
+    // A reused code can name a closed fund and the live one: the live one wins, so
+    // an active holding never takes a closed namesake's facts or closure. That holds
+    // across both queries: a closed fund that kept its class row loses the code to
+    // a live fund listed only here, while a live fund's own class row (and its
+    // class TER) is never replaced.
+    .orderBy(fundCatalog.status)
     .all()) {
     const ticker = r.ticker?.toUpperCase();
-    if (!ticker || out.has(ticker)) continue;
+    if (!ticker) continue;
+    const closure = fundClosure(r);
+    const prev = out.get(ticker);
+    if (prev && (!prev.fundClosure || closure)) continue;
     out.set(ticker, {
       thaiName: r.thaiName,
       englishName: r.englishName,
@@ -113,6 +136,7 @@ export function catalogMetadataForHoldings(tickers: string[]): Map<string, Catal
       region: displayRegion(r.investRegion),
       ter: r.ter,
       riskSpectrum: r.riskSpectrum,
+      fundClosure: closure,
     });
   }
 
@@ -170,6 +194,7 @@ function catalogMetadataForFund(
     region: displayRegion(r.fund.investRegion),
     ter: r.classTer ?? r.fund.currentTer,
     riskSpectrum: r.fund.riskSpectrum,
+    fundClosure: fundClosure(r.fund),
   };
 }
 
@@ -242,7 +267,11 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
     // stored, and it prices under its retired class's own NAV key, not the code's.
     if (!sym && h.catalogProjId) {
       const navTicker = navTickerFor(h);
-      if (navTicker === h.ticker) return h;
+      if (navTicker === h.ticker) {
+        // Nothing else is known past the code, but a closed fund still says so.
+        const closure = catalogMetadataForFund(h.catalogProjId, h.catalogClassName)?.fundClosure;
+        return closure ? ({ ...h, fundClosure: closure } as T) : h;
+      }
       // Until its own series is fetched, the holdings view values it like the
       // analytics do: its last recorded price, else its average cost.
       const recordedPrice = latestRecordedPrice(h.bucketId, h.ticker);

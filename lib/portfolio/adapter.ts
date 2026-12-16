@@ -23,7 +23,7 @@ import type {
   SeriesPoint,
   UserJournal,
 } from "@/lib/static/types";
-import { retiredFallbackPrice } from "./estimated-price";
+import { type EstimatedPrice, retiredFallbackPrice } from "./estimated-price";
 
 const DEFAULT_RISK: RiskBand = "balanced";
 const ASSET_CLASSES: AssetClass[] = ["equity", "bond", "mixed", "alternative", "cash"];
@@ -74,6 +74,7 @@ function holdingFromDb(h: DbHolding, quotes: Map<string, FundQuote>, fxRates?: F
   const nativePrice = h.quoteSource === "cash" ? 1 : q?.nav;
   let nav: number;
   let value: number;
+  let priceEstimate: EstimatedPrice["basis"] | null = null;
   if (nativePrice != null) {
     const currency = inferHoldingCurrency(h.quoteSource, h.ticker, h.currency);
     const rate = currency === BASE_CURRENCY ? 1 : fxRates?.[currency];
@@ -89,9 +90,11 @@ function holdingFromDb(h: DbHolding, quotes: Map<string, FundQuote>, fxRates?: F
           h.recordedPrice,
           h.avgCost != null ? h.avgCost * h.units : null,
           h.units,
-        )?.price
-      : undefined;
-    nav = standIn ?? h.avgCost ?? 0;
+        )
+      : null;
+    // A closed fund that never got a NAV falls back to its average cost: an estimate.
+    priceEstimate = standIn?.basis ?? (h.fundClosure && h.avgCost != null ? "average_cost" : null);
+    nav = standIn?.price ?? h.avgCost ?? 0;
     value = h.units * nav;
   }
   const assetClass = ASSET_CLASSES.includes(h.assetClass as AssetClass)
@@ -123,6 +126,8 @@ function holdingFromDb(h: DbHolding, quotes: Map<string, FundQuote>, fxRates?: F
     exposureRegion: h.exposureRegion ?? null,
     riskSpectrum: h.riskSpectrum ?? null,
     syncedBroker: h.syncedBroker ?? null,
+    fundClosure: h.fundClosure ?? null,
+    priceEstimate,
   };
 }
 

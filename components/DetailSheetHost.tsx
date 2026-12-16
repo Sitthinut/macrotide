@@ -11,18 +11,30 @@
 
 import { FundDetailSheet } from "@/components/FundDetailSheet";
 import { Modal } from "@/components/Modal";
+import type { RecordTarget } from "@/components/RecordSheet";
 import { UsSecurityDetailSheet } from "@/components/UsSecurityDetailSheet";
+import { tickerKey } from "@/lib/market/sources";
 import { useDetailStack } from "@/lib/nav/detail-stack";
 import type { Holding } from "@/lib/static/types";
 
 export interface DetailSheetHostProps {
   /** Portfolio/Position: hand a holding view off to the edit form (clears the stack). */
   onEditHolding?: (h: Holding) => void;
+  /** Portfolio/Position: open the Record flow for a holding (clears the stack). */
+  onRecordHolding?: (target: RecordTarget) => void;
   /** Portfolio/Position: open a holding's Position page (clears the stack). */
   onOpenPosition?: (ticker: string) => void;
+  /** Position: the held fund's code and its Record flow, linked from that fund's
+   * closed-fund callout (other funds pushed onto the stack aren't held). */
+  heldFund?: { code: string; onRecord: () => void };
 }
 
-export function DetailSheetHost({ onEditHolding, onOpenPosition }: DetailSheetHostProps = {}) {
+export function DetailSheetHost({
+  onEditHolding,
+  onRecordHolding,
+  onOpenPosition,
+  heldFund,
+}: DetailSheetHostProps = {}) {
   const { top, depth, push, pop, clear } = useDetailStack();
   const back = depth > 1 ? pop : undefined;
 
@@ -44,6 +56,14 @@ export function DetailSheetHost({ onEditHolding, onOpenPosition }: DetailSheetHo
         hosted
         projId={top.id}
         code={top.code}
+        onRecord={
+          heldFund && top.code && tickerKey(top.code) === tickerKey(heldFund.code)
+            ? () => {
+                clear();
+                heldFund.onRecord();
+              }
+            : undefined
+        }
         onBack={back}
         onOpenSymbol={(symbol) => push({ kind: "us", symbol })}
         onClose={clear}
@@ -63,6 +83,19 @@ export function DetailSheetHost({ onEditHolding, onOpenPosition }: DetailSheetHo
             ? () => {
                 clear();
                 onEditHolding(h);
+              }
+            : undefined
+        }
+        onRecord={
+          onRecordHolding
+            ? () => {
+                clear();
+                onRecordHolding({
+                  ticker: h.ticker,
+                  name: h.name,
+                  quoteSource: h.quoteSource,
+                  bucketId: h.bucketId,
+                });
               }
             : undefined
         }

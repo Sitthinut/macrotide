@@ -17,6 +17,7 @@ import {
 import { Modal } from "@/components/Modal";
 import { PrivateAmount } from "@/components/PrivateAmount";
 import { BenchmarkPicker } from "@/components/portfolio/BenchmarkPicker";
+import type { RecordTarget } from "@/components/RecordSheet";
 import { ReturnsBreakdownSheet } from "@/components/ReturnsBreakdownSheet";
 import { SyncedIcon } from "@/components/SyncedBadge";
 import { KebabMenu } from "@/components/ui/KebabMenu";
@@ -62,6 +63,7 @@ import {
   orderFeeChecks,
   presentFeeChecks,
 } from "@/lib/portfolio/fee-creep-presentation";
+import { holdingReviewNote } from "@/lib/portfolio/fund-closure";
 import { computeHealth, driftTone, rebalanceHint, summarizeHealth } from "@/lib/portfolio/health";
 import {
   holdingCategoryLabel,
@@ -752,6 +754,8 @@ export interface PortfolioScreenProps {
   onOpenActivity?: () => void;
   /** Open a holding's own record (the per-position drill-in screen). */
   onOpenPosition?: (ticker: string) => void;
+  /** Open the Record flow pre-filled for a holding (a closed fund's payout or switch). */
+  onRecordHolding?: (target: RecordTarget) => void;
   /** Open the portfolios manager — the dock panel on wide, a full page on phone. */
   onOpenPortfolios?: () => void;
   /** Show the top-right kebab that opens the account menu (mobile only). */
@@ -775,6 +779,7 @@ function PortfolioScreenInner({
   onOpenCash,
   onOpenActivity,
   onOpenPosition,
+  onRecordHolding,
   onOpenPortfolios,
   showMenu = true,
 }: PortfolioScreenProps) {
@@ -2342,8 +2347,15 @@ function PortfolioScreenInner({
             )}
           </div>
         )}
-        {filtered.map((h) => {
+        {filtered.map((h, i) => {
           const pct = view.totalValue > 0 ? (h.value / view.totalValue) * 100 : 0;
+          // A closed fund, or one valued at a stand-in price, shows its status in the
+          // 1-day slot; the reason rides along as the title and the row's description.
+          const status = h.fundClosure ? "Closed" : h.priceEstimate ? "Estimated" : null;
+          const statusNote = status
+            ? holdingReviewNote({ closure: h.fundClosure, estimate: h.priceEstimate })
+            : null;
+          const statusId = status ? `holding-status-${i}` : undefined;
           // Any holding can be viewed; only DB-backed holdings (with an id) can
           // be edited via the holdings API.
           const editable = h.id !== undefined;
@@ -2373,6 +2385,7 @@ function PortfolioScreenInner({
               <button
                 type="button"
                 aria-label={`Open ${h.ticker} position`}
+                aria-describedby={statusId}
                 onClick={() => (onOpenPosition ? onOpenPosition(h.ticker) : openHoldingDetail(h))}
                 style={{
                   display: "grid",
@@ -2391,8 +2404,17 @@ function PortfolioScreenInner({
                   cursor: "pointer",
                 }}
               >
+                {/* A closed fund keeps its tile colour (risk and asset class still
+                    apply) and swaps the letters for an archive mark; the ticker
+                    beside it and "Closed" under the value carry the meaning. */}
                 <div className="swatch" style={{ background: holdingColor(h) }}>
-                  {swatchAbbr(h.ticker)}
+                  {h.fundClosure ? (
+                    <span aria-hidden="true" style={{ display: "flex" }}>
+                      <Icon name="archive" size={14} />
+                    </span>
+                  ) : (
+                    swatchAbbr(h.ticker)
+                  )}
                 </div>
                 <div style={{ minWidth: 0 }}>
                   <div className="name" style={{ display: "flex", alignItems: "center", gap: 5 }}>
@@ -2452,11 +2474,24 @@ function PortfolioScreenInner({
                   <div className="value">
                     <PrivateAmount>฿{Math.round(h.value).toLocaleString("en-US")}</PrivateAmount>
                   </div>
-                  <div className={`pct ${h.d1 >= 0 ? "delta up" : "delta down"}`}>
-                    {/* Pinned to 2dp (not adaptive): this is an aligned column,
-                        so a fixed decimal count keeps the values lined up. */}
-                    {fmtPct(h.d1, 2)}
-                  </div>
+                  {status ? (
+                    <div
+                      className="pct"
+                      style={{ color: "var(--muted)" }}
+                      title={statusNote ?? undefined}
+                    >
+                      {status}
+                      <span id={statusId} className="sr-only">
+                        {[status, statusNote].filter(Boolean).join(". ")}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className={`pct ${h.d1 >= 0 ? "delta up" : "delta down"}`}>
+                      {/* Pinned to 2dp (not adaptive): this is an aligned column,
+                          so a fixed decimal count keeps the values lined up. */}
+                      {fmtPct(h.d1, 2)}
+                    </div>
+                  )}
                 </div>
               </button>
               {editable && (
@@ -2563,7 +2598,11 @@ function PortfolioScreenInner({
 
       {/* One host for every detail overlay: holding view, US security, and the
           Thai funds its cross-links push — one modal with Back/Close. */}
-      <DetailSheetHost onEditHolding={setHoldingSheet} onOpenPosition={onOpenPosition} />
+      <DetailSheetHost
+        onEditHolding={setHoldingSheet}
+        onRecordHolding={onRecordHolding}
+        onOpenPosition={onOpenPosition}
+      />
 
       <HoldingSheet
         open={!!holdingSheet}

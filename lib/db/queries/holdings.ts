@@ -1,6 +1,7 @@
 import "server-only";
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { quoteCacheKey, tickerKey } from "@/lib/market/sources";
+import type { FundClosure } from "@/lib/portfolio/fund-closure";
 import type { ProjectedPosition } from "@/lib/portfolio/project-positions";
 import { getDb } from "../context";
 import { buckets, holdings, transactions } from "../schema";
@@ -59,6 +60,13 @@ export type Holding = HoldingRow & {
    * (see `retiredFallbackPrice`).
    */
   recordedPrice?: number;
+  /**
+   * Set when the fund this holding is bound to has closed (liquidated, matured or
+   * canceled), overlaid by enrichHoldingsWithCatalog from that fund's catalog
+   * status; null or absent while it is offered. Its value is unchanged (the last
+   * NAV); the holding surfaces flag it for review.
+   */
+  fundClosure?: FundClosure | null;
 };
 
 /**

@@ -7,13 +7,21 @@
 // Use kebab-case lucide names — a name in neither map is passed straight to
 // lucide's DynamicIcon.
 
-import { ArrowLeft, ChevronRight, EllipsisVertical, type LucideIcon, Menu } from "lucide-react";
+import {
+  Archive,
+  ArrowLeft,
+  ChevronRight,
+  EllipsisVertical,
+  type LucideIcon,
+  Menu,
+} from "lucide-react";
 import { DynamicIcon, type IconName } from "lucide-react/dynamic";
 
-// Persistent chrome icons (screen-header kebab/menu/back, row chevrons) — eager
-// so they don't pop in after the inline icons around them. Keyed by the same
-// kebab name callers pass.
+// Persistent chrome icons (screen-header kebab/menu/back, row chevrons, a closed
+// fund's holding tile) — eager so they don't pop in after the inline icons around
+// them. Keyed by the same kebab name callers pass.
 const STATIC_LUCIDE: Record<string, LucideIcon> = {
+  archive: Archive,
   "ellipsis-vertical": EllipsisVertical,
   menu: Menu,
   "arrow-left": ArrowLeft,
