@@ -15,6 +15,13 @@ cut: this section is sliced into a dated/versioned heading and a fresh
 
 ### Added
 
+- **Activity for a renamed fund offsets the units you hold.** A fund whose code
+  changed shows its new code, but its history keeps the old one. A sale, switch,
+  payout or re-entered balance recorded under the new code, from the Record sheet,
+  a connected app or a broker sync, now goes under the code the portfolio holds it
+  under, instead of opening a second position. Where more than one old code could
+  match, the row keeps the code it was given; a connected app or broker sync is told
+  which code a row was recorded under.
 - **Learn no longer makes false claims.** The "Recommended for you"
   cards quoted figures that weren't yours, the prompt to paste a link for the
   Advisor promised reading it couldn't do, and the topic chips counted articles

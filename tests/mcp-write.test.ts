@@ -3,6 +3,7 @@
 // exact or refused.
 import { randomUUID } from "node:crypto";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The day's rate a connector call is filled with: 34.5 for USD, 37 for EUR, 43 for
@@ -355,6 +356,81 @@ describe("transaction writes", () => {
     expect(res.isError).toBe(true);
     expect(text(res)).toContain("Example Broker");
     expect(asUser(alice, () => listTransactionsByBucket(bucket))).toHaveLength(1);
+    await client.close();
+  });
+
+  /** A security held under `old` in alice's portfolio, since renamed to a new symbol. */
+  function renamedSecurity(broker?: string) {
+    const id = randomUUID().slice(0, 8).toUpperCase();
+    const old = `EXOLD${id}`;
+    const renamed = `EXNEW${id}`;
+    const figi = `BBG-EXAMPLE-${id}`;
+    const security = { name: "Example Renamed Corp", securityType: "stock" as const, figi };
+    marketDb
+      .insert(usSecurities)
+      .values({ symbol: old, ...security })
+      .run();
+    asUser(alice, () =>
+      insertTransactions([
+        {
+          bucketId: `bucket-${alice}`,
+          ticker: old,
+          kind: "buy",
+          tradeDate: "2026-10-01",
+          units: 10,
+          amount: -1000,
+          quoteSource: "market",
+          tradeCurrency: "THB",
+          fxToThb: 1,
+          ...(broker ? { source: broker, externalId: `ext-${randomUUID()}` } : {}),
+        },
+      ]),
+    );
+    marketDb
+      .update(usSecurities)
+      .set({ status: "delisted" })
+      .where(eq(usSecurities.symbol, old))
+      .run();
+    marketDb
+      .insert(usSecurities)
+      .values({ symbol: renamed, ...security })
+      .run();
+    return { old, renamed };
+  }
+
+  it("records a renamed security under the code the portfolio holds it under, and says so", async () => {
+    const { old, renamed } = renamedSecurity();
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: {
+        portfolio: "Alice",
+        transactions: [{ ...buy, kind: "sell", ticker: renamed, amount: 400, units: 4 }],
+      },
+    });
+    expect(res.isError, text(res)).toBeFalsy();
+    expect(data(res).recordedUnder).toEqual([{ ticker: renamed, recordedAs: old }]);
+    expect(text(res)).toContain(`${renamed} under ${old}`);
+    const bucket = `bucket-${alice}`;
+    expect(asUser(alice, () => listTransactionsByBucket(bucket)).map((t) => t.ticker)).toEqual([
+      old,
+      old,
+    ]);
+    const [held] = asUser(alice, () => listHoldings(bucket));
+    expect(held).toMatchObject({ ticker: renamed, ledgerTicker: old, units: 6 });
+    await client.close();
+  });
+
+  it("refuses a renamed security's new symbol when a broker syncs it under the old one", async () => {
+    const { renamed } = renamedSecurity("Example Broker");
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: { portfolio: "Alice", transactions: [{ ...buy, ticker: renamed }] },
+    });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain(`${renamed} (synced from Example Broker)`);
+    expect(asUser(alice, () => listTransactionsByBucket(`bucket-${alice}`))).toHaveLength(1);
     await client.close();
   });
 

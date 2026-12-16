@@ -29,7 +29,8 @@ import {
 } from "@/lib/portfolio/broker-sync-limits";
 import { getConnectors } from "@/lib/portfolio/connector";
 import type { ExtractedTxnRow } from "@/lib/portfolio/ocr";
-import { LEDGER_KINDS, signedAmount } from "@/lib/portfolio/txn-import";
+import { type RecordedUnder, routeToLedgerCodes } from "@/lib/portfolio/record-transactions";
+import { isCashKind, LEDGER_KINDS, signedAmount } from "@/lib/portfolio/txn-import";
 
 // Confirm-and-commit endpoint for a broker import. Authenticates with EITHER a
 // logged-in session OR a broker import token (the userscript path, no cookies);
@@ -169,6 +170,8 @@ interface AccountResult {
   bucketId: string;
   inserted: number;
   skipped: number;
+  /** Rows given under a renamed fund's current code, saved under its held code. */
+  recordedUnder?: RecordedUnder[];
 }
 
 /** Route + insert per broker account. Runs inside a DB context and transaction. */
@@ -224,18 +227,22 @@ function commit(
       bucketId = fallback;
     }
 
-    const insertRows = toInsertRows(
-      groupRows,
+    // A renamed fund's rows go under the code this portfolio holds it under.
+    const { rows: insertRows, recordedUnder } = routeToLedgerCodes(
       bucketId,
-      sourceLabel,
-      catalogSources,
-      canon,
-      importBatchId,
+      toInsertRows(groupRows, bucketId, sourceLabel, catalogSources, canon, importBatchId),
+      (r) => isCashKind(r.kind) || r.quoteSource === "cash",
     );
     const { inserted, skipped } = insertTransactionsDeduped(insertRows);
     totalInserted += inserted.length;
     totalSkipped += skipped;
-    results.push({ account: account || null, bucketId, inserted: inserted.length, skipped });
+    results.push({
+      account: account || null,
+      bucketId,
+      inserted: inserted.length,
+      skipped,
+      ...(recordedUnder.length > 0 ? { recordedUnder } : {}),
+    });
 
     if (account) {
       upsertBrokerConnection({

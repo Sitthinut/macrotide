@@ -24,9 +24,11 @@ import {
   cashTickerWarnings,
   type FilledRate,
   fillTradeDateRates,
+  isCashInput,
   lacksTradeDateRate,
   MAX_FILLED_CURRENCIES,
   recordTransactions,
+  routeToLedgerCodes,
   txnInputRateOptional,
 } from "@/lib/portfolio/record-transactions";
 import { LEDGER_KINDS } from "@/lib/portfolio/txn-import";
@@ -386,8 +388,23 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
           // A broker connection already syncs these tickers into this portfolio:
           // recording them here would fold on top of the synced lots and count
           // the position twice (the same guard as the holding-proposal path).
-          const synced = [...new Set(transactions.map((t) => t.ticker.trim()))]
-            .map((ticker) => ({ ticker, broker: syncedBrokerForTicker(bucket.id, ticker) }))
+          // Checked under the code given and the code each row will be recorded under
+          // (a renamed fund's shown code goes to the code its position is held under),
+          // and named by the code given.
+          const routing = routeToLedgerCodes(bucket.id, transactions, isCashInput);
+          const bySymbol = new Map<string, string | null>();
+          transactions.forEach((t, i) => {
+            const given = t.ticker.trim();
+            if (bySymbol.get(given)) return;
+            const recordedAs = routing.rows[i].ticker.trim();
+            bySymbol.set(
+              given,
+              syncedBrokerForTicker(bucket.id, given) ??
+                (recordedAs !== given ? syncedBrokerForTicker(bucket.id, recordedAs) : null),
+            );
+          });
+          const synced = [...bySymbol]
+            .map(([ticker, broker]) => ({ ticker, broker }))
             .filter((s) => s.broker);
           if (synced.length > 0) {
             const list = synced.map((s) => `${s.ticker} (synced from ${s.broker})`).join(", ");
@@ -395,7 +412,11 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
               `A broker connection already keeps ${list} up to date in "${bucket.name}". Recording them here would count them twice, so nothing was recorded.`,
             );
           }
-          const { inserted, importBatchId } = recordTransactions(bucket.id, transactions);
+          const { inserted, importBatchId, recordedUnder } = recordTransactions(
+            bucket.id,
+            transactions,
+            routing,
+          );
           const warnings = cashTickerWarnings(transactions);
           const tickers = [...new Set(inserted.map((t) => t.ticker))];
           const summary = `Recorded ${inserted.length} transaction${inserted.length === 1 ? "" : "s"} in "${bucket.name}" (${tickers.slice(0, 5).join(", ")}${tickers.length > 5 ? ", …" : ""})`;
@@ -410,12 +431,17 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
             filled.length > 0
               ? `\nUsed the day's rate for ${filled.map((f) => `${f.currency} on ${f.date}: ฿${Number(f.rate.toFixed(4))}`).join("; ")}. If the user's rate differs, they can change it in History.`
               : "";
-          return ok(`${summary}.${rateText}${warningText}`, {
+          const movedText =
+            recordedUnder.length > 0
+              ? `\nRecorded ${recordedUnder.map((m) => `${m.ticker} under ${m.recordedAs}`).join(", ")}: the code this portfolio holds that fund under (it was renamed).`
+              : "";
+          return ok(`${summary}.${rateText}${movedText}${warningText}`, {
             portfolio: bucket.name,
             count: inserted.length,
             ids: inserted.map((t) => t.id),
             changeId,
             ...(filled.length > 0 ? { filledRates: filled } : {}),
+            ...(recordedUnder.length > 0 ? { recordedUnder } : {}),
             ...(warnings.length > 0 ? { warnings } : {}),
           });
         },

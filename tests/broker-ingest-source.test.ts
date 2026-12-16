@@ -32,6 +32,7 @@ vi.mock("@/lib/portfolio/connector", () => ({
 import { POST } from "@/app/api/import/broker/ingest/route";
 import { runWithDbContext } from "@/lib/db/context";
 import { getBrokerAccountOrder, getBrokerLoginLabel } from "@/lib/db/queries/broker-connections";
+import { fundCatalog, fundShareClasses } from "@/lib/db/schema";
 import { makeTestDbContext } from "@/tests/db-helpers";
 
 function brokerExport(source: unknown) {
@@ -176,5 +177,60 @@ describe("broker sync source", () => {
     });
     expect((await POST(req)).status).toBe(401);
     expect(req.bodyUsed).toBe(false);
+  });
+});
+
+describe("broker sync of a renamed fund", () => {
+  it("records its new orders under the code the portfolio holds it under", async () => {
+    const ctx = aliceContext();
+    ctx.marketDb
+      .insert(fundCatalog)
+      .values({ projId: "P1", abbrName: "EXAMPLE-OLD-A", englishName: "Example Fund" })
+      .run();
+    ctx.marketDb
+      .insert(fundShareClasses)
+      .values({ projId: "P1", className: "main", ticker: "EXAMPLE-OLD-A" })
+      .run();
+    const order = (ref: string, code: string, date: string) => ({
+      ...brokerExport("example-broker"),
+      accounts: [
+        {
+          account_code: "000000000001",
+          name: "Growth",
+          history: [
+            {
+              ref,
+              order_type: "buy",
+              fund_name: code,
+              status: "SUCCESS",
+              trade_date: date,
+              net_transaction_amount: 1000,
+              net_transaction_unit: 50,
+            },
+          ],
+        },
+      ],
+    });
+    await runWithDbContext(ctx, async () => {
+      expect((await post(order("r1", "EXAMPLE-OLD-A", "2024-01-10"))).status).toBe(201);
+      // The fund house renames the code; proj_id is unchanged.
+      ctx.marketSqlite
+        .prepare("UPDATE fund_share_classes SET ticker = 'EXAMPLE-NEW-B' WHERE proj_id = 'P1'")
+        .run();
+      ctx.marketSqlite
+        .prepare("UPDATE fund_catalog SET abbr_name = 'EXAMPLE-NEW-B' WHERE proj_id = 'P1'")
+        .run();
+      const res = await post(order("r2", "EXAMPLE-NEW-B", "2024-02-10"));
+      expect(res.status).toBe(201);
+      const body = await res.json();
+      expect(body.accounts[0].recordedUnder).toEqual([
+        { ticker: "EXAMPLE-NEW-B", recordedAs: "EXAMPLE-OLD-A" },
+      ]);
+    });
+    const tickers = ctx.appSqlite
+      .prepare("SELECT DISTINCT ticker FROM transactions")
+      .all()
+      .map((r) => (r as { ticker: string }).ticker);
+    expect(tickers).toEqual(["EXAMPLE-OLD-A"]);
   });
 });

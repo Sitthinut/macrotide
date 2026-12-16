@@ -40,6 +40,9 @@ export interface Holding {
   catalogProjId?: string | null;
   /** Set only when a different fund took this holding's code (see `fundLookupId`). */
   navTicker?: string;
+  /** The code the ledger holds this under, set only when `ticker` shows another
+   * (a renamed fund's current code): activity for this holding is recorded under it. */
+  ledgerTicker?: string;
   /**
    * Instrument type for a US (`market`) holding — "etf" | "stock", overlaid from
    * the us_securities catalog. Absent for Thai funds (identified by quoteSource ===

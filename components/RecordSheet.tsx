@@ -38,6 +38,7 @@ import { readExifCapture } from "@/lib/image-exif";
 import { normalizeImage } from "@/lib/image-normalize";
 import { isQuoteSource, type QuoteSource } from "@/lib/market/sources";
 import { looksLikeBrokerExport, parseBrokerExport } from "@/lib/portfolio/broker-import";
+import { type HeldLedgerCode, savedTicker } from "@/lib/portfolio/ledger-ticker";
 import type { LedgerTxn, TxnKind } from "@/lib/portfolio/lots";
 import type { NativeInputs } from "@/lib/portfolio/native-inputs";
 import type { ExtractedTxnRow, ImportDocType } from "@/lib/portfolio/ocr";
@@ -175,6 +176,10 @@ interface Row {
   /** Origin — paste rows are owned by the textbox (re-derived on "Update
    * table"); manual / image rows are independent and survive a re-parse. */
   provenance?: "paste" | "manual" | "image";
+  /** The code a held position's ledger rows carry when `ticker` shows the fund's
+   * current code (a renamed fund), in the portfolio it is held in. The row is saved
+   * under it so it offsets those units; dropped once the symbol is edited. */
+  ledger?: HeldLedgerCode;
 }
 
 // The viewer's LOCAL calendar date as "YYYY-MM-DD". Not `toISOString()` (UTC):
@@ -309,6 +314,8 @@ function seedTxnToRow(e: ExtractedTxnRow, asOf = ""): Row {
  * portfolio (a closed fund's payout, or the sell leg of a switch). */
 export interface RecordTarget {
   ticker: string;
+  /** The code the ledger holds it under, when `ticker` shows another (a renamed fund). */
+  ledgerTicker?: string;
   name?: string;
   quoteSource?: string;
   bucketId?: string;
@@ -442,6 +449,9 @@ export function RecordSheet({
           ? {
               ...blankRow("sell"),
               ticker: target.ticker,
+              ...(target.ledgerTicker && target.bucketId
+                ? { ledger: { ticker: target.ledgerTicker, bucketId: target.bucketId } }
+                : {}),
               englishName: target.name,
               quoteSource: isQuoteSource(target.quoteSource) ? target.quoteSource : undefined,
             }
@@ -763,7 +773,14 @@ export function RecordSheet({
   }, [rows]);
 
   const patch = (id: number, p: Partial<Row>) =>
-    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...p } : r)));
+    setRows((prev) =>
+      prev.map((r) => {
+        if (r.id !== id) return r;
+        // A new symbol is a different position: its held ledger code no longer applies.
+        const edited = p.ticker !== undefined && p.ticker !== r.ticker;
+        return { ...r, ...p, ...(edited ? { ledger: undefined } : {}) };
+      }),
+    );
   const removeRow = (id: number) => {
     setRows((prev) => prev.filter((r) => r.id !== id));
     if (editing === id) setEditing(null);
@@ -886,7 +903,7 @@ export function RecordSheet({
             tradeDate: r.tradeDate || today(),
             kind: r.kind,
             // Send the typed case; the server stores the official catalog case (#235).
-            ticker: r.ticker.trim(),
+            ticker: savedTicker(r, bucketId).trim(),
             englishName: r.englishName,
             // Send units when read; otherwise omit and send the (THB) value so the
             // server derives units from NAV(tradeDate) (#130). Money facts convert to
@@ -912,7 +929,7 @@ export function RecordSheet({
         const d = normalizeTxnDraft({
           tradeDate: r.tradeDate,
           kind: r.kind,
-          ticker: r.ticker,
+          ticker: savedTicker(r, bucketId),
           units: r.units,
           pricePerUnit: r.price,
           amount: r.amount,

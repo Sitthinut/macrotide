@@ -298,7 +298,8 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
       if (!us) return h;
       // Catalog owns the name; keep a non-null asset class the catalog lacks, and
       // overlay the CURRENT symbol after a rename (ledger keeps the old code).
-      const tickerOverlay = us.currentSymbol !== h.ticker ? { ticker: us.currentSymbol } : {};
+      const tickerOverlay =
+        us.currentSymbol !== h.ticker ? { ticker: us.currentSymbol, ledgerTicker: h.ticker } : {};
       return {
         ...h,
         englishName: cleanUsSecurityName(us.name),
@@ -346,9 +347,11 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
         : metadata.get((sym?.currentTicker ?? h.ticker).trim().toUpperCase());
     if (!meta) return h;
     // Show the CURRENT symbol when the fund was renamed (stored ledger ticker is
-    // the old code); a no-op when the held ticker is already current.
+    // the old code, kept as `ledgerTicker`); a no-op when the held ticker is current.
     const tickerOverlay =
-      sym && sym.currentTicker !== h.ticker ? { ticker: sym.currentTicker } : {};
+      sym && sym.currentTicker !== h.ticker
+        ? { ticker: sym.currentTicker, ledgerTicker: h.ticker }
+        : {};
     return classifyMixed({ ...h, ...meta, ...tickerOverlay } as T);
   });
 }

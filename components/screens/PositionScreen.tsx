@@ -93,6 +93,7 @@ function PositionScreenInner({ ticker, onBack, onRecord, onRecordHolding }: Posi
       ? () =>
           onRecordHolding({
             ticker: closedHolding.ticker,
+            ledgerTicker: closedHolding.ledgerTicker,
             name: closedHolding.englishName,
             quoteSource: closedHolding.quoteSource,
             bucketId: closedHolding.bucketId,

@@ -55,6 +55,13 @@ export type Holding = HoldingRow & {
    */
   navTicker?: string;
   /**
+   * The code this holding's ledger rows carry, set only when `ticker` shows a
+   * different one (the fund's current code after a rename). A row recorded for
+   * this holding goes under this code so it offsets the units held under it.
+   * Overlaid by enrichHoldingsWithCatalog; absent otherwise.
+   */
+  ledgerTicker?: string;
+  /**
    * The latest price recorded in this holding's own ledger, overlaid only with
    * `navTicker`: the holdings view's first stand-in while that NAV isn't cached
    * (see `retiredFallbackPrice`).
@@ -198,6 +205,39 @@ export function listHoldings(bucketId?: string): Holding[] {
     .where(bucketId ? and(eq(holdings.bucketId, bucketId), scope) : scope)
     .all();
   return enrichHoldingsWithCatalog(overlayLive(rows));
+}
+
+/** The code a held position's ledger rows carry, and how that position is priced. */
+export interface LedgerCode {
+  ticker: string;
+  quoteSource: string;
+}
+
+/**
+ * Where a row recorded into `bucketId` under a code the portfolio SHOWS should go:
+ * each shown code of a renamed holding (its current code, `ticker`) mapped to the
+ * code its ledger rows carry (`ledgerTicker`), keyed by `tickerKey`. Only where it
+ * is unambiguous: the portfolio holds no position under the shown code itself, and
+ * exactly one ledger code shows as it. Anything else is left out, so the row keeps
+ * the code it was given.
+ */
+export function heldLedgerCodes(bucketId: string): Map<string, LedgerCode> {
+  const held = listHoldings(bucketId);
+  const direct = new Set(held.map((h) => tickerKey(h.ledgerTicker ?? h.ticker)));
+  const shown = new Map<string, Map<string, LedgerCode>>();
+  for (const h of held) {
+    if (!h.ledgerTicker) continue;
+    const key = tickerKey(h.ticker);
+    const codes = shown.get(key) ?? new Map<string, LedgerCode>();
+    codes.set(tickerKey(h.ledgerTicker), { ticker: h.ledgerTicker, quoteSource: h.quoteSource });
+    shown.set(key, codes);
+  }
+  const out = new Map<string, LedgerCode>();
+  for (const [key, codes] of shown) {
+    if (direct.has(key) || codes.size !== 1) continue;
+    out.set(key, [...codes.values()][0]);
+  }
+  return out;
 }
 
 export function getHolding(id: number): Holding | undefined {

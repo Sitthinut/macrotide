@@ -92,6 +92,7 @@ export function DetailSheetHost({
                 clear();
                 onRecordHolding({
                   ticker: h.ticker,
+                  ledgerTicker: h.ledgerTicker,
                   name: h.name,
                   quoteSource: h.quoteSource,
                   bucketId: h.bucketId,

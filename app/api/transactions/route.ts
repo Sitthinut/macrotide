@@ -58,13 +58,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "bucket_not_found" }, { status: 404 });
     }
 
-    const { inserted, importBatchId } = recordTransactions(bucketId, transactions);
+    const { inserted, importBatchId, recordedUnder } = recordTransactions(bucketId, transactions);
     const cashNudges = fundedFromCashNudges(bucketId, inserted);
     return NextResponse.json(
       {
         inserted,
         importBatchId,
         count: inserted.length,
+        // Rows given under a renamed fund's current code, saved under its held code.
+        ...(recordedUnder.length > 0 ? { recordedUnder } : {}),
         ...(cashNudges.length > 0 ? { cashNudges } : {}),
       },
       { status: 201 },

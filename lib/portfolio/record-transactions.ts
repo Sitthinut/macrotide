@@ -7,6 +7,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { canonicalTickerMap, catalogQuoteSource } from "@/lib/db/queries/funds";
+import { heldLedgerCodes, type LedgerCode } from "@/lib/db/queries/holdings";
 import {
   insertTransactions,
   listTransactionsByBucket,
@@ -135,15 +136,68 @@ export type TransactionInput = z.infer<typeof txnInput>;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/** A row given under a renamed fund's shown code, recorded under its ledger code. */
+export interface RecordedUnder {
+  ticker: string;
+  recordedAs: string;
+}
+
+/** Rows after `routeToLedgerCodes`: which of them moved, and each move once. */
+export interface LedgerRouting<T> {
+  rows: T[];
+  moved: Set<number>;
+  recordedUnder: RecordedUnder[];
+}
+
+/** A row `recordTransactions` never moves to a held code: a cash event or cash account. */
+export const isCashInput = (t: TransactionInput) => isCashKind(t.kind) || t.quoteSource === "cash";
+
+/**
+ * Send each security row given under a code the portfolio shows for a renamed fund
+ * to the code its ledger holds that fund under (see `heldLedgerCodes`), priced as
+ * that position is, so it offsets those units instead of opening a second position.
+ * A cash row is never moved, nor one whose own source names a different kind of
+ * asset than the held position (a US security under a code a Thai fund shows). Returns the rows, which of them moved, and each move
+ * once, for the caller to report.
+ */
+export function routeToLedgerCodes<T extends { ticker: string; quoteSource?: string | null }>(
+  bucketId: string,
+  rows: readonly T[],
+  isCash: (row: T) => boolean,
+): LedgerRouting<T> {
+  // Folding the portfolio is the costly part: skip it when nothing could move.
+  const codes = rows.some((r) => !isCash(r))
+    ? heldLedgerCodes(bucketId)
+    : new Map<string, LedgerCode>();
+  const moved = new Set<number>();
+  const recordedUnder = new Map<string, RecordedUnder>();
+  const out = rows.map((r, i) => {
+    const code = isCash(r) ? undefined : codes.get(tickerKey(r.ticker));
+    if (!code || (r.quoteSource != null && r.quoteSource !== code.quoteSource)) return r;
+    moved.add(i);
+    const ticker = r.ticker.trim();
+    recordedUnder.set(`${tickerKey(ticker)} ${code.ticker}`, { ticker, recordedAs: code.ticker });
+    return { ...r, ticker: code.ticker, quoteSource: code.quoteSource };
+  });
+  return { rows: out, moved, recordedUnder: [...recordedUnder.values()] };
+}
+
 /**
  * Build and insert the ledger rows for `transactions` into `bucketId`, as one
- * import batch. Applies anchor promotion, the catalog's ticker case and quote
- * source, and the kind's sign; stores only the facts given (ADR 0004).
+ * import batch. Sends a renamed fund's rows to the code its ledger holds it under,
+ * then applies anchor promotion, the catalog's ticker case and quote source, and
+ * the kind's sign; stores only the facts given (ADR 0004). A caller that already
+ * routed these same rows (to check them first) passes that `routing`.
  */
 export function recordTransactions(
   bucketId: string,
-  transactions: TransactionInput[],
-): { inserted: Transaction[]; importBatchId: string } {
+  given: TransactionInput[],
+  routing?: LedgerRouting<TransactionInput>,
+): { inserted: Transaction[]; importBatchId: string; recordedUnder: RecordedUnder[] } {
+  // Before anchor promotion, so a Balance re-entered under the fund's new code is a
+  // Restatement of the position it already holds, not a second Starting balance.
+  const routed = routing ?? routeToLedgerCodes(bucketId, given, isCashInput);
+  const transactions = routed.rows;
   // Auto-promote anchors (ADR 0004): the FIRST anchor for a fund is its
   // Starting balance (opening); any LATER anchor — a quarterly re-paste of
   // current holdings — becomes a Restatement (snapshot), which re-bases units
@@ -173,13 +227,19 @@ export function recordTransactions(
     // catalog fund or listed symbol that shares its name never re-routes or
     // re-cases it into a security.
     const cash = isCashKind(kind);
-    const ticker = cash ? t.ticker.trim() : (canon.get(tickerKey(t.ticker)) ?? t.ticker.trim());
+    // A row moved to a held ledger code keeps that code and its position's source:
+    // the old code may have left the catalog, or now name a different fund.
+    const held = routed.moved.has(i);
+    const ticker =
+      cash || held ? t.ticker.trim() : (canon.get(tickerKey(t.ticker)) ?? t.ticker.trim());
     const catalogSource = catalogSources.get(tickerKey(ticker));
     const quoteSource = cash
       ? "cash"
-      : catalogSource === "thai_mutual_fund"
-        ? catalogSource
-        : (t.quoteSource ?? "market");
+      : held
+        ? (t.quoteSource ?? "market")
+        : catalogSource === "thai_mutual_fund"
+          ? catalogSource
+          : (t.quoteSource ?? "market");
     // A cash account's units ARE its money at the trade-date rate, so a cash row
     // that gave only its units gets its baht figure here: the contribution
     // (`amount`) or the balance (`value`) the return and net-invested read. A row
@@ -225,7 +285,11 @@ export function recordTransactions(
       importBatchId,
     };
   });
-  return { inserted: insertTransactions(rows), importBatchId };
+  return {
+    inserted: insertTransactions(rows),
+    importBatchId,
+    recordedUnder: routed.recordedUnder,
+  };
 }
 
 const CURRENCY_CODES = new Set(Intl.supportedValuesOf("currency"));

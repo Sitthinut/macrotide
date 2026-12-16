@@ -174,7 +174,11 @@ one lookup per call, after the write limits pass, for at most three of the ECB's
 reference currencies. The result names the rates it used (`filledRates`). With no
 rate found, nothing is recorded and the app is asked for the rate. A cash row
 with no baht figure gets units × rate, whether the rate was given or looked up. The result carries `warnings` when a cash account is named
-like a listed symbol, or a security's ticker is a currency code.
+like a listed symbol, or a security's ticker is a currency code. A row given under
+a renamed fund's current code goes under the code the portfolio holds it under, so
+it offsets those units; the result lists each such move (`recordedUnder`). Where more
+than one old code shows as that code, or the portfolio also holds the current code
+itself, the row keeps the code it was given.
 
 A repeated identical call (same app, tool and arguments within 10 minutes, the
 first change not undone) is treated as a retry: it returns the first change's
