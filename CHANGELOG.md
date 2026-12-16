@@ -20,6 +20,11 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   Advisor promised reading it couldn't do, and the topic chips counted articles
   that don't exist; all three are gone, and "When NOT to rebalance" joins the
   Start here reading.
+- **Tax-wrapper wording matches the current rules.** Explore and the Advisor no
+  longer say an SSF purchase is tax-deductible: SSF's deduction covered units bought
+  in 2020–2024. Thai ESG shows its ฿300,000 cap and 5-year hold for 2024–2026
+  purchases, Thai ESGX and SSFX show their closed offers, and RMF its shared
+  ฿500,000 retirement cap. The rules live in one place for every surface.
 - **A position's unrealised gain shows its real percentage.** The figure beside the
   baht gain on a holding's page was 100 times too small: a 10% gain read +0.10%.
 - **All portfolios together equal the sum of each one.** The same fund recorded as

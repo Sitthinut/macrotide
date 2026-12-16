@@ -200,7 +200,7 @@ export const PORTFOLIOS: Portfolio[] = [
     typeLabel: "RMF · until 55",
     color: "oklch(0.55 0.10 230)",
     notes:
-      "Retirement Mutual Fund. Deductible up to ฿500k/yr (combined with PVD). Locked until age 55 and ≥5 years from first investment.",
+      "Retirement Mutual Fund. Deductible up to 30% of income, within a ฿500k/yr cap shared with PVD and other retirement savings. Locked until age 55 and ≥5 years from first investment.",
     targetModelId: "thaicore",
     initialInvestment: 180000,
     totalValue: 186940,

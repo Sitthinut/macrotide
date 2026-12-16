@@ -1199,8 +1199,8 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       "query: it matches the normalized index family (catching feeder funds whose own " +
       "name never mentions the index), restricts to index-style funds, and returns " +
       "cheapest-first. " +
-      "Use taxIncentive to find SSF/ThaiESG/RMF wrappers, which add tax deductibility " +
-      "on top of the fee advantage. " +
+      "Use taxIncentive to find funds in a tax wrapper. RMF and Thai ESG purchases can " +
+      "deduct from taxable income; SSF purchases no longer do. " +
       "Use regionFocus (e.g. 'us', 'china', 'emerging') or sectorFocus (e.g. 'gold', " +
       "'technology') to target a PRECISE exposure — preferred over a free-text query " +
       "when you know the region/theme. " +
@@ -1229,10 +1229,12 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         .enum(["SSF", "ThaiESG", "RMF"])
         .optional()
         .describe(
-          "Filter by Thai tax-advantaged wrapper. SSF = Super Savings Fund (deduct up to 30% " +
-            "of income, max 200,000 THB); ThaiESG = Thai ESG Fund (deduct up to 30%, max 300,000 THB); " +
-            "RMF = Retirement Mutual Fund (deduct up to 30%, max 500,000 THB). " +
-            "Tax efficiency is part of net return — mention the wrapper when recommending these.",
+          "Filter by Thai tax wrapper. SSF = Super Savings Fund: new purchases NO LONGER deduct " +
+            "(the deduction covered 2020–2024 purchases), so use it to look up funds a user holds, " +
+            "never to pitch a deduction. ThaiESG = Thai ESG Fund (deducts up to 30% of income; " +
+            "฿300,000 for 2024–2026 purchases). RMF = Retirement Mutual Fund (deducts up to 30% of " +
+            "income within the ฿500,000 retirement cap). Mention the wrapper and its holding rules " +
+            "when naming these funds.",
         ),
       region: z
         .enum(["foreign", "domestic", "mixed"])

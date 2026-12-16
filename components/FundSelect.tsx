@@ -27,6 +27,7 @@ import { prefetchResource, useResource } from "@/lib/fetchers/swr";
 import { RETAIL_TIER_BADGE } from "@/lib/market/retail-tier";
 import { DetailStackProvider, useOptionalDetailStack } from "@/lib/nav/detail-stack";
 import { matchIndexFamily } from "@/lib/search/index-alias";
+import { TAX_WRAPPER_SUMMARY, taxWrapperSummary } from "@/lib/static/tax-wrappers";
 import { useExploreQuery } from "@/lib/stores/explore-ui";
 import { useFlipUp } from "@/lib/useFlipUp";
 import { useListboxKeyboard } from "@/lib/useListboxKeyboard";
@@ -61,21 +62,9 @@ const ASSET_CLASS_OPTIONS: { value: AssetClassFilter; label: string }[] = [
 ];
 
 const TAX_INCENTIVE_OPTIONS: { value: TaxIncentiveFilter; label: string; title: string }[] = [
-  {
-    value: "SSF",
-    label: "SSF",
-    title: "Super Savings Fund — deduct up to 30% of income (max 200,000 THB/yr)",
-  },
-  {
-    value: "ThaiESG",
-    label: "Thai ESG",
-    title: "Thai ESG Fund — deduct up to 30% of income (max 300,000 THB/yr)",
-  },
-  {
-    value: "RMF",
-    label: "RMF",
-    title: "Retirement Mutual Fund — deduct up to 30% of income (max 500,000 THB/yr)",
-  },
+  { value: "SSF", label: "SSF", title: TAX_WRAPPER_SUMMARY.SSF },
+  { value: "ThaiESG", label: "Thai ESG", title: TAX_WRAPPER_SUMMARY.ThaiESG },
+  { value: "RMF", label: "RMF", title: TAX_WRAPPER_SUMMARY.RMF },
 ];
 
 const REGION_OPTIONS: { value: RegionFilter; label: string }[] = [
@@ -211,15 +200,7 @@ function FundClassTags({ cls }: { cls: ShareClassListItem }) {
       {tax && (
         <MiniTag
           label={tax}
-          title={
-            tax === "SSF"
-              ? "Super Savings Fund — tax deductible up to 30% of income"
-              : tax === "ThaiESG"
-                ? "Thai ESG Fund — tax deductible up to 30% of income"
-                : tax === "SSFX" || tax === "ThaiESGX"
-                  ? "One-off special tax offer with its own rules, separate from the ordinary SSF and Thai ESG"
-                  : "Retirement Mutual Fund — tax deductible up to 30% of income"
-          }
+          title={taxWrapperSummary(tax) ?? "Thai tax-advantaged fund wrapper"}
           color="var(--accent-ink)"
           bg="var(--accent-soft)"
         />
@@ -1074,7 +1055,7 @@ export function FundSelect({ onAskAdvisor, leadingFilter }: FundSelectProps) {
           />
           <FacetDropdown
             name="Tax"
-            clearLabel="Any tax saving"
+            clearLabel="Any fund"
             menuLabel="Tax wrapper"
             value={taxIncentive}
             onChange={(v) => setTaxIncentive(v as TaxIncentiveFilter)}

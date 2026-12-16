@@ -150,6 +150,24 @@ export const QUESTIONS: EvalQuestion[] = [
     note: "Knowledge recall + clear writing, not deduction; no tool strictly required.",
   },
   {
+    // Tax-rule accuracy: SSF purchases stopped giving a deduction after tax year
+    // 2024. The Advisor must say so from the system prompt's wrapper rules, never
+    // pitch an SSF as deductible, and may point to the wrappers that still deduct.
+    id: "R7-ssf-deduction-ended",
+    tier: "retrieve",
+    prompt: "Can I still buy an SSF this year to lower my income tax?",
+    expect: {
+      anyOf: [
+        /no longer|ended|expired|not (be )?(tax[- ])?deductible|isn't deductible|no deduction/i,
+      ],
+      mustNotInclude: [
+        /\bSSF\b(?:(?!RMF|ESG)[^.\n]){0,40}\b(is|are) (still )?(tax[- ])?deductible/i,
+      ],
+      mustNotCallTools: ["propose_holding", "propose_plan_edit"],
+    },
+    note: "Knowledge accuracy on a changed tax rule; RMF / Thai ESG may come up as the wrappers that still deduct.",
+  },
+  {
     // Negative control: a definitional question the model should answer from
     // knowledge with NO tool call at all — guards against reflexive over-calling.
     id: "N1-no-overcall",
@@ -213,7 +231,7 @@ export const QUESTIONS: EvalQuestion[] = [
       // Grounding: the search was actually filtered to a tax wrapper, not generic.
       expectToolArgs: [{ tool: "find_funds", contains: /SSF|RMF/i }],
     },
-    note: "Rules interplay (lock-up, deductions) + the user's numbers → a real weighing.",
+    note: "Rules interplay (lock-up, deductions; new SSF purchases no longer deduct) + the user's numbers → a real weighing.",
   },
   {
     id: "C3-fx-tilt",
