@@ -328,6 +328,32 @@ export const fundShareClasses = sqliteTable(
   ],
 );
 
+// Every code a share class has carried, as Macrotide has seen it (ADR 0007). A
+// rename overwrites a class's `ticker` above in place, and the SEC doesn't
+// republish old codes, so without this log nothing in the catalog would say that
+// an old code was ever that fund. APPEND-ONLY, like the class table and the NAV
+// history: nothing deletes from it. The class refresh writes it; a startup pass
+// seeds it from the catalog and from holdings' anchors (the record of renames that
+// happened before the log existed). Dates are when Macrotide saw the claim, not
+// the fund's life.
+export const fundCodeClaims = sqliteTable(
+  "fund_code_claims",
+  {
+    // tickerKey(code): upper-cased, so one claim matches any stored case.
+    codeKey: text("code_key").notNull(),
+    projId: text("proj_id").notNull(),
+    className: text("class_name").notNull(),
+    // Where it was first seen: 'class_refresh' | 'catalog' | 'holding_anchor'.
+    source: text("source").notNull(),
+    firstSeen: text("first_seen").notNull(),
+    lastSeen: text("last_seen").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.codeKey, table.projId, table.className] }),
+    index("idx_fund_code_claims_fund").on(table.projId, table.className),
+  ],
+);
+
 // Fund fees — a time-series, one row per (fund, share class, fee type, period),
 // mirroring the SEC FundFactsheet fees endpoint. The SEC reports a max/ceiling
 // rate (`rateCeilingPct`) and the rate actually charged in the period

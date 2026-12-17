@@ -134,6 +134,13 @@
       "when": 1784759090381,
       "tag": "0018_colorful_human_torch",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1797522916277,
+      "tag": "0019_wandering_the_hunter",
+      "breakpoints": true
     }
   ]
 }

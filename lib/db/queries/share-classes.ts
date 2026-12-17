@@ -7,6 +7,7 @@
 import "server-only";
 import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { quoteCacheKey, retiredClassTicker, tickerKey } from "@/lib/market/sources";
+import { recordCodeClaims } from "../code-claims";
 import { getDb, getMarketDb } from "../context";
 import { fundCatalog, fundQuotes, fundShareClasses, holdings, navHistory } from "../schema";
 
@@ -199,6 +200,13 @@ export function upsertShareClasses(rows: ShareClassInsert[]): void {
           .where(eq(fundShareClasses.ticker, row.ticker))
           .get();
         if (heldBy && (heldBy.projId !== row.projId || heldBy.className !== row.className)) {
+          // The code is leaving that class: keep its claim in the code log.
+          recordCodeClaims(
+            tx,
+            [{ code: row.ticker, projId: heldBy.projId, className: heldBy.className }],
+            "class_refresh",
+            { seen: false },
+          );
           tx.update(fundShareClasses)
             .set({ ticker: null, updatedAt: sql`(CURRENT_TIMESTAMP)` })
             .where(
@@ -238,6 +246,23 @@ export function upsertShareClasses(rows: ShareClassInsert[]): void {
       const oldTicker = prior?.ticker;
       if (oldTicker && row.ticker && tickerKey(oldTicker) !== tickerKey(row.ticker))
         renames.push({ oldTicker, newTicker: row.ticker });
+      // Log every code this class carries, the one it is giving up included: a
+      // rename overwrites `ticker` in place, and the old code is known only here.
+      // It is logged without a sighting: an existing claim keeps its last-seen date,
+      // and a new one gets today for both dates, the earliest the log knows it.
+      const { projId, className } = row;
+      if (oldTicker && (!row.ticker || tickerKey(oldTicker) !== tickerKey(row.ticker)))
+        recordCodeClaims(tx, [{ code: oldTicker, projId, className }], "class_refresh", {
+          seen: false,
+        });
+      recordCodeClaims(
+        tx,
+        [
+          ...(row.ticker ? [{ code: row.ticker, projId, className }] : []),
+          ...(className !== "main" ? [{ code: className, projId, className }] : []),
+        ],
+        "class_refresh",
+      );
     }
     // Re-point inside the SAME transaction (#235): a crash between the share-class
     // upsert and the cache move would otherwise leave NAV under the dead key.

@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { ensureTemplatePresets } from "../templates/ensure-presets";
+import { seedCodeClaims } from "./code-claims";
 import * as appSchema from "./schema/app";
 import * as marketSchema from "./schema/market";
 
@@ -50,6 +51,7 @@ const globalForDb = globalThis as unknown as {
   __macrotideAppDb?: ReturnType<typeof drizzle<typeof appSchema>>;
   __macrotideMarketSqlite?: Database.Database;
   __macrotideMarketDb?: ReturnType<typeof drizzle<typeof marketSchema>>;
+  __macrotideCodeClaimsSeeded?: boolean;
 };
 
 function open(path: string): Database.Database {
@@ -116,6 +118,21 @@ if (!globalForDb.__macrotideMarketDb) {
   const { sqlite, db } = initMarket();
   globalForDb.__macrotideMarketSqlite = sqlite;
   globalForDb.__macrotideMarketDb = db;
+}
+
+// Seed the code log (ADR 0007) once both handles are open: additive and
+// idempotent, so it is safe on every boot. A failure is logged, never fatal: the
+// class refresh keeps the log going either way.
+if (!BUILD_PHASE && !globalForDb.__macrotideCodeClaimsSeeded) {
+  globalForDb.__macrotideCodeClaimsSeeded = true;
+  try {
+    seedCodeClaims(
+      globalForDb.__macrotideAppDb as ReturnType<typeof drizzle<typeof appSchema>>,
+      globalForDb.__macrotideMarketDb as ReturnType<typeof drizzle<typeof marketSchema>>,
+    );
+  } catch (err) {
+    console.error("[macrotide] code-claims seed failed:", err);
+  }
 }
 
 export const appSqlite = globalForDb.__macrotideAppSqlite as Database.Database;
