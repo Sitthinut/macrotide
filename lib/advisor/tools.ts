@@ -25,7 +25,14 @@ import {
   type JournalKind,
   listJournalEntries,
 } from "../db/queries/journal";
-import { getModelPortfolio } from "../db/queries/models";
+import {
+  estimateMix,
+  getModelPortfolio,
+  getOwnModelRow,
+  listModelPortfolios,
+  normalizeMix,
+  SLEEVE_ASSET_CLASSES,
+} from "../db/queries/models";
 import { getPlan } from "../db/queries/plan";
 import { listFundQuotes } from "../db/queries/quotes";
 import { getPortfolioSeries } from "../db/queries/series";
@@ -41,6 +48,7 @@ import { adaptModelPortfolio, adaptPortfolios } from "../portfolio/adapter";
 import { deriveRowsWithNav } from "../portfolio/derive-rows";
 import { assessConcentration, computeHealth, summarizeHealth } from "../portfolio/health";
 import { computeLookThrough } from "../portfolio/look-through";
+import { isMixComplete, mixTotal } from "../portfolio/model-figures";
 import type { ExtractedRow } from "../portfolio/ocr";
 import { parsePlan } from "../portfolio/plan-parser";
 import { computeTransactionAnalytics } from "../portfolio/transaction-analytics";
@@ -738,6 +746,111 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         ok: true as const,
         proposal,
         message: `Drafted a change to your ${section} section — confirm on the card to apply it.`,
+      };
+    },
+  });
+
+  const propose_target_model = tool({
+    description:
+      "Propose saving a target template (model portfolio) for the user: a new one of their own " +
+      "(optionally copying a template's description with basedOn), or a new mix for one of " +
+      "THEIR OWN templates (model). Optionally make it the plan's target or a portfolio's own " +
+      "target. This does NOT save anything: it shows a card with the mix and its estimated " +
+      "return, volatility and fee, which the user confirms. Built-in templates are read-only: " +
+      "never pass one as `model`; copy it with basedOn instead. The sleeves must add up to " +
+      "100%. Use fund codes from find_funds or find_us_securities as tickers. After calling " +
+      "this, tell the user you've drafted it for them to confirm.",
+    inputSchema: z.object({
+      name: z.string().trim().min(1).max(200).describe("The template's name."),
+      model: z
+        .string()
+        .optional()
+        .describe("Id of one of the user's OWN templates to change. Omit to create a new one."),
+      basedOn: z
+        .string()
+        .optional()
+        .describe("Id of a template (built-in or own) whose description a new one copies."),
+      mix: z
+        .array(
+          z.object({
+            ticker: z.string().trim().max(64).optional().describe("Fund or security code."),
+            label: z
+              .string()
+              .trim()
+              .min(1)
+              .max(200)
+              .describe("Display name, e.g. 'Global equity'."),
+            pct: z.number().min(0).max(100).describe("Share of the template, in %."),
+            assetClass: z
+              .enum(SLEEVE_ASSET_CLASSES)
+              .optional()
+              .describe("Only for a sleeve with no catalogued ticker."),
+          }),
+        )
+        .min(1)
+        .max(30),
+      target: z
+        .string()
+        .optional()
+        .describe(
+          "'plan' to make it the whole plan's target, or a portfolio's name (e.g. 'Tax') to make it that portfolio's target. Omit to only save it.",
+        ),
+      rationale: z
+        .string()
+        .min(1)
+        .max(500)
+        .describe("One short sentence on why, shown on the card."),
+    }),
+    execute: async ({ name, model, basedOn, mix, target, rationale }) => {
+      if (!isMixComplete(mix)) {
+        return {
+          ok: false as const,
+          message: `The sleeves add up to ${Number(mixTotal(mix).toFixed(2))}%, not 100%. Adjust them and propose again.`,
+        };
+      }
+      const own = model ? getOwnModelRow(model) : undefined;
+      if (model && !own) {
+        const ids = listModelPortfolios()
+          .filter((m) => !m.builtIn)
+          .map((m) => `${m.name} (${m.id})`);
+        return {
+          ok: false as const,
+          message: `"${model}" isn't one of the user's own templates (built-ins are read-only). Propose a new template with basedOn instead. Their own templates: ${ids.join(", ") || "none yet"}.`,
+        };
+      }
+      const base = basedOn ? getModelPortfolio(basedOn) : undefined;
+      let resolvedTarget: "plan" | { portfolioId: string; portfolioName: string } | null = null;
+      if (target) {
+        if (target.trim().toLowerCase() === "plan") resolvedTarget = "plan";
+        else {
+          const b = resolveBucket(listBuckets(), target);
+          if (!b) {
+            return {
+              ok: false as const,
+              message: `No portfolio matches "${target}". Use 'plan' or one of: ${listBuckets()
+                .map((x) => x.name)
+                .join(", ")}.`,
+            };
+          }
+          resolvedTarget = { portfolioId: b.id, portfolioName: b.name };
+        }
+      }
+      const allocation = normalizeMix(mix);
+      // No DB write: the card's Accept posts this to /api/targets/apply.
+      const targetProposal = {
+        modelId: own?.id ?? null,
+        basedOn: base?.id ?? null,
+        name,
+        allocation,
+        previous: own ? { name: own.name, allocation: own.allocation } : null,
+        figures: estimateMix(allocation),
+        target: resolvedTarget,
+        rationale,
+      };
+      return {
+        ok: true as const,
+        targetProposal,
+        message: `Drafted the template "${name}" — confirm on the card to save it.`,
       };
     },
   });
@@ -1589,6 +1702,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
     read_journal,
     write_journal,
     propose_plan_edit,
+    propose_target_model,
     propose_holding,
     propose_holdings_import,
     propose_transactions_import,

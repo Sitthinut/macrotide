@@ -13,6 +13,7 @@ import { PATCH } from "@/app/api/buckets/[id]/route";
 import { POST } from "@/app/api/buckets/route";
 import { getDb, runWithUserScope } from "@/lib/db/context";
 import { createBucket } from "@/lib/db/queries/buckets";
+import { createModelPortfolio, deleteModelPortfolio } from "@/lib/db/queries/models";
 import { buckets, user } from "@/lib/db/schema";
 import { MAX_PORTFOLIO_NAME_LENGTH } from "@/lib/portfolio/bucket-input";
 import { withFreshContext } from "@/tests/db-helpers";
@@ -177,6 +178,69 @@ describe("PATCH /api/buckets/[id]", () => {
       expect(res.status).toBe(400);
       expect((await res.json()).error).toBe("validation_failed");
       expect(rows()[0]).toMatchObject({ name: "Mine", targetAllocation: null });
+    });
+  });
+});
+
+describe("a portfolio's target", () => {
+  const params = { params: Promise.resolve({ id: "b-alice" }) };
+  const allocation = [{ label: "Equity", pct: 100, color: "#000" }];
+
+  it("accepts the caller's own template and a built-in", async () => {
+    await withFreshContext(async () => {
+      seedUser("alice");
+      await runWithUserScope(null, async () => {
+        createModelPortfolio({ id: "m-built-in", name: "Built-in", builtIn: true, allocation });
+      });
+      await runWithUserScope("alice", async () => {
+        createBucket({ id: "b-alice", name: "Mine", brokerage: "ACC-1" });
+        createModelPortfolio({ id: "m-alice", name: "Mine", allocation });
+        const own = await PATCH(request("PATCH", { targetModelId: "m-alice" }), params);
+        expect(own.status).toBe(200);
+        expect(rows()[0].targetModelId).toBe("m-alice");
+        const shared = await PATCH(request("PATCH", { targetModelId: "m-built-in" }), params);
+        expect(shared.status).toBe(200);
+        expect(rows()[0].targetModelId).toBe("m-built-in");
+      });
+    });
+  });
+
+  it("refuses another user's template or an unknown id on edit and create", async () => {
+    await withFreshContext(async () => {
+      seedUser("alice");
+      seedUser("bob");
+      await runWithUserScope("bob", async () => {
+        createModelPortfolio({ id: "m-bob", name: "Bob's", allocation });
+      });
+      await runWithUserScope("alice", async () => {
+        createBucket({ id: "b-alice", name: "Mine", brokerage: "ACC-1" });
+        for (const targetModelId of ["m-bob", "no-such-template"]) {
+          const res = await PATCH(request("PATCH", { targetModelId }), params);
+          expect(res.status).toBe(400);
+          expect((await res.json()).error).toBe("validation_failed");
+        }
+        expect(rows()[0].targetModelId).toBeNull();
+        const created = await POST(request("POST", { name: "New", targetModelId: "m-bob" }));
+        expect(created.status).toBe(400);
+        expect(rows()).toHaveLength(1);
+      });
+    });
+  });
+
+  it("still saves a portfolio whose target template was deleted", async () => {
+    await withFreshContext(async () => {
+      seedUser("alice");
+      await runWithUserScope("alice", async () => {
+        createModelPortfolio({ id: "m-gone", name: "Gone", allocation });
+        createBucket({ id: "b-alice", name: "Mine", brokerage: "ACC-1", targetModelId: "m-gone" });
+        deleteModelPortfolio("m-gone");
+        const res = await PATCH(
+          request("PATCH", { name: "Renamed", targetModelId: "m-gone" }),
+          params,
+        );
+        expect(res.status).toBe(200);
+        expect(rows()[0].name).toBe("Renamed");
+      });
     });
   });
 });

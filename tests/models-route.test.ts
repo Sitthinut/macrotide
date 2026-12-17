@@ -65,13 +65,14 @@ async function asAlice(fn: () => Promise<void>) {
 }
 
 describe("PATCH /api/models/[id]", () => {
-  it("updates the editable fields and ignores owner, builtIn and unknown keys", async () => {
+  it("updates the editable fields and ignores owner, builtIn, figures and unknown keys", async () => {
     await asAlice(async () => {
       const res = await patch({
         name: "Renamed",
         tagline: null,
-        allocation: [{ label: "All equity", pct: 100, color: "#3b82f6" }],
+        allocation: [{ label: "All equity", pct: 100, color: "#3b82f6", assetClass: "equity" }],
         ter: 0.25,
+        expectedReturn: 99,
         pros: ["Cheap"],
         userId: "bob",
         builtIn: true,
@@ -79,11 +80,14 @@ describe("PATCH /api/models/[id]", () => {
         extra: "x",
       });
       expect(res.status).toBe(200);
+      // The figures are estimated from the mix (all equity), never taken from the body.
       expect(getModelPortfolio("m-alice")).toMatchObject({
         name: "Renamed",
         tagline: null,
-        allocation: [{ label: "All equity", pct: 100, color: "#3b82f6" }],
-        ter: 0.25,
+        allocation: [{ label: "All equity", pct: 100, color: "#3b82f6", assetClass: "equity" }],
+        expectedReturn: 7,
+        expectedVolatility: 16,
+        ter: null,
         pros: ["Cheap"],
         userId: "alice",
         builtIn: false,
@@ -107,7 +111,11 @@ describe("PATCH /api/models/[id]", () => {
     ["an allocation that isn't a list", { allocation: "60/40" }],
     ["a slice without a share", { allocation: [{ label: "Equity", color: "#000" }] }],
     ["a share over 100", { allocation: [{ label: "Equity", pct: 150, color: "#000" }] }],
-    ["a non-numeric fee", { ter: "cheap" }],
+    ["sleeves that don't add up to 100%", { allocation: [{ label: "Equity", pct: 60 }] }],
+    [
+      "an unknown asset class",
+      { allocation: [{ label: "Equity", pct: 100, assetClass: "crypto" }] },
+    ],
     ["pros that aren't text", { pros: [1, 2] }],
   ])("refuses %s with 400 validation_failed and stores nothing", async (_label, body) => {
     await asAlice(async () => {
@@ -178,10 +186,11 @@ describe("POST /api/models", () => {
       expect(res.status).toBe(201);
       const body = await res.json();
       expect(body.id).toMatch(/^[0-9a-f-]{36}$/);
+      // The body's figures are dropped; the server estimates them from the mix.
+      expect(getModelPortfolio(body.id)?.expectedReturn).not.toBe(6.5);
       expect(getModelPortfolio(body.id)).toMatchObject({
         name: "Mine (copy)",
         allocation: ALLOCATION,
-        expectedReturn: 6.5,
         risk: "Moderate",
         pros: ["Diversified"],
         userId: "alice",

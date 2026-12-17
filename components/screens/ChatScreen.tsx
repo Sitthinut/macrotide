@@ -134,6 +134,7 @@ function parseCards(json: string | null | undefined): {
   transactionsImport?: TransactionsImport;
   holdings?: HoldingProposal[];
   proposal?: PlanProposal;
+  targetProposal?: TargetProposal;
   // The authoritative ordered body for new rows.
   parts?: TurnPart[];
   // Legacy: pre-parts rows persisted memory events unordered. Synthesized into
@@ -171,6 +172,38 @@ interface PlanProposal {
   rationale: string;
   add: string | null;
   rm: string | null;
+}
+
+// A template the advisor proposed via propose_target_model: a new mix for one of
+// the user's own templates (or a new one), optionally made a target. Accept
+// posts it to /api/targets/apply.
+interface TargetSleeve {
+  label: string;
+  pct: number;
+  ticker?: string;
+  color: string;
+  assetClass?: string;
+}
+interface TargetProposal {
+  modelId: string | null;
+  basedOn: string | null;
+  name: string;
+  allocation: TargetSleeve[];
+  previous: { name: string; allocation: TargetSleeve[] } | null;
+  figures: {
+    expectedReturn: number;
+    expectedVolatility: number;
+    ter: number | null;
+    terCoverage: number;
+  };
+  target: "plan" | { portfolioId: string; portfolioName: string } | null;
+  rationale: string;
+}
+
+function isTargetProposal(v: unknown): v is TargetProposal {
+  if (!v || typeof v !== "object") return false;
+  const o = v as Partial<TargetProposal>;
+  return typeof o.name === "string" && Array.isArray(o.allocation) && !!o.figures;
 }
 
 // A holding the advisor proposed via the propose_holding tool. Mirrors the
@@ -225,6 +258,9 @@ interface Message {
   proposal?: PlanProposal;
   applied?: boolean;
   rejected?: boolean;
+  targetProposal?: TargetProposal;
+  // true once saved, false once dismissed; unset while the card is open.
+  targetApplied?: boolean;
   // A batch holdings-import table (one per turn) from propose_holdings_import.
   holdingsImport?: HoldingsImport;
   // A batch transaction-import table from propose_transactions_import.
@@ -361,6 +397,116 @@ function PlanProposalCard({
         </button>
         <button className="btn primary sm" onClick={onApply} style={{ flex: 1 }}>
           <Icon name="check" size={12} /> Apply to plan
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const sleeveLine = (s: TargetSleeve) =>
+  `${s.label}${s.ticker && s.ticker !== s.label ? ` (${s.ticker})` : ""} ${Number(s.pct.toFixed(2))}%`;
+
+function TargetProposalCard({
+  proposal,
+  applied,
+  onApply,
+  onReject,
+}: {
+  proposal: TargetProposal;
+  applied?: boolean;
+  onApply: () => void;
+  onReject: () => void;
+}) {
+  const targetName =
+    proposal.target === "plan"
+      ? "your plan"
+      : proposal.target
+        ? proposal.target.portfolioName
+        : null;
+  if (applied === true) {
+    return (
+      <div
+        className="plan-proposal"
+        style={{ background: "var(--accent-soft)", borderColor: "transparent" }}
+      >
+        <div className="label">
+          <span>✓ SAVED · {proposal.name.toUpperCase()}</span>
+        </div>
+        <div style={{ fontSize: 12.5, color: "var(--accent-ink)" }}>
+          Saved to Templates{targetName ? ` and set as the target for ${targetName}` : ""}.
+        </div>
+      </div>
+    );
+  }
+  if (applied === false) {
+    return (
+      <div
+        className="plan-proposal"
+        style={{ background: "var(--card-soft)", borderColor: "var(--line)" }}
+      >
+        <div
+          style={{
+            fontSize: 12,
+            color: "var(--muted)",
+            fontFamily: "var(--font-mono)",
+            letterSpacing: "0.04em",
+          }}
+        >
+          ○ DISMISSED
+        </div>
+      </div>
+    );
+  }
+  // An edit shows the sleeves it removes and adds; unchanged ones stay plain.
+  const after = proposal.allocation.map(sleeveLine);
+  const before = proposal.previous?.allocation.map(sleeveLine) ?? [];
+  const removed = before.filter((l) => !after.includes(l));
+  // Two sleeves can read the same, so each line's key counts its repeats.
+  const seen = new Map<string, number>();
+  const lines = [
+    ...removed.map((l) => ({ text: l, kind: "rm" as const })),
+    ...after.map((l) => ({
+      text: l,
+      kind: proposal.previous && before.includes(l) ? ("same" as const) : ("add" as const),
+    })),
+  ].map((l) => {
+    const base = `${l.kind}-${l.text}`;
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    return { ...l, key: `${base}-${n}` };
+  });
+  const f = proposal.figures;
+  return (
+    <div className="plan-proposal">
+      <div className="label">
+        <Icon name="sparkle" size={12} />
+        <span>
+          {proposal.previous ? "TEMPLATE CHANGE" : "NEW TEMPLATE"} · {proposal.name.toUpperCase()}
+        </span>
+      </div>
+      <div className="diff">
+        {lines.map((l, idx) => (
+          <Fragment key={l.key}>
+            {idx > 0 && "\n"}
+            {l.kind === "same" ? <span>{l.text}</span> : <span className={l.kind}>{l.text}</span>}
+          </Fragment>
+        ))}
+      </div>
+      <div className="num" style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>
+        Estimated return {f.expectedReturn.toFixed(1)}% · volatility{" "}
+        {f.expectedVolatility.toFixed(1)}% · fee{" "}
+        {f.ter == null ? "unknown" : `${f.ter.toFixed(2)}%`}
+      </div>
+      <div style={{ fontSize: 11.5, color: "var(--ink-soft)", lineHeight: 1.45 }}>
+        {proposal.rationale}
+      </div>
+      <div className="actions">
+        <button className="btn ghost sm" onClick={onReject}>
+          Not now
+        </button>
+        <button className="btn primary sm" onClick={onApply} style={{ flex: 1 }}>
+          <Icon name="check" size={12} />{" "}
+          {targetName ? `Save and set as target for ${targetName}` : "Save template"}
         </button>
       </div>
     </div>
@@ -853,6 +999,9 @@ export function ChatScreen({
                   transactionsImport: dbCards?.transactionsImport ?? card?.transactionsImport,
                   holdings: dbCards?.holdings,
                   proposal: dbCards?.proposal,
+                  targetProposal: isTargetProposal(dbCards?.targetProposal)
+                    ? dbCards.targetProposal
+                    : undefined,
                   // Prefer the server-persisted ordered parts (cross-device), then
                   // the browser cache; for legacy rows with neither, synthesize
                   // parts from the prose + unordered memory events (text, then the
@@ -1254,6 +1403,16 @@ export function ChatScreen({
                 };
                 setMessages((prev) =>
                   prev.map((m) => (m.id === placeholderId ? { ...m, proposal } : m)),
+                );
+              }
+            }
+            // propose_target_model emits a `targetProposal`; attach it so
+            // TargetProposalCard renders with Save / Not now.
+            if (toolOut && typeof toolOut === "object" && "targetProposal" in toolOut) {
+              const tp = (toolOut as { targetProposal?: unknown }).targetProposal;
+              if (isTargetProposal(tp)) {
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === placeholderId ? { ...m, targetProposal: tp } : m)),
                 );
               }
             }
@@ -1676,6 +1835,51 @@ export function ChatScreen({
     }
   };
 
+  // Accept a template proposal: optimistically mark it saved, POST to the
+  // per-user-scoped apply route, then refresh templates, the plan and portfolios
+  // (a target may have changed). Rolls back on failure.
+  const applyTargetProposal = async (idx: number, proposal: TargetProposal) => {
+    setMessages((prev) => prev.map((x, i) => (i === idx ? { ...x, targetApplied: true } : x)));
+    try {
+      const res = await fetch("/api/targets/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          modelId: proposal.modelId ?? undefined,
+          basedOn: proposal.basedOn ?? undefined,
+          name: proposal.name,
+          allocation: proposal.allocation,
+          target:
+            proposal.target === "plan"
+              ? "plan"
+              : proposal.target
+                ? { portfolioId: proposal.target.portfolioId }
+                : null,
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(body?.message ?? `template save ${res.status}`);
+      }
+      invalidate("/api/models");
+      invalidate("/api/plan");
+      invalidate("/api/buckets");
+      invalidate(/^\/api\/portfolios/);
+    } catch (err) {
+      setMessages((prev) =>
+        prev.map((x, i) =>
+          i === idx
+            ? {
+                ...x,
+                targetApplied: undefined,
+                text: `${x.text}\n\n(Couldn't save: ${err instanceof Error ? err.message : "unknown error"}. Try again?)`,
+              }
+            : x,
+        ),
+      );
+    }
+  };
+
   // Accept a single holding proposal: optimistically mark it applied, POST to
   // the per-user-scoped accept route, then invalidate the holdings SWR cache so
   // the portfolio refreshes. Rolls back on failure. `msgIdx` is the message in
@@ -1943,6 +2147,20 @@ export function ChatScreen({
                             prev.map((x, idx) =>
                               idx === i ? { ...x, applied: false, rejected: true } : x,
                             ),
+                          );
+                        }}
+                      />
+                    )}
+                    {m.targetProposal && (
+                      <TargetProposalCard
+                        proposal={m.targetProposal}
+                        applied={m.targetApplied}
+                        onApply={() => {
+                          if (m.targetProposal) void applyTargetProposal(i, m.targetProposal);
+                        }}
+                        onReject={() => {
+                          setMessages((prev) =>
+                            prev.map((x, idx) => (idx === i ? { ...x, targetApplied: false } : x)),
                           );
                         }}
                       />

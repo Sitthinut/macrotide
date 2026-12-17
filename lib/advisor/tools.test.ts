@@ -9,7 +9,7 @@ import { createBucket, updateBucket } from "../db/queries/buckets";
 import { upsertFund } from "../db/queries/funds";
 import { listHoldings } from "../db/queries/holdings";
 import { listJournalEntries } from "../db/queries/journal";
-import { createModelPortfolio } from "../db/queries/models";
+import { createModelPortfolio, listModelPortfolios } from "../db/queries/models";
 import { getPlan, upsertPlan } from "../db/queries/plan";
 import { createHoldingViaLedger } from "../db/queries/project-holdings";
 import { upsertFundQuote } from "../db/queries/quotes";
@@ -721,5 +721,71 @@ describe("advisor tools — find_us_securities", () => {
     })) as { count: number; message: string };
     expect(out.count).toBe(0);
     expect(out.message).toMatch(/find_funds/);
+  });
+});
+
+describe("advisor tools — propose_target_model", () => {
+  const mix = [
+    { label: "Global equity", ticker: "EXAMPLE-FUND-A", pct: 60, assetClass: "equity" as const },
+    { label: "Bonds", ticker: "EXAMPLE-FUND-B", pct: 40, assetClass: "bond" as const },
+  ];
+
+  it("emits a target proposal with estimated figures and writes nothing", async () => {
+    const result = await withFresh(async () => {
+      createBucket(BUCKET);
+      const tools = createAdvisorTools({ userId: null });
+      const out = (await run(tools.propose_target_model, {
+        name: "My 60/40",
+        mix,
+        target: "Core",
+        rationale: "A simple balanced mix.",
+      })) as {
+        ok: boolean;
+        targetProposal: {
+          modelId: string | null;
+          target: unknown;
+          figures: { expectedReturn: number; expectedVolatility: number };
+          allocation: { color: string }[];
+        };
+      };
+      return { out, models: listModelPortfolios() };
+    });
+    expect(result.out.ok).toBe(true);
+    expect(result.out.targetProposal.modelId).toBeNull();
+    expect(result.out.targetProposal.target).toEqual({
+      portfolioId: "core",
+      portfolioName: "Core",
+    });
+    expect(result.out.targetProposal.figures.expectedReturn).toBe(5.4);
+    expect(result.out.targetProposal.allocation.every((s) => s.color)).toBe(true);
+    expect(result.models).toHaveLength(0);
+  });
+
+  it("refuses to edit a built-in and a mix that doesn't add up to 100%", async () => {
+    const result = await withFresh(async () => {
+      createModelPortfolio({
+        id: "bi",
+        name: "Built-in",
+        builtIn: true,
+        allocation: [{ label: "Equity", pct: 100, color: "#000" }],
+      });
+      const tools = createAdvisorTools({ userId: null });
+      const builtIn = (await run(tools.propose_target_model, {
+        name: "Edit",
+        model: "bi",
+        mix,
+        rationale: "x",
+      })) as { ok: boolean; message: string };
+      const short = (await run(tools.propose_target_model, {
+        name: "Short",
+        mix: mix.slice(0, 1),
+        rationale: "x",
+      })) as { ok: boolean; message: string };
+      return { builtIn, short };
+    });
+    expect(result.builtIn.ok).toBe(false);
+    expect(result.builtIn.message).toContain("built-ins are read-only");
+    expect(result.short.ok).toBe(false);
+    expect(result.short.message).toContain("60%");
   });
 });

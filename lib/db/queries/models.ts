@@ -1,26 +1,52 @@
 import "server-only";
-import { and, eq } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { getDb } from "../context";
-import { modelPortfolios } from "../schema";
+import { tickerKey } from "@/lib/market/sources";
+import {
+  computeModelFigures,
+  fillSleeveColors,
+  isAssetClass,
+  isMixComplete,
+  MIX_TOTAL_TOLERANCE,
+  type ModelFigures,
+  type SleeveFacts,
+} from "@/lib/portfolio/model-figures";
+import { getDb, getMarketDb } from "../context";
+import { buckets, fundShareClasses, type ModelMixSlice, modelPortfolios } from "../schema";
+import { getBucket, updateBucket } from "./buckets";
+import { catalogMetadataForHoldings } from "./holding-enrichment";
+import { getPlan, upsertPlan } from "./plan";
 import { ownedBy, ownerId, pickEditable } from "./scope";
+import { getUsSecuritiesBySymbols } from "./us-securities";
 
-export type ModelPortfolio = typeof modelPortfolios.$inferSelect;
+/** A stored row, exactly as it is in the table. */
+export type ModelPortfolioRow = typeof modelPortfolios.$inferSelect;
 export type ModelPortfolioInsert = typeof modelPortfolios.$inferInsert;
+
+/** How a user-owned template's figures were estimated (see model-figures.ts). */
+export interface ModelEstimate {
+  terCoverage: number;
+  unclassifiedPct: number;
+}
+
+/**
+ * A template as the app reads it. A user-owned template's return, volatility
+ * and fee are estimated from its mix when read (`estimate` says how); a
+ * built-in keeps its curated figures.
+ */
+export type ModelPortfolio = ModelPortfolioRow & { estimate?: ModelEstimate };
 
 /**
  * The columns a model-portfolio update may change. Ownership, the id, the
- * creation time and `builtIn` (which shares a row with every user) are
- * server-managed.
+ * creation time and `builtIn` are server-managed, and so are the figures:
+ * a user-owned template's return, volatility and fee are estimated from its mix.
  */
 export const MODEL_PORTFOLIO_EDITABLE_FIELDS = [
   "name",
   "tagline",
   "blurb",
   "allocation",
-  "expectedReturn",
-  "expectedVolatility",
-  "ter",
   "horizon",
   "risk",
   "pros",
@@ -33,27 +59,37 @@ export type ModelPortfolioUpdate = Partial<
 const shortText = (max: number) => z.string().trim().max(max);
 const listOfText = z.array(z.string().max(500)).max(50);
 
-/** One slice of a model's allocation (`ModelMixSlice`). */
-const allocationSlice = z.object({
+/** The asset classes a sleeve may state for itself. */
+export const SLEEVE_ASSET_CLASSES = ["equity", "bond", "mixed", "alternative", "cash"] as const;
+
+/** One sleeve of a template's mix (`ModelMixSlice`). A missing color is filled in. */
+export const allocationSlice = z.object({
   label: z.string().trim().min(1).max(200),
   pct: z.number().finite().min(0).max(100),
   ticker: z.string().trim().max(64).optional(),
-  color: z.string().trim().max(64),
+  color: z.string().trim().max(64).optional(),
+  assetClass: z.enum(SLEEVE_ASSET_CLASSES).optional(),
 });
+
+/** A template's mix: 1–100 sleeves adding up to 100%. */
+export const allocationList = z
+  .array(allocationSlice)
+  .min(1)
+  .max(100)
+  .refine(isMixComplete, {
+    message: `The sleeves must add up to 100% (within ${MIX_TOTAL_TOLERANCE}).`,
+  });
 
 /**
  * Request body for creating a model portfolio: the editable fields, each
- * type-checked; unknown keys (id, owner, `builtIn`, timestamps) are dropped, so
- * the server alone sets them. `name` and `allocation` are NOT NULL columns.
+ * type-checked; unknown keys (id, owner, `builtIn`, timestamps, figures) are
+ * dropped, so the server alone sets them. `name` and `allocation` are NOT NULL.
  */
 export const modelCreateBody = z.object({
   name: z.string().trim().min(1).max(200),
   tagline: shortText(500).nullish(),
   blurb: z.string().max(5000).nullish(),
-  allocation: z.array(allocationSlice).min(1).max(100),
-  expectedReturn: z.number().finite().nullish(),
-  expectedVolatility: z.number().finite().nullish(),
-  ter: z.number().finite().nullish(),
+  allocation: allocationList,
   horizon: shortText(200).nullish(),
   risk: shortText(200).nullish(),
   pros: listOfText.nullish(),
@@ -66,62 +102,276 @@ export const modelCreateBody = z.object({
  */
 export const modelUpdateBody = modelCreateBody.partial();
 
+export type ModelSleeveInput = z.infer<typeof allocationSlice>;
+
+/**
+ * Give every sleeve a color, drop empty tickers, and spell each cataloged ticker
+ * the way the catalog does, so "voo" is saved as "VOO".
+ */
+export function normalizeMix(mix: readonly ModelSleeveInput[]): ModelMixSlice[] {
+  const spelling = catalogSpellings(mix.flatMap((s) => (s.ticker?.trim() ? [s.ticker] : [])));
+  return fillSleeveColors(mix).map(({ ticker, assetClass, ...rest }) => {
+    const typed = ticker?.trim();
+    return {
+      ...rest,
+      ...(typed ? { ticker: spelling.get(tickerKey(typed)) ?? typed } : {}),
+      ...(assetClass ? { assetClass } : {}),
+    };
+  });
+}
+
+/** Each cataloged ticker's own spelling (a Thai share class, else a US security), by `tickerKey`. */
+function catalogSpellings(tickers: string[]): Map<string, string> {
+  const keys = [...new Set(tickers.map(tickerKey).filter(Boolean))];
+  const out = new Map<string, string>();
+  if (keys.length === 0) return out;
+  try {
+    const thai = getMarketDb()
+      .select({ ticker: fundShareClasses.ticker })
+      .from(fundShareClasses)
+      .where(inArray(sql`upper(${fundShareClasses.ticker})`, keys))
+      .all();
+    for (const { ticker } of thai) if (ticker) out.set(tickerKey(ticker), ticker);
+    for (const u of getUsSecuritiesBySymbols(keys.filter((k) => !out.has(k)))) {
+      out.set(tickerKey(u.symbol), u.symbol);
+    }
+  } catch (err) {
+    // Without the regenerable market DB a ticker keeps the spelling it was given.
+    console.error("[models] catalog lookup for ticker spelling failed:", err);
+  }
+  return out;
+}
+
+// ── Figures ─────────────────────────────────────────────────────────────
+
+interface TickerFacts {
+  assetClass: string | null;
+  ter: number | null;
+}
+
+/**
+ * What the market catalog knows about each ticker: a Thai fund share class
+ * (its class and fee), else a US security (an ETF's class and expense ratio; a
+ * single stock is equity with no fee). One batched lookup per call. Fees come
+ * out in percent points, the unit the Thai catalog uses; a US expense ratio is
+ * stored as a fraction (0.0003 = 0.03%).
+ */
+function catalogFacts(tickers: string[]): Map<string, TickerFacts> {
+  const keys = [...new Set(tickers.map(tickerKey).filter(Boolean))];
+  const out = new Map<string, TickerFacts>();
+  if (keys.length === 0) return out;
+  try {
+    const thai = catalogMetadataForHoldings(keys);
+    for (const [k, m] of thai) out.set(k, { assetClass: m.assetClass, ter: m.ter });
+    for (const u of getUsSecuritiesBySymbols(keys.filter((k) => !out.has(k)))) {
+      const stock = u.securityType === "stock";
+      out.set(tickerKey(u.symbol), {
+        assetClass: u.assetClass ?? (stock ? "equity" : null),
+        ter: u.ter != null ? u.ter * 100 : stock ? 0 : null,
+      });
+    }
+  } catch (err) {
+    // The catalog lives in the regenerable market DB; without it the figures
+    // fall back to what each sleeve states.
+    console.error("[models] catalog lookup for template figures failed:", err);
+  }
+  return out;
+}
+
+function sleeveFacts(
+  mix: readonly ModelMixSlice[],
+  catalog: Map<string, TickerFacts>,
+): SleeveFacts[] {
+  return mix.map((s) => {
+    const known = s.ticker ? catalog.get(tickerKey(s.ticker)) : undefined;
+    const cls = known?.assetClass ?? s.assetClass ?? null;
+    return { assetClass: isAssetClass(cls) ? cls : null, ter: known?.ter ?? null };
+  });
+}
+
+/** Estimate a mix's return, volatility and fee from the catalog and the per-class assumptions. */
+export function estimateMix(mix: readonly ModelMixSlice[]): ModelFigures {
+  const catalog = catalogFacts(mix.flatMap((s) => (s.ticker ? [s.ticker] : [])));
+  return computeModelFigures(mix, sleeveFacts(mix, catalog));
+}
+
+function withEstimates(rows: ModelPortfolioRow[]): ModelPortfolio[] {
+  const custom = rows.filter((r) => !r.builtIn);
+  if (custom.length === 0) return rows;
+  const catalog = catalogFacts(
+    custom.flatMap((r) => (r.allocation ?? []).flatMap((s) => (s.ticker ? [s.ticker] : []))),
+  );
+  return rows.map((r) => {
+    if (r.builtIn) return r;
+    const f = computeModelFigures(r.allocation ?? [], sleeveFacts(r.allocation ?? [], catalog));
+    return {
+      ...r,
+      expectedReturn: f.expectedReturn,
+      expectedVolatility: f.expectedVolatility,
+      ter: f.ter,
+      estimate: { terCoverage: f.terCoverage, unclassifiedPct: f.unclassifiedPct },
+    };
+  });
+}
+
+function figureColumns(mix: readonly ModelMixSlice[]) {
+  const f = estimateMix(mix);
+  return { expectedReturn: f.expectedReturn, expectedVolatility: f.expectedVolatility, ter: f.ter };
+}
+
+// ── Reads ───────────────────────────────────────────────────────────────
+
+// Built-ins are null-owned on purpose and shared with every user.
+const visible = () =>
+  ownedBy(modelPortfolios.userId, { alsoWhere: eq(modelPortfolios.builtIn, true) });
+
 export function listModelPortfolios(): ModelPortfolio[] {
-  return (
+  return withEstimates(
     getDb()
       .select()
       .from(modelPortfolios)
-      // Built-ins are null-owned on purpose and shared with every user.
-      .where(ownedBy(modelPortfolios.userId, { alsoWhere: eq(modelPortfolios.builtIn, true) }))
+      .where(visible())
       .orderBy(modelPortfolios.createdAt)
-      .all()
+      .all(),
   );
 }
 
+/** A template the caller can see: a built-in, or one of their own. */
 export function getModelPortfolio(id: string): ModelPortfolio | undefined {
-  return getDb()
+  const row = getDb()
     .select()
     .from(modelPortfolios)
-    .where(
-      and(
-        eq(modelPortfolios.id, id),
-        // Built-ins are readable by everyone; user customizations are private.
-        ownedBy(modelPortfolios.userId, { alsoWhere: eq(modelPortfolios.builtIn, true) }),
-      ),
-    )
+    .where(and(eq(modelPortfolios.id, id), visible()))
     .get();
+  return row ? withEstimates([row])[0] : undefined;
 }
+
+// A user's own template. `builtIn = false` matters in single-owner mode, where
+// the owner scope (`user_id IS NULL`) also matches the null-owned built-ins.
+const ownCustom = (id: string) =>
+  and(
+    eq(modelPortfolios.id, id),
+    ownedBy(modelPortfolios.userId),
+    eq(modelPortfolios.builtIn, false),
+  );
+
+/** One of the caller's own templates, as stored (no estimate overlay); never a built-in. */
+export function getOwnModelRow(id: string): ModelPortfolioRow | undefined {
+  return getDb().select().from(modelPortfolios).where(ownCustom(id)).get();
+}
+
+// ── Writes ──────────────────────────────────────────────────────────────
 
 export function createModelPortfolio(
   input: Omit<ModelPortfolioInsert, "createdAt">,
-): ModelPortfolio {
+): ModelPortfolioRow {
+  // A user's own template stores its figures as estimated from the mix (a
+  // snapshot; reads re-estimate). The preset seeder creates built-ins with
+  // their curated figures through this same path.
+  const figures = input.builtIn ? {} : figureColumns(input.allocation);
   return (
     getDb()
       .insert(modelPortfolios)
       // Stamp ownership AFTER the input spread so a client-supplied `userId` can't
       // override the server's owner scoping. `builtIn` is sanitized at the
       // route — the seeder legitimately sets it true through this same path.
-      .values({ ...input, userId: ownerId(), createdAt: new Date().toISOString() })
+      .values({ ...input, ...figures, userId: ownerId(), createdAt: new Date().toISOString() })
       .returning()
       .get()
   );
 }
 
+/** Create one of the caller's own templates, with a server-minted id. */
+export function createCustomModel(
+  fields: ModelPortfolioUpdate & { name: string; allocation: ModelMixSlice[] },
+): ModelPortfolioRow {
+  return createModelPortfolio({
+    ...pickEditable(fields, MODEL_PORTFOLIO_EDITABLE_FIELDS),
+    name: fields.name,
+    allocation: fields.allocation,
+    id: randomUUID(),
+    builtIn: false,
+  });
+}
+
+/** Update one of the caller's own templates; undefined for a built-in or someone else's. */
 export function updateModelPortfolio(
   id: string,
   patch: ModelPortfolioUpdate,
-): ModelPortfolio | undefined {
-  const owned = and(eq(modelPortfolios.id, id), ownedBy(modelPortfolios.userId));
+): ModelPortfolioRow | undefined {
+  const current = getOwnModelRow(id);
+  if (!current) return undefined;
   const set = pickEditable(patch, MODEL_PORTFOLIO_EDITABLE_FIELDS);
-  if (Object.keys(set).length === 0) {
-    return getDb().select().from(modelPortfolios).where(owned).get();
-  }
-  return getDb().update(modelPortfolios).set(set).where(owned).returning().get();
+  if (Object.keys(set).length === 0) return current;
+  const figures = set.allocation ? figureColumns(set.allocation) : {};
+  return getDb()
+    .update(modelPortfolios)
+    .set({ ...set, ...figures })
+    .where(ownCustom(id))
+    .returning()
+    .get();
+}
+
+/** Write a stored row back exactly as it was (the change log's undo of an edit). */
+export function restoreModelRow(row: ModelPortfolioRow): boolean {
+  const { id, userId: _u, builtIn: _b, createdAt: _c, ...columns } = row;
+  const restored = getDb()
+    .update(modelPortfolios)
+    .set(columns)
+    .where(ownCustom(id))
+    .returning()
+    .get();
+  return restored !== undefined;
 }
 
 export function deleteModelPortfolio(id: string): void {
-  getDb()
-    .delete(modelPortfolios)
-    .where(and(eq(modelPortfolios.id, id), ownedBy(modelPortfolios.userId)))
-    .run();
+  getDb().delete(modelPortfolios).where(ownCustom(id)).run();
+}
+
+// ── Targets ─────────────────────────────────────────────────────────────
+
+/** Which target: the whole plan's, or one portfolio's own. */
+export type TargetScope = { scope: "plan" } | { scope: "portfolio"; bucketId: string };
+
+/** The template a target points at now; undefined when the portfolio isn't the caller's. */
+export function currentTarget(target: TargetScope): string | null | undefined {
+  if (target.scope === "plan") return getPlan()?.selectedModelId ?? null;
+  const b = getBucket(target.bucketId);
+  return b ? (b.targetModelId ?? null) : undefined;
+}
+
+/** Thrown when a target can't be set; the message is safe to show. */
+export class TargetError extends Error {}
+
+/**
+ * Point a target at a template the caller can see (a built-in or their own), or
+ * clear it with null. Returns the template it pointed at before.
+ */
+export function assignTarget(
+  target: TargetScope,
+  modelId: string | null,
+): { before: string | null } {
+  if (modelId !== null && !getModelPortfolio(modelId)) {
+    throw new TargetError(`No template with id "${modelId}".`);
+  }
+  const before = currentTarget(target);
+  if (before === undefined) throw new TargetError("That portfolio isn't one of yours.");
+  if (target.scope === "plan") {
+    upsertPlan({ markdown: getPlan()?.markdown ?? "", selectedModelId: modelId });
+  } else {
+    updateBucket(target.bucketId, { targetModelId: modelId });
+  }
+  return { before };
+}
+
+/** The targets (the plan, and portfolios by id) that point at a template. */
+export function targetsUsing(modelId: string): { plan: boolean; bucketIds: string[] } {
+  const plan = getPlan()?.selectedModelId === modelId;
+  const bucketIds = getDb()
+    .select({ id: buckets.id })
+    .from(buckets)
+    .where(and(eq(buckets.targetModelId, modelId), ownedBy(buckets.userId)))
+    .all()
+    .map((b) => b.id);
+  return { plan, bucketIds };
 }

@@ -49,6 +49,7 @@ export interface TurnCards {
   transactionsImport?: unknown;
   holdings?: unknown[];
   proposal?: unknown;
+  targetProposal?: unknown;
   // The turn's prose and memory indicators in the order they occurred, so the
   // in-chat render survives reload AND crosses devices. The authoritative body
   // structure; `content` stays the flat prose join for search / copy / legacy.
@@ -87,6 +88,7 @@ export function extractCards(steps: ReadonlyArray<StepLike>): TurnCards | null {
       if (o.holdingsImport) cards.holdingsImport = o.holdingsImport;
       if (o.transactionsImport) cards.transactionsImport = o.transactionsImport;
       if (o.proposal) cards.proposal = o.proposal;
+      if (o.targetProposal) cards.targetProposal = o.targetProposal;
       if (o.holding) {
         cards.holdings ??= [];
         cards.holdings.push(o.holding);

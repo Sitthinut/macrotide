@@ -10,6 +10,7 @@
 // Subjective 0–100 "quality" scores (diversification/risk-fit) are deliberately
 // NOT computed here — those need AI tool-calls.
 
+import { tickerKey } from "@/lib/market/sources";
 import type { AssetClass, Holding, MixSlice } from "@/lib/static/types";
 
 export interface SleeveDrift {
@@ -187,27 +188,34 @@ export function computeDrift(
   totalValue: number,
   targetMix: MixSlice[],
 ): SleeveDrift[] {
-  const current = new Map<string, number>();
+  // Matched case-insensitively; a row shows the holding's spelling when there is one.
+  const current = new Map<string, { value: number; ticker: string }>();
   for (const h of holdings) {
-    current.set(h.ticker, (current.get(h.ticker) ?? 0) + h.value);
+    const key = tickerKey(h.ticker);
+    const prev = current.get(key);
+    current.set(key, { value: (prev?.value ?? 0) + h.value, ticker: prev?.ticker ?? h.ticker });
   }
 
-  const target = new Map<string, { pct: number; label: string; color: string }>();
+  const target = new Map<string, { pct: number; label: string; color: string; ticker: string }>();
   for (const m of targetMix) {
-    const key = m.ticker ?? m.label;
+    const name = m.ticker ?? m.label;
+    const key = tickerKey(name);
     const prev = target.get(key);
     target.set(key, {
       pct: (prev?.pct ?? 0) + m.pct,
       label: prev?.label ?? m.label,
       color: prev?.color ?? m.color,
+      ticker: prev?.ticker ?? name,
     });
   }
 
-  const tickers = new Set<string>([...current.keys(), ...target.keys()]);
+  const keys = new Set<string>([...current.keys(), ...target.keys()]);
   const rows: SleeveDrift[] = [];
-  for (const ticker of tickers) {
-    const currentPct = safePct(current.get(ticker) ?? 0, totalValue);
-    const t = target.get(ticker);
+  for (const key of keys) {
+    const c = current.get(key);
+    const t = target.get(key);
+    const ticker = c?.ticker ?? t?.ticker ?? key;
+    const currentPct = safePct(c?.value ?? 0, totalValue);
     const targetPct = t?.pct ?? 0;
     rows.push({
       ticker,

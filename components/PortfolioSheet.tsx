@@ -5,6 +5,8 @@ import { useEffect, useMemo, useState } from "react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Icon } from "@/components/Icon";
 import { Modal } from "@/components/Modal";
+import { FormRow } from "@/components/ui/FormRow";
+import { useModelPortfoliosView } from "@/lib/fetchers/legacy";
 
 export interface PortfolioFormValues {
   id: string;
@@ -12,6 +14,8 @@ export interface PortfolioFormValues {
   icon: string;
   color: string;
   notes: string;
+  /** This portfolio's own target template; "" = measured against the plan's target. */
+  targetModelId: string;
 }
 
 export interface PortfolioSheetProps {
@@ -50,6 +54,7 @@ const DEFAULT_VALUES: PortfolioFormValues = {
   icon: "wallet",
   color: "var(--accent)",
   notes: "",
+  targetModelId: "",
 };
 
 function newId(): string {
@@ -65,6 +70,9 @@ export function PortfolioSheet({ open, initial, onClose, onSave, onDelete }: Por
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [iconQuery, setIconQuery] = useState("");
+  const { models } = useModelPortfoliosView();
+  const builtIns = (models ?? []).filter((m) => !m.isCustom);
+  const own = (models ?? []).filter((m) => m.isCustom);
 
   // Re-sync form when opening for a different portfolio.
   useEffect(() => {
@@ -174,6 +182,42 @@ export function PortfolioSheet({ open, initial, onClose, onSave, onDelete }: Por
             )}
           </FormRow>
 
+          <FormRow
+            label="Target"
+            hint="The template this portfolio's drift and health are measured against."
+          >
+            <select
+              className="sheet-input"
+              value={values.targetModelId}
+              onChange={(e) => update({ targetModelId: e.target.value })}
+              aria-label="Target template"
+            >
+              <option value="">Same as your plan</option>
+              {own.length > 0 && (
+                <optgroup label="Your templates">
+                  {own.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              <optgroup label="Curated">
+                {builtIns.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </optgroup>
+              {/* A target whose template was deleted keeps showing until changed. */}
+              {values.targetModelId &&
+                models &&
+                !models.some((m) => m.id === values.targetModelId) && (
+                  <option value={values.targetModelId}>Deleted template</option>
+                )}
+            </select>
+          </FormRow>
+
           <FormRow label="Notes" hint="Optional one-liner; shown on the portfolio card.">
             <textarea
               className="sheet-input"
@@ -236,33 +280,5 @@ export function PortfolioSheet({ open, initial, onClose, onSave, onDelete }: Por
         onCancel={() => setConfirmDelete(false)}
       />
     </>
-  );
-}
-
-function FormRow({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div>
-      <div
-        style={{
-          fontSize: 11,
-          fontFamily: "var(--font-mono)",
-          color: "var(--muted)",
-          letterSpacing: "0.04em",
-          marginBottom: 6,
-        }}
-      >
-        {label.toUpperCase()}
-      </div>
-      {children}
-      {hint && <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 4 }}>{hint}</div>}
-    </div>
   );
 }

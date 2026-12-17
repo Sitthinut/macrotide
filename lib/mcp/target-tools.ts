@@ -1,0 +1,388 @@
+import "server-only";
+// The MCP tools for targets: the templates (model portfolios) a portfolio's
+// drift and health are measured against. Reading them needs `macrotide:read`;
+// creating one of the caller's own templates is additive (`macrotide:write`);
+// editing a template and pointing a target at a different one change what the
+// user already has, so they need `macrotide:edit`. Built-in templates are
+// shared by every user and never change here: an agent copies one instead.
+// Every change goes through `makeWriter` and is undoable (lib/mcp/changes.ts).
+import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+import { listBuckets } from "@/lib/db/queries/buckets";
+import {
+  assignTarget,
+  createCustomModel,
+  currentTarget,
+  getModelPortfolio,
+  getOwnModelRow,
+  listModelPortfolios,
+  type ModelPortfolio,
+  type ModelPortfolioUpdate,
+  normalizeMix,
+  SLEEVE_ASSET_CLASSES,
+  TargetError,
+  type TargetScope,
+  updateModelPortfolio,
+} from "@/lib/db/queries/models";
+import { getPlan } from "@/lib/db/queries/plan";
+import { describedLike } from "@/lib/portfolio/apply-target-proposal";
+import { isMixComplete, MIX_TOTAL_TOLERANCE, mixTotal } from "@/lib/portfolio/model-figures";
+import { mixLabel } from "./changes";
+import { makeWriter, ok, resolvePortfolio, ToolInputError, type WriteContext } from "./write-tools";
+
+type ToolResult = {
+  content: { type: "text"; text: string }[];
+  structuredContent?: Record<string, unknown>;
+  isError?: boolean;
+};
+
+const sleeve = z.object({
+  ticker: z
+    .string()
+    .trim()
+    .max(64)
+    .optional()
+    .describe(
+      "The fund or security code this sleeve holds (find_funds, find_us_securities). Drift matches holdings by this code.",
+    ),
+  label: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe("Display name, e.g. 'Global equity'. Defaults to the ticker."),
+  pct: z.number().finite().min(0).max(100).describe("Share of the template, in %."),
+  assetClass: z
+    .enum(SLEEVE_ASSET_CLASSES)
+    .optional()
+    .describe("Only for a sleeve the catalog can't classify (no ticker, or an unknown one)."),
+});
+
+const mixSchema = z.array(sleeve).min(1).max(100).describe("The sleeves, adding up to 100%.");
+
+function toMix(given: z.infer<typeof sleeve>[]) {
+  const missing = given.find((s) => !s.ticker && !s.label);
+  if (missing) throw new ToolInputError("Each sleeve needs a ticker or a label.");
+  if (!isMixComplete(given)) {
+    throw new ToolInputError(
+      `The sleeves add up to ${Number(mixTotal(given).toFixed(2))}%; they must add up to 100% (within ${MIX_TOTAL_TOLERANCE}). Nothing was saved.`,
+    );
+  }
+  return normalizeMix(
+    given.map((s) => ({
+      label: s.label ?? (s.ticker as string),
+      pct: s.pct,
+      ticker: s.ticker,
+      assetClass: s.assetClass,
+    })),
+  );
+}
+
+/** Resolve a template the caller can see, by id then by exact name (case ignored). */
+function resolveModel(ref: string): ModelPortfolio {
+  const q = ref.trim().toLowerCase();
+  const all = listModelPortfolios();
+  const byId = all.find((m) => m.id.toLowerCase() === q);
+  if (byId) return byId;
+  const named = all.filter((m) => m.name.toLowerCase() === q);
+  if (named.length === 1) return named[0];
+  throw new ToolInputError(
+    named.length > 1
+      ? `More than one template is named "${ref}". Pass its id (read_target_models).`
+      : `No template matches "${ref}". Use read_target_models for ids and names.`,
+  );
+}
+
+function figuresText(m: ModelPortfolio | undefined): string {
+  if (!m) return "";
+  const ter = m.ter == null ? "fee unknown" : `fee ${m.ter.toFixed(2)}%`;
+  return `Estimated return ${m.expectedReturn ?? 0}% a year, volatility ${m.expectedVolatility ?? 0}%, ${ter}.`;
+}
+
+function figuresData(m: ModelPortfolio | undefined) {
+  if (!m) return null;
+  return {
+    expectedReturn: m.expectedReturn,
+    expectedVolatility: m.expectedVolatility,
+    ter: m.ter,
+    ...(m.estimate ? { estimated: true, ...m.estimate } : { estimated: false }),
+  };
+}
+
+/** read_target_models: built-in templates plus the caller's own, with the targets using each. */
+export function registerTargetReadTool(
+  server: McpServer,
+  inCtx: <T>(fn: () => T | Promise<T>) => Promise<T>,
+  render: (
+    output: Record<string, unknown>,
+    detail: "summary" | "full" | undefined,
+    summary: string,
+    next: string[],
+  ) => ToolResult,
+  errorResult: (e: unknown) => ToolResult,
+): void {
+  const detailSchema = z
+    .enum(["summary", "full"])
+    .optional()
+    .describe("'summary' (default): compact text. 'full': every field and id as structured data.");
+  server.registerTool(
+    "read_target_models",
+    {
+      title: "Read target templates",
+      description:
+        "List the templates (model portfolios) a target can point at: the built-in library and " +
+        "the user's own. Each has an id, its sleeves (ticker, label, %), and its expected return, " +
+        "volatility and blended fee. The user's own templates have figures estimated from the mix " +
+        "with long-run per-asset-class assumptions; built-ins carry curated figures. Also says " +
+        "which targets use each template: the plan's (the whole book) and each portfolio's own.",
+      inputSchema: z.object({ detail: detailSchema }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async ({ detail }) => {
+      try {
+        return await inCtx(() => {
+          const plan = getPlan()?.selectedModelId ?? null;
+          const buckets = listBuckets();
+          const models = listModelPortfolios().map((m) => ({
+            id: m.id,
+            name: m.name,
+            builtIn: m.builtIn,
+            tagline: m.tagline,
+            mix: (m.allocation ?? []).map((s) => ({
+              label: s.label,
+              pct: s.pct,
+              ticker: s.ticker ?? null,
+              assetClass: s.assetClass ?? null,
+            })),
+            figures: figuresData(m),
+            targetOf: [
+              ...(plan === m.id ? ["plan"] : []),
+              ...buckets.filter((b) => b.targetModelId === m.id).map((b) => b.name),
+            ],
+          }));
+          const lines = models.map((m) => {
+            const tags = [
+              m.builtIn ? "built-in" : "yours",
+              ...m.targetOf.map((t) => `target of ${t === "plan" ? "the plan" : `"${t}"`}`),
+            ];
+            const f = m.figures;
+            const fig = f
+              ? `return ${f.expectedReturn ?? "?"}%, vol ${f.expectedVolatility ?? "?"}%, fee ${f.ter == null ? "unknown" : `${f.ter}%`}${f.estimated ? " (estimated)" : ""}`
+              : "";
+            return `- ${m.name} [${m.id}] (${tags.join(", ")}): ${mixLabel(m.mix)}. ${fig}`;
+          });
+          const summary = [`${models.length} templates.`, ...lines].join("\n");
+          return render({ models }, detail, summary, [
+            "set_target to point the plan or a portfolio at a template",
+            "create_target_model to make the user's own from a mix or a copy",
+          ]);
+        });
+      } catch (e) {
+        return errorResult(e);
+      }
+    },
+  );
+}
+
+/** create_target_model: additive, needs `macrotide:write`. */
+export function registerTargetWriteTools(server: McpServer, w: WriteContext): void {
+  const write = makeWriter(w);
+  server.registerTool(
+    "create_target_model",
+    {
+      title: "Create a target template",
+      description:
+        "Create one of the user's own templates (model portfolios) from a mix of sleeves, or as a " +
+        "copy of an existing template (`basedOn`, a built-in or theirs) with an optional new mix. " +
+        "Its expected return, volatility and fee are estimated from the mix. It doesn't become a " +
+        "target until set_target points one at it. Read the templates first (read_target_models). " +
+        "Applies immediately; the user can undo it.",
+      inputSchema: z.object({
+        name: z.string().trim().min(1).max(200).describe("The template's name."),
+        tagline: z.string().trim().max(500).optional().describe("One-line description."),
+        basedOn: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe(
+            "Id or exact name of a template to copy (its description, and its mix when `mix` is omitted).",
+          ),
+        mix: mixSchema.optional(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    ({ name, tagline, basedOn, mix }) =>
+      write("create_target_model", { name, tagline, basedOn, mix }, (step) => {
+        const base = basedOn ? resolveModel(basedOn) : null;
+        if (!base && !mix) throw new ToolInputError("Give `mix`, or `basedOn` to copy a template.");
+        const allocation = mix ? toMix(mix) : (base?.allocation ?? []);
+        const row = createCustomModel({
+          ...describedLike(base?.id),
+          ...(tagline !== undefined ? { tagline } : {}),
+          name,
+          allocation,
+        });
+        const summary = `Created the template "${row.name}": ${mixLabel(row.allocation)}`;
+        const changeId = step.log(summary, { kind: "model", model: row });
+        const read = getModelPortfolio(row.id);
+        return ok(`${summary}. ${figuresText(read)}`, {
+          id: row.id,
+          changeId,
+          figures: figuresData(read),
+        });
+      }),
+  );
+}
+
+/** Settings edits apply a value, so a repeat leaves the same state: skip the retry check. */
+const IDEMPOTENT = true;
+
+/** edit_target_model and set_target: they change what exists, so they need `macrotide:edit`. */
+export function registerTargetEditTools(server: McpServer, w: WriteContext): void {
+  const write = makeWriter(w);
+
+  server.registerTool(
+    "edit_target_model",
+    {
+      title: "Edit a target template",
+      description:
+        "Change one of the user's own templates: its name, tagline or mix (the whole list of " +
+        "sleeves, adding up to 100%). Its figures are re-estimated from the new mix, and every " +
+        "target using it measures drift against the new mix. Built-in templates are read-only: " +
+        "copy one with create_target_model (basedOn) instead. Applies immediately; the user can " +
+        "undo it.",
+      inputSchema: z.object({
+        model: z
+          .string()
+          .trim()
+          .min(1)
+          .describe("The template's id or exact name (read_target_models)."),
+        name: z.string().trim().min(1).max(200).optional(),
+        tagline: z.string().trim().max(500).nullable().optional(),
+        mix: mixSchema.optional(),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    },
+    ({ model, name, tagline, mix }) =>
+      write(
+        "edit_target_model",
+        { model, name, tagline, mix },
+        (step) => {
+          const found = resolveModel(model);
+          const before = getOwnModelRow(found.id);
+          if (!before) {
+            throw new ToolInputError(
+              `"${found.name}" is a built-in template, which is read-only. Copy it with create_target_model (basedOn: "${found.id}") and edit the copy.`,
+            );
+          }
+          const patch: ModelPortfolioUpdate = {};
+          if (name !== undefined) patch.name = name;
+          if (tagline !== undefined) patch.tagline = tagline || null;
+          if (mix !== undefined) patch.allocation = toMix(mix);
+          if (Object.keys(patch).length === 0) {
+            throw new ToolInputError("This edit changes nothing; give a name, tagline or mix.");
+          }
+          step.editing(1);
+          const after = updateModelPortfolio(before.id, patch);
+          if (!after) throw new ToolInputError(`No template of yours matches "${model}".`);
+          const summary = `Edited the template "${before.name}"${mix ? `: ${mixLabel(after.allocation)}` : ""}`;
+          const changeId = step.log(summary, { kind: "model_edit", before, after });
+          const read = getModelPortfolio(after.id);
+          return ok(`${summary}. ${figuresText(read)}`, {
+            id: after.id,
+            changeId,
+            figures: figuresData(read),
+          });
+        },
+        IDEMPOTENT,
+      ),
+  );
+
+  server.registerTool(
+    "set_target",
+    {
+      title: "Set a target",
+      description:
+        "Point a target at a template (a built-in or the user's own), or clear it with null. " +
+        "Without `portfolio` this sets the plan's target, which the whole book is measured " +
+        "against; with one, that portfolio's own target. Drift and health then measure against " +
+        "it. Applies immediately; the user can undo it.",
+      inputSchema: z.object({
+        model: z
+          .string()
+          .trim()
+          .min(1)
+          .nullable()
+          .describe("The template's id or exact name (read_target_models), or null to clear."),
+        portfolio: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("A portfolio's name or id (read_portfolio). Omit for the plan's target."),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    },
+    ({ model, portfolio }) =>
+      write(
+        "set_target",
+        { model, portfolio },
+        (step) => {
+          let scope: TargetScope = { scope: "plan" };
+          let targetLabel = "your plan";
+          if (portfolio !== undefined) {
+            const buckets = listBuckets();
+            const bucket = resolvePortfolio(buckets, portfolio);
+            if (!bucket) {
+              const names = buckets.map((b) => `"${b.name}"`).join(", ") || "none yet";
+              throw new ToolInputError(
+                `No single portfolio matches "${portfolio}". The user's portfolios are: ${names}.`,
+              );
+            }
+            scope = { scope: "portfolio", bucketId: bucket.id };
+            targetLabel = `"${bucket.name}"`;
+          }
+          const chosen = model === null ? null : resolveModel(model);
+          const before = currentTarget(scope) ?? null;
+          const after = chosen?.id ?? null;
+          if (before === after) {
+            throw new ToolInputError(
+              after === null
+                ? `${targetLabel} has no target already; nothing changed.`
+                : `"${chosen?.name}" is already the target for ${targetLabel}; nothing changed.`,
+            );
+          }
+          if (before !== null) step.editing(1);
+          try {
+            assignTarget(scope, after);
+          } catch (e) {
+            if (e instanceof TargetError) throw new ToolInputError(e.message);
+            throw e;
+          }
+          const beforeName = before ? (getModelPortfolio(before)?.name ?? before) : null;
+          const afterName = chosen?.name ?? null;
+          const summary = afterName
+            ? `Set the target for ${targetLabel} to "${afterName}"`
+            : `Cleared the target for ${targetLabel}`;
+          const changeId = step.log(summary, {
+            kind: "target",
+            target: scope,
+            targetLabel: targetLabel.replace(/^"|"$/g, ""),
+            before,
+            after,
+            beforeName,
+            afterName,
+          });
+          return ok(`${summary}${beforeName ? ` (was "${beforeName}")` : ""}.`, {
+            target: scope.scope === "plan" ? "plan" : targetLabel.replace(/^"|"$/g, ""),
+            model: after,
+            previous: before,
+            changeId,
+          });
+        },
+        IDEMPOTENT,
+      ),
+  );
+}

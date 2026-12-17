@@ -4,6 +4,7 @@ import {
   deleteModelPortfolio,
   getModelPortfolio,
   modelUpdateBody,
+  normalizeMix,
   updateModelPortfolio,
 } from "@/lib/db/queries/models";
 
@@ -31,11 +32,13 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       { status: 400 },
     );
   }
-  const patch = parsed.data;
+  const { allocation, ...rest } = parsed.data;
+  const patch = allocation ? { ...rest, allocation: normalizeMix(allocation) } : rest;
   return withDb(() => {
+    // Only the caller's own templates change; a built-in answers 404 (duplicate it).
     const row = updateModelPortfolio(id, patch);
     if (!row) return NextResponse.json({ error: "not_found" }, { status: 404 });
-    return NextResponse.json(row);
+    return NextResponse.json(getModelPortfolio(id) ?? row);
   });
 }
 

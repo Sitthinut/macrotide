@@ -1,10 +1,11 @@
-import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { withDb } from "@/lib/api/with-db";
 import {
-  createModelPortfolio,
+  createCustomModel,
+  getModelPortfolio,
   listModelPortfolios,
   modelCreateBody,
+  normalizeMix,
 } from "@/lib/db/queries/models";
 
 export async function GET() {
@@ -26,8 +27,11 @@ export async function POST(req: Request) {
     );
   }
   // A user-created model is always a private customization: the schema drops any
-  // client `builtIn`, owner or id, the query stamps the owner, and the server
-  // mints the id. The preset seeder creates built-ins directly, bypassing this route.
-  const insert = { ...parsed.data, id: randomUUID(), builtIn: false };
-  return withDb(() => NextResponse.json(createModelPortfolio(insert), { status: 201 }));
+  // client `builtIn`, owner, id or figures, the query stamps the owner, mints the
+  // id and estimates the figures. The preset seeder creates built-ins directly.
+  const { allocation, ...fields } = parsed.data;
+  return withDb(() => {
+    const row = createCustomModel({ ...fields, allocation: normalizeMix(allocation) });
+    return NextResponse.json(getModelPortfolio(row.id) ?? row, { status: 201 });
+  });
 }

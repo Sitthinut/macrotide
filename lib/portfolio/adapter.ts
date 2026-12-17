@@ -418,6 +418,7 @@ export function adaptModelPortfolio(m: DbModelPortfolio): ModelPortfolio {
     pros: m.pros ?? [],
     cons: m.cons ?? [],
     isCustom: !m.builtIn,
+    ...(m.estimate ? { estimate: m.estimate } : {}),
   };
 }
 

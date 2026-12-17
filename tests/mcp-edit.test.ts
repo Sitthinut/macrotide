@@ -35,8 +35,15 @@ const EDIT_TOOLS = [
   "delete_journal_entries",
   "edit_plan",
   "remove_from_plan",
+  "edit_target_model",
+  "set_target",
 ];
-const ADD_TOOLS = ["add_journal_entry", "add_to_plan", "record_transactions"];
+const ADD_TOOLS = [
+  "add_journal_entry",
+  "add_to_plan",
+  "record_transactions",
+  "create_target_model",
+];
 const READ_WRITE = `offline_access ${MCP_READ_SCOPE} ${MCP_WRITE_SCOPE}`;
 const READ_EDIT = `${READ_WRITE} ${MCP_EDIT_SCOPE}`;
 
@@ -233,6 +240,7 @@ describe("who gets the edit tools", () => {
       "read_performance",
       "read_plan",
       "read_portfolio",
+      "read_target_models",
       "read_transactions",
     ];
     const client = await connect(await accessToken(alice, READ_EDIT));

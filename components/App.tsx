@@ -58,6 +58,7 @@ function portfolioToFormValues(p: Portfolio): PortfolioFormValues {
     icon: p.icon || "wallet",
     color: p.color || "var(--accent)",
     notes: p.notes || "",
+    targetModelId: p.targetModelId ?? "",
   };
 }
 
@@ -706,6 +707,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
           icon: values.icon,
           color: values.color,
           notes: values.notes,
+          targetModelId: values.targetModelId || null,
         }),
       });
       if (!res.ok) throw new Error(`Update failed (${res.status})`);
@@ -713,7 +715,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
       const res = await fetch("/api/buckets", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(values),
+        body: JSON.stringify({ ...values, targetModelId: values.targetModelId || null }),
       });
       if (!res.ok) throw new Error(`Create failed (${res.status})`);
     }

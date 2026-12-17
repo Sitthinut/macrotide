@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { withDb } from "@/lib/api/with-db";
 import { createBucket, listBuckets } from "@/lib/db/queries/buckets";
+import { getModelPortfolio } from "@/lib/db/queries/models";
 import { bucketCreateSchema } from "@/lib/portfolio/bucket-input";
 
 export async function GET() {
@@ -29,5 +30,14 @@ export async function POST(req: Request) {
     id: randomUUID(),
     brokerage: parsed.data.brokerage || "—",
   };
-  return withDb(() => NextResponse.json(createBucket(insert), { status: 201 }));
+  return withDb(() => {
+    // A target must be a template the caller can see: a built-in or their own.
+    if (insert.targetModelId && !getModelPortfolio(insert.targetModelId)) {
+      return NextResponse.json(
+        { error: "validation_failed", message: "No template with that id." },
+        { status: 400 },
+      );
+    }
+    return NextResponse.json(createBucket(insert), { status: 201 });
+  });
 }

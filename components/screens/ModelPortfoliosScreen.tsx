@@ -5,12 +5,17 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ModelDonut } from "@/components/charts";
 import { Icon } from "@/components/Icon";
 import { Modal } from "@/components/Modal";
+import { TemplateSheet } from "@/components/TemplateSheet";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { useModelPortfoliosView } from "@/lib/fetchers/legacy";
 import { invalidate } from "@/lib/fetchers/swr";
 import { modelPortfolioToInsert } from "@/lib/portfolio/adapter";
 import type { ModelPortfolio } from "@/lib/static/types";
 import { onActivate } from "@/lib/ui-events";
+
+/** A template's blended fee, or a dash when an estimated template knows no sleeve's fee. */
+const terText = (m: ModelPortfolio) =>
+  m.estimate && m.estimate.terCoverage === 0 ? "—" : `${m.ter.toFixed(2)}%`;
 
 export interface ModelPortfoliosScreenProps {
   selectedId: string;
@@ -26,6 +31,8 @@ export function ModelPortfoliosScreen({
   const { models, isLoading, error } = useModelPortfoliosView();
   const [openId, setOpenId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [buildOpen, setBuildOpen] = useState(false);
+  const [duplicateError, setDuplicateError] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "curated" | "custom">("all");
 
   const list = models ?? [];
@@ -41,8 +48,10 @@ export function ModelPortfoliosScreen({
   // Duplicate-to-customize: fork a (built-in or any) model into a user-owned,
   // editable copy. The POST path stamps the current user via ownerId(), so the
   // copy is `built_in = false` and fully editable, while the shared original is
-  // never mutated. Opens the new copy so the user can immediately edit it.
+  // never mutated. Opens the new copy so the user can immediately edit it; if
+  // the copy isn't saved, stays put and says why.
   const duplicateModel = async (m: ModelPortfolio) => {
+    setDuplicateError(null);
     try {
       const copy: ModelPortfolio = {
         ...m,
@@ -55,11 +64,22 @@ export function ModelPortfoliosScreen({
         headers: { "content-type": "application/json" },
         body: JSON.stringify(modelPortfolioToInsert(copy)),
       });
-      const saved = res.ok ? await res.json() : null;
+      const body = await res.json().catch(() => null);
+      if (!res.ok || typeof body?.id !== "string") {
+        // A validation failure names the field that failed (e.g. a mix not adding up).
+        const issue = body?.issues?.[0]?.message;
+        setDuplicateError(
+          typeof issue === "string"
+            ? `Couldn't duplicate this template. ${issue}`
+            : "Couldn't duplicate this template. Try again.",
+        );
+        return;
+      }
       await invalidate("/api/models");
-      setOpenId(saved?.id ?? copy.id);
+      setOpenId(body.id);
     } catch (err) {
       console.error("Failed to duplicate model:", err);
+      setDuplicateError("Couldn't duplicate this template. Check your connection and try again.");
     }
   };
 
@@ -76,11 +96,16 @@ export function ModelPortfoliosScreen({
   if (open) {
     return (
       <ModelDetail
+        key={open.id}
         model={open}
         selected={selectedId === open.id}
-        onBack={() => setOpenId(null)}
+        onBack={() => {
+          setDuplicateError(null);
+          setOpenId(null);
+        }}
         onSelect={onSelect}
         onDuplicate={() => duplicateModel(open)}
+        duplicateError={duplicateError}
         onDelete={() => deleteModel(open.id)}
       />
     );
@@ -287,7 +312,7 @@ export function ModelPortfoliosScreen({
                     <span style={{ color: "var(--muted)" }}>Vol</span> {m.expectedVol.toFixed(1)}%
                   </span>
                   <span className="num">
-                    <span style={{ color: "var(--muted)" }}>TER</span> {m.ter.toFixed(2)}%
+                    <span style={{ color: "var(--muted)" }}>TER</span> {terText(m)}
                   </span>
                 </div>
               </div>
@@ -344,7 +369,7 @@ export function ModelPortfoliosScreen({
               Add custom template
             </div>
             <div style={{ fontSize: 12, color: "var(--muted)" }}>
-              From URL, image, text, or chat
+              Build it yourself or with the Advisor
             </div>
           </div>
         </div>
@@ -365,7 +390,23 @@ export function ModelPortfoliosScreen({
         </div>
       </div>
 
-      <AddCustomModelSheet open={addOpen} onClose={() => setAddOpen(false)} />
+      <AddCustomModelSheet
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        onBuild={() => {
+          setAddOpen(false);
+          setBuildOpen(true);
+        }}
+      />
+      <TemplateSheet
+        open={buildOpen}
+        model={null}
+        onClose={() => setBuildOpen(false)}
+        onSaved={async (id) => {
+          await invalidate("/api/models");
+          setOpenId(id);
+        }}
+      />
     </div>
   );
 }
@@ -376,6 +417,7 @@ function ModelDetail({
   onBack,
   onSelect,
   onDuplicate,
+  duplicateError,
   onDelete,
 }: {
   model: ModelPortfolio;
@@ -383,12 +425,15 @@ function ModelDetail({
   onBack: () => void;
   onSelect: (id: string) => void;
   onDuplicate: () => void;
+  duplicateError: string | null;
   onDelete: () => void;
 }) {
   // Built-ins are a shared, read-only library — you fork them to customize.
   // User-owned ("custom") models are editable/deletable in place.
   const isCustom = model.isCustom === true;
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const hasNotes = Boolean(model.horizon) || model.pros.length > 0 || model.cons.length > 0;
   return (
     <div className="screen">
       <div className="topbar">
@@ -481,7 +526,7 @@ function ModelDetail({
             },
             {
               lbl: "BLENDED TER",
-              val: `${model.ter.toFixed(2)}%`,
+              val: terText(model),
               color: "var(--ink)",
             },
           ].map((s) => (
@@ -507,101 +552,79 @@ function ModelDetail({
             </div>
           ))}
         </div>
-      </div>
-
-      <div className="section">
-        <div className="card">
-          <div style={{ display: "flex", gap: 16, fontSize: 12.5, marginBottom: 12 }}>
-            <div>
-              <div
-                style={{
-                  color: "var(--muted)",
-                  fontSize: 10.5,
-                  fontFamily: "var(--font-mono)",
-                  letterSpacing: "0.04em",
-                  marginBottom: 2,
-                }}
-              >
-                HORIZON
-              </div>
-              <div style={{ fontWeight: 500 }}>{model.horizon}</div>
-            </div>
-            <div>
-              <div
-                style={{
-                  color: "var(--muted)",
-                  fontSize: 10.5,
-                  fontFamily: "var(--font-mono)",
-                  letterSpacing: "0.04em",
-                  marginBottom: 2,
-                }}
-              >
-                RISK
-              </div>
-              <div style={{ fontWeight: 500, textTransform: "capitalize" }}>{model.risk}</div>
-            </div>
-          </div>
-
+        {model.estimate && (
           <div
             style={{
-              display: "grid",
-              gridTemplateColumns: "1fr 1fr",
-              gap: 14,
+              fontSize: 11,
+              color: "var(--muted)",
+              lineHeight: 1.5,
+              padding: "8px 4px 0",
+              fontFamily: "var(--font-mono)",
             }}
           >
-            <div>
+            ⓘ Estimated from the mix using long-run assumptions per asset class, not guarantees.
+            {model.estimate.terCoverage > 0 && model.estimate.terCoverage < 100
+              ? ` TER known for ${model.estimate.terCoverage}% of the mix.`
+              : ""}
+            {model.estimate.unclassifiedPct > 0
+              ? ` ${model.estimate.unclassifiedPct}% of the mix has no known asset class and is counted as mixed.`
+              : ""}
+          </div>
+        )}
+      </div>
+
+      {/* A user's own template has no horizon, pros or cons: each shows only when set,
+          and the card only when one is. */}
+      {hasNotes && (
+        <div className="section">
+          <div className="card">
+            <div style={{ display: "flex", gap: 16, fontSize: 12.5 }}>
+              {model.horizon && (
+                <div>
+                  <div style={NOTE_LABEL}>HORIZON</div>
+                  <div style={{ fontWeight: 500 }}>{model.horizon}</div>
+                </div>
+              )}
+              <div>
+                <div style={NOTE_LABEL}>RISK</div>
+                <div style={{ fontWeight: 500, textTransform: "capitalize" }}>{model.risk}</div>
+              </div>
+            </div>
+
+            {(model.pros.length > 0 || model.cons.length > 0) && (
               <div
                 style={{
-                  fontSize: 11,
-                  fontWeight: 500,
-                  color: "var(--gain)",
-                  marginBottom: 6,
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr",
+                  gap: 14,
+                  marginTop: 12,
                 }}
               >
-                Pros
+                {model.pros.length > 0 && (
+                  <div>
+                    <div style={{ ...NOTE_HEADING, color: "var(--gain)" }}>Pros</div>
+                    {model.pros.map((p) => (
+                      <div key={p} style={NOTE_ITEM}>
+                        + {p}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {model.cons.length > 0 && (
+                  <div>
+                    <div style={{ ...NOTE_HEADING, color: "var(--loss)" }}>Cons</div>
+                    {model.cons.map((c) => (
+                      <div key={c} style={NOTE_ITEM}>
+                        − {c}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-              {model.pros.map((p) => (
-                <div
-                  key={p}
-                  style={{
-                    fontSize: 12,
-                    lineHeight: 1.4,
-                    marginBottom: 4,
-                    color: "var(--ink-soft)",
-                  }}
-                >
-                  + {p}
-                </div>
-              ))}
-            </div>
-            <div>
-              <div
-                style={{
-                  fontSize: 11,
-                  fontWeight: 500,
-                  color: "var(--loss)",
-                  marginBottom: 6,
-                }}
-              >
-                Cons
-              </div>
-              {model.cons.map((c) => (
-                <div
-                  key={c}
-                  style={{
-                    fontSize: 12,
-                    lineHeight: 1.4,
-                    marginBottom: 4,
-                    color: "var(--ink-soft)",
-                  }}
-                >
-                  − {c}
-                </div>
-              ))}
-            </div>
+            )}
           </div>
         </div>
-      </div>
+      )}
 
       <div className="section" style={{ marginTop: 4 }}>
         <button
@@ -618,6 +641,30 @@ function ModelDetail({
         {!isCustom && (
           <button className="btn ghost full" style={{ marginTop: 8 }} onClick={onDuplicate}>
             <Icon name="copy" size={13} /> Duplicate to customize
+          </button>
+        )}
+        {duplicateError && (
+          <div
+            role="alert"
+            style={{
+              color: "var(--loss)",
+              fontSize: 12.5,
+              padding: "8px 12px",
+              marginTop: 8,
+              background: "var(--loss-soft, rgba(220,38,38,0.08))",
+              borderRadius: 8,
+            }}
+          >
+            {duplicateError}
+          </div>
+        )}
+        {isCustom && (
+          <button
+            className="btn ghost full"
+            style={{ marginTop: 8 }}
+            onClick={() => setEditing(true)}
+          >
+            <Icon name="pencil" size={13} /> Edit template
           </button>
         )}
         {isCustom && (
@@ -661,21 +708,51 @@ function ModelDetail({
         }}
         onCancel={() => setConfirmDelete(false)}
       />
+
+      {isCustom && (
+        <TemplateSheet
+          open={editing}
+          model={model}
+          onClose={() => setEditing(false)}
+          onSaved={() => invalidate("/api/models")}
+        />
+      )}
     </div>
   );
 }
 
-function AddCustomModelSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  // The one real path: hand off to the Advisor, which asks a few questions and
-  // proposes an allocation (propose_plan_edit cards) the user can apply to
-  // their plan. The former URL/Text/Image methods were setTimeout stubs that
-  // returned a canned mix for any input — removed rather than shipped as fake
-  // "AI parsed" UX; real ingestion is tracked as a follow-up issue.
+const NOTE_LABEL: React.CSSProperties = {
+  color: "var(--muted)",
+  fontSize: 10.5,
+  fontFamily: "var(--font-mono)",
+  letterSpacing: "0.04em",
+  marginBottom: 2,
+};
+const NOTE_HEADING: React.CSSProperties = { fontSize: 11, fontWeight: 500, marginBottom: 6 };
+const NOTE_ITEM: React.CSSProperties = {
+  fontSize: 12,
+  lineHeight: 1.4,
+  marginBottom: 4,
+  color: "var(--ink-soft)",
+};
+
+function AddCustomModelSheet({
+  open,
+  onClose,
+  onBuild,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onBuild: () => void;
+}) {
+  // Two real paths: build the mix yourself in the template sheet, or hand off to
+  // the Advisor, which asks a few questions and proposes a template you confirm
+  // (propose_target_model). Real URL/text/image ingestion is a follow-up.
   const startChat = () => {
     window.dispatchEvent(
       new CustomEvent("ai-prompt", {
         detail:
-          "Help me design a custom portfolio allocation. Ask me a few questions about what I want and propose an allocation.",
+          "Help me design a custom template. Ask me a few questions about what I want and propose a mix I can save.",
       }),
     );
     onClose();
@@ -685,10 +762,20 @@ function AddCustomModelSheet({ open, onClose }: { open: boolean; onClose: () => 
     <Modal open={open} onClose={onClose} variant="form" labelledBy="acm-title">
       <Modal.Header
         title="Add a custom template"
-        subtitle="Design an allocation with the advisor, or duplicate any template and tweak the copy."
+        subtitle="Build a mix yourself, design one with the Advisor, or duplicate any template and tweak the copy."
         id="acm-title"
       />
-      <Modal.Body>
+      <Modal.Body gap={10}>
+        <div className="card" style={{ padding: 14 }}>
+          <div style={CHOICE_TITLE}>Build it yourself</div>
+          <div style={{ ...CHOICE_TEXT, color: "var(--ink-soft)" }}>
+            Pick funds or stocks, set each one's weight, and see the estimated return, volatility
+            and fee as you go.
+          </div>
+          <button type="button" className="btn sm primary" onClick={onBuild}>
+            <Icon name="plus" size={12} /> Start building
+          </button>
+        </div>
         <div
           className="card"
           style={{
@@ -697,45 +784,33 @@ function AddCustomModelSheet({ open, onClose }: { open: boolean; onClose: () => 
             padding: 14,
           }}
         >
-          <div
-            style={{
-              fontSize: 14,
-              fontWeight: 500,
-              marginBottom: 6,
-              color: "var(--accent-ink)",
-              letterSpacing: "-0.01em",
-            }}
-          >
-            Build with the advisor
+          <div style={{ ...CHOICE_TITLE, color: "var(--accent-ink)" }}>Build with the Advisor</div>
+          <div style={{ ...CHOICE_TEXT, color: "var(--accent-ink)", opacity: 0.85 }}>
+            The Advisor asks a few questions about what you want and proposes a template, which is
+            saved once you confirm.
           </div>
-          <div
-            style={{
-              fontSize: 12.5,
-              color: "var(--accent-ink)",
-              lineHeight: 1.5,
-              marginBottom: 12,
-              opacity: 0.85,
-            }}
-          >
-            The advisor asks a few questions about what you want, proposes an allocation, and can
-            apply it to your plan once you confirm.
-          </div>
-          <button className="btn sm primary" onClick={startChat}>
+          <button type="button" className="btn sm primary" onClick={startChat}>
             <Icon name="chat" size={12} /> Start conversation
           </button>
         </div>
-        <div
-          style={{
-            fontSize: 11.5,
-            color: "var(--muted)",
-            lineHeight: 1.5,
-            marginTop: 12,
-          }}
-        >
-          Prefer a starting point? Open any template and choose Duplicate — the copy is yours to
+        <div style={{ fontSize: 11.5, color: "var(--muted)", lineHeight: 1.5 }}>
+          Prefer a starting point? Open any template and choose Duplicate. The copy is yours to
           edit.
         </div>
       </Modal.Body>
+      <Modal.Footer>
+        <button type="button" className="btn ghost" onClick={onClose}>
+          Cancel
+        </button>
+      </Modal.Footer>
     </Modal>
   );
 }
+
+const CHOICE_TITLE: React.CSSProperties = {
+  fontSize: 14,
+  fontWeight: 500,
+  marginBottom: 6,
+  letterSpacing: "-0.01em",
+};
+const CHOICE_TEXT: React.CSSProperties = { fontSize: 12.5, lineHeight: 1.5, marginBottom: 12 };

@@ -207,6 +207,7 @@ export interface MixSlice {
   pct: number;
   ticker?: string;
   color: string;
+  assetClass?: string;
 }
 
 export type RiskBand = "conservative" | "balanced" | "growth";
@@ -226,6 +227,8 @@ export interface ModelPortfolio {
   cons: string[];
   source?: string;
   isCustom?: boolean;
+  /** Set on a user's own template: its figures are estimated from the mix. */
+  estimate?: { terCoverage: number; unclassifiedPct: number };
 }
 
 export interface Breakdown {

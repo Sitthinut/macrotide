@@ -125,7 +125,12 @@ export function resolvePortfolio(buckets: Bucket[], ref: string): Bucket | null 
   return partial.length === 1 ? partial[0] : null;
 }
 
-const ADD_TOOLS = new Set(["add_journal_entry", "add_to_plan", "record_transactions"]);
+const ADD_TOOLS = new Set([
+  "add_journal_entry",
+  "add_to_plan",
+  "record_transactions",
+  "create_target_model",
+]);
 
 /**
  * The shared guard and transaction for every change a connected app makes. An

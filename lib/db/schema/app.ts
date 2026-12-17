@@ -373,7 +373,16 @@ export const journalEntries = sqliteTable(
 );
 
 // Model portfolios — built-ins shipped with the app + user customizations.
-export type ModelMixSlice = { label: string; pct: number; ticker?: string; color: string };
+// A sleeve names a ticker (matched to holdings for drift) or, without one, is
+// matched by its label. `assetClass` is what the sleeve itself states, used to
+// estimate the template's figures when the catalog doesn't know the ticker.
+export type ModelMixSlice = {
+  label: string;
+  pct: number;
+  ticker?: string;
+  color: string;
+  assetClass?: string;
+};
 
 export const modelPortfolios = sqliteTable("model_portfolios", {
   id: text("id").primaryKey(),

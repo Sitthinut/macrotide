@@ -140,11 +140,12 @@ All tools run on the caller's data only. The read tools are marked
 | `find_funds` | Thai funds by tracked index, asset class, region, sector or free text, cheapest first (by relevance for free text). One row per fund, under the share class that fits best, with its other classes listed below it; every code can be held, and carries that class's own fee, tax wrapper and dividend policy. `limit` counts funds |
 | `find_cheaper_alternatives` | Share classes with a lower fee than the one held, with comparable exposure and the same tax wrapper, including a cheaper class of the same fund. Takes a class code, a fund's own code or an SEC project id |
 | `find_us_securities` | US stocks and ETFs by symbol or name |
+| `read_target_models` | The caller's templates and the curated ones: id, name, mix, figures (marked when estimated from the mix) and which plan or portfolio each is the target of |
 
 These are the in-app Advisor's tools ([`lib/advisor/tools.ts`](../../lib/advisor/tools.ts)),
 adapted in [`lib/mcp/server.ts`](../../lib/mcp/server.ts), so an agent sees the
-same figures the Advisor does. `read_journal` and `read_transactions` are
-MCP-native so they can page and return the ids the edit and delete tools take.
+same figures the Advisor does. `read_journal`, `read_transactions` and
+`read_target_models` are MCP-native so they can page and return the ids the edit and delete tools take.
 How the fund tools treat unpublished fees and classes not sold to the public:
 [data-model.md § Parent fund vs. share classes](./data-model.md#parent-fund-vs-share-classes).
 
@@ -159,6 +160,7 @@ with no approval step. These tools only add; editing and deleting need
 | `add_journal_entry` | Adds a note, decision, question or reading entry (source `connected_app`) |
 | `add_to_plan` | Adds one line to a plan section, creating the section if it's missing |
 | `record_transactions` | Records up to 50 ledger events (trades, balances, cash) in one portfolio, named or by id, as one batch, through the same path as `POST /api/transactions` ([`recordTransactions`](../../lib/portfolio/record-transactions.ts)) |
+| `create_target_model` | Creates one of the caller's templates from a `mix` of sleeves (ticker or label, weight, optional asset class) totalling 100%, or as a copy of another template (`basedOn`) ([`lib/mcp/target-tools.ts`](../../lib/mcp/target-tools.ts)) |
 
 A portfolio name resolves only among the caller's own
 portfolios; an unknown one returns an error listing theirs.
@@ -204,6 +206,8 @@ the caller's is reported as not found.
 | `delete_journal_entries` | Deletes up to 10 entries by id |
 | `edit_plan` | Replaces one line of a plan section, named exactly as `read_plan` shows it |
 | `remove_from_plan` | Removes one line, or a whole section of at most 10 lines |
+| `edit_target_model` | Changes one of the caller's templates (name, tagline, mix); a curated template is refused, so copy it with `create_target_model` first |
+| `set_target` | Sets a template as the plan's target, or with `portfolio` that portfolio's own; `null` clears it (a portfolio then follows the plan) |
 
 - **No bulk deletes.** Every delete names its rows; there is no delete-all and no
   delete by filter. A call over its row cap is refused whole.
@@ -240,7 +244,7 @@ and `MCP_WRITE_RATE_LIMIT`); raising one is a one-line change there.
 |---|---|---|
 | Changes per app | 30 an hour, 120 a day | Every call that changes something (add, edit or delete), per user and app |
 | Deleted rows per app | 50 a day | Rows removed (transactions, journal entries, plan lines), per user and app |
-| Edited rows per app | 200 a day | Rows overwritten (each transaction edited, each journal entry edited, each plan line replaced), per user and app |
+| Edited rows per app | 200 a day | Rows overwritten (each transaction edited, each journal entry edited, each plan line replaced, each template edited, each target replaced), per user and app |
 | Rows per call | 50 added or edited, 10 deleted; a removed plan section at most 10 lines | Per call |
 | Burst | 30 changes a minute | Per user, across all of their apps |
 
@@ -271,7 +275,10 @@ journal entry, pinning or archiving it counts), or the undo would break a
 fund's balance rows (for example removing an app's starting balance after the
 user added a later balance), or would put back a manual row for a ticker a
 broker connection now syncs, undo answers 409 `changed_since` with the reason
-and changes nothing; plan changes therefore undo newest first. A holding's
+and changes nothing; plan changes therefore undo newest first. A template the
+app created can't be undone while it is a plan's or portfolio's target (set
+another target first), and a target change can't be undone once the target has
+changed again or the earlier template is gone. A holding's
 details come back only where the fund had no row left; if the user added the
 fund again and set its details since, theirs stay.
 

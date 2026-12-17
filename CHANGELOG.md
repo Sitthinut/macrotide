@@ -20,6 +20,17 @@ cut: this section is sliced into a dated/versioned heading and a fresh
   score and the high-fee checks work in percent, so a US ETF you hold counted as
   almost free. Its catalog fee is now converted; a fee you set yourself is unchanged.
 
+- **Build or edit a target's mix, and set each portfolio's target.** Build a
+  template yourself, or edit one of yours, in a sheet where you pick funds or
+  stocks and set their weights; return, volatility and fee are estimated from the
+  mix with long-run assumptions per asset class, labelled as estimates. This
+  applies to templates you made before, too: their figures now come from their
+  mix, and saving one asks for sleeves that add up to 100%. Curated templates
+  stay as they are; duplicate one to change it. A portfolio can follow its own
+  template instead of the plan's, the
+  Advisor can propose a template change for you to save, and connected apps can
+  list, create and edit your templates and set a target, each change undoable
+  from Account → Connected apps.
 - **Activity for a renamed fund offsets the units you hold.** A fund whose code
   changed shows its new code, but its history keeps the old one. A sale, switch,
   payout or re-entered balance recorded under the new code, from the Record sheet,

@@ -107,6 +107,21 @@ describe("computeDrift", () => {
     expect(cash?.drift).toBeCloseTo(5);
   });
 
+  it("matches a target ticker to a holding regardless of case", () => {
+    const drift = computeDrift(
+      [holding({ ticker: "EXETF", value: 600 }), holding({ ticker: "EXAMPLE-BOND", value: 400 })],
+      1000,
+      [
+        { label: "US equity", pct: 50, ticker: "exetf", color: "#111" },
+        { label: "Bonds", pct: 50, ticker: "Example-Bond", color: "#222" },
+      ],
+    );
+    expect(drift).toHaveLength(2);
+    const byTicker = Object.fromEntries(drift.map((d) => [d.ticker, d]));
+    expect(byTicker.EXETF).toMatchObject({ current: 60, target: 50, label: "US equity" });
+    expect(byTicker["EXAMPLE-BOND"]).toMatchObject({ current: 40, target: 50 });
+  });
+
   it("sums target slices that share a ticker", () => {
     const splitMix: MixSlice[] = [
       { label: "Long Bonds", pct: 40, ticker: "K-FIXED-A", color: "#F4A434" },

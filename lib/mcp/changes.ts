@@ -22,6 +22,18 @@ import {
   type JournalEntry,
   restoreJournalEntries,
 } from "@/lib/db/queries/journal";
+import {
+  assignTarget,
+  currentTarget,
+  deleteModelPortfolio,
+  getModelPortfolio,
+  getOwnModelRow,
+  type ModelPortfolioRow,
+  restoreModelRow,
+  TargetError,
+  type TargetScope,
+  targetsUsing,
+} from "@/lib/db/queries/models";
 import { getPlan, upsertPlan } from "@/lib/db/queries/plan";
 import {
   holdingRowsForBuckets,
@@ -93,7 +105,20 @@ export type UndoSpec =
       /** Holdings metadata rows the edit's rebuild dropped, to put back on undo. */
       holdings?: HoldingRow[];
     }
-  | { kind: "transactions_delete"; rows: Transaction[]; holdings?: HoldingRow[] };
+  | { kind: "transactions_delete"; rows: Transaction[]; holdings?: HoldingRow[] }
+  | { kind: "model"; model: ModelPortfolioRow }
+  | { kind: "model_edit"; before: ModelPortfolioRow; after: ModelPortfolioRow }
+  | {
+      kind: "target";
+      target: TargetScope;
+      /** "your plan" or the portfolio's name, as it was. */
+      targetLabel: string;
+      before: string | null;
+      after: string | null;
+      /** Template names as they were, for the change's details. */
+      beforeName: string | null;
+      afterName: string | null;
+    };
 
 /** One field's change, as the user sees it. */
 export interface ChangeField {
@@ -589,9 +614,59 @@ export function describeChange(spec: UndoSpec): ChangeDetail | null {
         action: "delete",
         items: spec.rows.map((r) => ({ label: txnLabel(r), fields: txnValues(r) })),
       };
+    case "model":
+      return {
+        action: "add",
+        items: [{ label: `Template: ${spec.model.name}`, fields: modelValues(spec.model) }],
+      };
+    case "model_edit":
+      return {
+        action: "edit",
+        items: [
+          {
+            label: `Template: ${spec.before.name}`,
+            fields: MODEL_FIELDS.map((f) => ({
+              name: f.name,
+              before: f.get(spec.before),
+              after: f.get(spec.after),
+            })).filter((f) => f.before !== f.after),
+          },
+        ],
+      };
+    case "target":
+      return {
+        action: "edit",
+        items: [
+          {
+            label: `Target for ${spec.targetLabel}`,
+            fields: [{ name: "Template", before: spec.beforeName, after: spec.afterName }],
+          },
+        ],
+      };
     default:
       return null;
   }
+}
+
+/** A template's mix in one line, e.g. "Equity (EXAMPLE-FUND-A) 60%, Bonds 40%". */
+export function mixLabel(
+  mix: readonly { label: string; pct: number; ticker?: string | null }[] | null,
+): string {
+  return (mix ?? [])
+    .map((s) => `${s.label}${s.ticker && s.ticker !== s.label ? ` (${s.ticker})` : ""} ${s.pct}%`)
+    .join(", ");
+}
+
+const MODEL_FIELDS: { name: string; get: (m: ModelPortfolioRow) => string | null }[] = [
+  { name: "Name", get: (m) => m.name },
+  { name: "Tagline", get: (m) => m.tagline },
+  { name: "Mix", get: (m) => mixLabel(m.allocation) },
+];
+
+function modelValues(m: ModelPortfolioRow): ChangeField[] {
+  return MODEL_FIELDS.slice(1)
+    .map((f) => ({ name: f.name, before: null, after: f.get(m) }))
+    .filter((f) => f.after);
 }
 
 // ── Undo ────────────────────────────────────────────────────────────────
@@ -607,6 +682,9 @@ const CHANGED_SINCE: Record<UndoSpec["kind"], string> = {
     "Some of those transactions were edited or removed since, so nothing was undone. Edit them in History instead.",
   transactions_delete:
     "Those transactions can't be put back as they were, so nothing was undone. Add them again in History instead.",
+  model: "That template was edited or removed since, so it wasn't undone.",
+  model_edit: "That template was edited or removed since, so it wasn't undone.",
+  target: "That target was changed since, so it wasn't undone.",
 };
 
 /**
@@ -760,6 +838,34 @@ function reverse(spec: UndoSpec): true | string {
         owned,
         CHANGED_SINCE.transactions_delete,
       );
+    }
+    case "model": {
+      const current = getOwnModelRow(spec.model.id);
+      if (!current || !same(current, spec.model)) return CHANGED_SINCE.model;
+      const using = targetsUsing(spec.model.id);
+      if (using.plan || using.bucketIds.length > 0) {
+        return "That template is a target now. Set another target first, then undo this.";
+      }
+      deleteModelPortfolio(spec.model.id);
+      return true;
+    }
+    case "model_edit": {
+      const current = getOwnModelRow(spec.after.id);
+      if (!current || !same(current, spec.after)) return CHANGED_SINCE.model_edit;
+      return restoreModelRow(spec.before) || CHANGED_SINCE.model_edit;
+    }
+    case "target": {
+      if (currentTarget(spec.target) !== spec.after) return CHANGED_SINCE.target;
+      if (spec.before !== null && !getModelPortfolio(spec.before)) {
+        return "The earlier template no longer exists, so the target wasn't put back.";
+      }
+      try {
+        assignTarget(spec.target, spec.before);
+      } catch (e) {
+        if (e instanceof TargetError) return CHANGED_SINCE.target;
+        throw e;
+      }
+      return true;
     }
     default:
       return "This change can't be undone.";

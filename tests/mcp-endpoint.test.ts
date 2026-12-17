@@ -299,6 +299,7 @@ describe.each<Era>(["legacy", "modern"])("MCP endpoint over the %s protocol", (e
       "read_performance",
       "read_plan",
       "read_portfolio",
+      "read_target_models",
       "read_transactions",
     ]);
     for (const t of tools) expect(t.annotations?.readOnlyHint).toBe(true);

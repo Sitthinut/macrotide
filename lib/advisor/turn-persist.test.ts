@@ -27,6 +27,13 @@ describe("turn-persist — extractCards", () => {
     });
   });
 
+  it("captures a template proposal", () => {
+    const payload = { name: "My mix", allocation: [], figures: {} };
+    expect(extractCards(result({ ok: true, targetProposal: payload }))).toEqual({
+      targetProposal: payload,
+    });
+  });
+
   it("captures a holdings import payload (incl. propose_holding's value-only branch)", () => {
     const payload = { rows: [{ ticker: "K-USA-A", estimated: true }], source: null, note: null };
     expect(extractCards(result({ ok: true, holdingsImport: payload }))).toEqual({

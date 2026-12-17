@@ -54,8 +54,9 @@ export interface SymbolComboboxProps {
   pool: TickerSuggestion[];
   onChange: (ticker: string) => void;
   onPick: (s: SymbolPick) => void;
-  /** Flip the price source (Thai fund ⇄ Stock / ETF). */
-  onToggleSource: () => void;
+  /** Flip the price source (Thai fund ⇄ Stock / ETF). Without it the badge only
+   *  shows the type: for a symbol whose price source doesn't apply. */
+  onToggleSource?: () => void;
   openUp?: boolean;
 }
 
@@ -162,17 +163,23 @@ export function SymbolCombobox({
         hasTicker ? (
           <>
             <span className="field-fade" aria-hidden="true" />
-            <button
-              type="button"
-              className="type-badge"
-              data-overridden={Boolean(sourceLocked)}
-              title="Price source — tap to switch (Thai fund ⇄ Stock / ETF)"
-              // Keep the input focused so the dropdown doesn't close on the tap.
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={onToggleSource}
-            >
-              {badgeCode}
-            </button>
+            {onToggleSource ? (
+              <button
+                type="button"
+                className="type-badge"
+                data-overridden={Boolean(sourceLocked)}
+                title="Price source — tap to switch (Thai fund ⇄ Stock / ETF)"
+                // Keep the input focused so the dropdown doesn't close on the tap.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onToggleSource}
+              >
+                {badgeCode}
+              </button>
+            ) : (
+              <span className="type-badge" data-readonly="true" title="Type">
+                {badgeCode}
+              </span>
+            )}
           </>
         ) : undefined
       }

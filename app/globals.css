@@ -942,6 +942,9 @@ textarea.sheet-input {
   border-radius: 5px;
   cursor: pointer;
 }
+.combobox .type-badge[data-readonly="true"] {
+  cursor: default;
+}
 .manual-row .type-badge[data-overridden="true"],
 .combobox .type-badge[data-overridden="true"] {
   color: var(--ink);
@@ -5093,6 +5096,22 @@ button.cur-prefix {
       1.05fr
     );
 }
+/* Template sheet (TemplateSheet): one row per sleeve — Symbol · Label · Weight % ·
+   remove. On a touch screen its fields and remove button grow to a 44px target
+   (the coarse-pointer rule below the container query). */
+.rec-edit.is-sleeve {
+  grid-template-columns: minmax(104px, 1fr) minmax(120px, 1.4fr) 76px 30px;
+}
+/* The remove button fills its cell, below the caption spacer, so it is exactly as
+   tall as the fields beside it on any pointer. */
+.rec-edit.is-sleeve > .rec-field:last-child {
+  align-self: stretch;
+}
+.rec-edit.is-sleeve > .rec-field:last-child .icon-btn {
+  flex: 1 1 auto;
+  width: 100%;
+  height: auto;
+}
 .rec-edit input,
 .rec-edit select {
   background: var(--paper);
@@ -5140,7 +5159,7 @@ button.cur-prefix {
 .rec-edit input[data-estimated]:focus {
   border-color: var(--accent);
 }
-/* When the editor card itself is too narrow to hold the one-line grid (a narrow
+/* When the editor card (or the template sheet's sleeve list) is too narrow to hold the one-line grid (a narrow
    modal, or the History column with the sidebar open), stack to two columns —
    driven by the card's width, not the viewport. */
 @container (max-width: 660px) {
@@ -5149,9 +5168,24 @@ button.cur-prefix {
   .rec-edit.is-flow {
     grid-template-columns: 1fr 1fr;
   }
+  /* A sleeve row keeps its own line on a narrow card: symbol and label share the
+     width, weight and remove stay compact. */
+  .rec-edit.is-sleeve {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 64px 30px;
+  }
   /* Stacked / narrow: no free space to spill into, so let the FX line wrap again. */
   .rec-fx {
     white-space: normal;
+  }
+}
+/* After the container rule so a touch screen keeps its 44px sleeve targets (the
+   remove button stretches to the fields' height). */
+@media (pointer: coarse) {
+  .rec-edit.is-sleeve {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 64px 44px;
+  }
+  .rec-edit.is-sleeve input {
+    min-height: 44px;
   }
 }
 

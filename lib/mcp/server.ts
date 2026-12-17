@@ -27,6 +27,11 @@ import { LEDGER_KINDS } from "@/lib/portfolio/txn-import";
 import { registerEditTools } from "./edit-tools";
 import { MCP_LIMITS } from "./limits";
 import { accessOf } from "./scopes";
+import {
+  registerTargetEditTools,
+  registerTargetReadTool,
+  registerTargetWriteTools,
+} from "./target-tools";
 import { registerWriteTools, resolvePortfolio } from "./write-tools";
 
 /** Who is calling and what they may do, resolved by the MCP route's auth gate. */
@@ -52,6 +57,7 @@ export const MCP_INSTRUCTIONS = [
   "macrotide holds this user's investment portfolios (Thai mutual funds, ETFs, stocks), their written investing plan and their journal.",
   "Amounts are in Thai baht unless a field names another currency. Dates are ISO (YYYY-MM-DD).",
   "Start with read_portfolio and no arguments: it returns the whole book plus a per-portfolio breakdown. Pass `portfolio` (a name such as 'Tax') to focus one.",
+  "A target is the template (model portfolio) drift is measured against: the plan's target for the whole book, or a portfolio's own. read_target_models lists them.",
   "Figures are computed from the user's own ledger. Quote them; never estimate a number a tool did not return.",
   "Every tool takes detail='summary' (the default, compact text) or detail='full' (every field and id, as structured data).",
   "Lists say how many items exist and return a `cursor` for the next page.",
@@ -60,13 +66,13 @@ export const MCP_INSTRUCTIONS = [
 const READ_ONLY_NOTE = "This connection can read only; it cannot change anything.";
 
 const WRITE_NOTE = [
-  "This connection can also add journal entries (add_journal_entry), add lines to the plan (add_to_plan) and record ledger events (record_transactions).",
+  "This connection can also add journal entries (add_journal_entry), add lines to the plan (add_to_plan), record ledger events (record_transactions) and create the user's own target templates (create_target_model).",
   "Changes apply immediately. Each is recorded, and the user can undo it in Account → Connected apps.",
   "Write only what the user asked for or stated; read first so nothing is recorded twice.",
 ].join("\n");
 
 const EDIT_NOTE = [
-  "It can also edit and delete existing data by id: edit_transactions and delete_transactions (ids from read_transactions), edit_journal_entry and delete_journal_entries (ids from read_journal), edit_plan and remove_from_plan (text as read_plan shows it).",
+  "It can also edit and delete existing data by id: edit_transactions and delete_transactions (ids from read_transactions), edit_journal_entry and delete_journal_entries (ids from read_journal), edit_plan and remove_from_plan (text as read_plan shows it), and set targets: edit_target_model and set_target (ids from read_target_models).",
   `Edit or delete only what the user asked to change. Deletes name specific rows, at most ${MCP_LIMITS.maxDeleteRowsPerCall} per call; there is no delete-all.`,
   `Each app may make ${MCP_LIMITS.changesPerHour} changes an hour and ${MCP_LIMITS.changesPerDay} a day, and delete ${MCP_LIMITS.deletedRowsPerDay} rows and edit ${MCP_LIMITS.editedRowsPerDay} rows a day; a refusal says when the limit frees up.`,
 ].join("\n");
@@ -423,6 +429,13 @@ export function buildMcpServer(principal: McpPrincipal, ctx: DbContext): McpServ
   );
 
   registerReadTransactions(server, inCtx, access === "edit");
+  registerTargetReadTool(
+    server,
+    inCtx,
+    (output, detail, summary, next) =>
+      render(output, detail, summary, next, "Use detail='summary'."),
+    errorResult,
+  );
 
   const writeCtx = {
     userId: principal.userId,
@@ -430,8 +443,14 @@ export function buildMcpServer(principal: McpPrincipal, ctx: DbContext): McpServ
     clientLabel: principal.clientLabel,
     inCtx,
   };
-  if (access !== "read") registerWriteTools(server, writeCtx);
-  if (access === "edit") registerEditTools(server, writeCtx);
+  if (access !== "read") {
+    registerWriteTools(server, writeCtx);
+    registerTargetWriteTools(server, writeCtx);
+  }
+  if (access === "edit") {
+    registerEditTools(server, writeCtx);
+    registerTargetEditTools(server, writeCtx);
+  }
 
   return server;
 }
