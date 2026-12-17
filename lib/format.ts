@@ -50,6 +50,12 @@ export function fmtTokens(n: number): string {
  * date part as UTC so a bare date never shifts a day in negative-offset
  * timezones. Returns the input back if it isn't ISO-shaped.
  */
+/** The device's own day (YYYY-MM-DD): a client "today", never the UTC day. */
+export function localToday(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 export function fmtDate(iso: string): string {
   const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
   if (!y || !m || !d) return iso;

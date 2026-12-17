@@ -36,17 +36,26 @@ export async function POST(req: Request) {
       ter: num(body.ter),
       quoteSource: str(body.quoteSource),
       source: str(body.source),
+      fundProjId: str(body.fundProjId),
     });
 
     if (!result.ok) {
       const status =
-        result.error === "invalid"
+        result.error === "invalid" || result.error === "fund_choice"
           ? 400
           : result.error === "no_bucket" || result.error === "synced_duplicate"
             ? 409
             : 404;
-      return NextResponse.json({ error: result.error, broker: result.broker }, { status });
+      return NextResponse.json(
+        { error: result.error, broker: result.broker, message: result.message },
+        { status },
+      );
     }
-    return NextResponse.json(result.holding, { status: 201 });
+    // The holding, plus the fund a code more than one fund has used is linked to.
+    const linkedTo = result.linkedTo ?? [];
+    return NextResponse.json(
+      { ...result.holding, ...(linkedTo.length > 0 ? { linkedTo } : {}) },
+      { status: 201 },
+    );
   });
 }

@@ -14,6 +14,7 @@ import {
   upsertBrokerConnection,
 } from "@/lib/db/queries/broker-connections";
 import { listBuckets } from "@/lib/db/queries/buckets";
+import { type FundLink, withFundLinks } from "@/lib/db/queries/fund-links";
 import { canonicalTickerMap, catalogQuoteSource } from "@/lib/db/queries/funds";
 import {
   insertTransactionsDeduped,
@@ -172,6 +173,8 @@ interface AccountResult {
   skipped: number;
   /** Rows given under a renamed fund's current code, saved under its held code. */
   recordedUnder?: RecordedUnder[];
+  /** The fund each new order's code is linked to, when more than one fund has used it. */
+  linkedTo?: FundLink[];
 }
 
 /** Route + insert per broker account. Runs inside a DB context and transaction. */
@@ -233,7 +236,18 @@ function commit(
       toInsertRows(groupRows, bucketId, sourceLabel, catalogSources, canon, importBatchId),
       (r) => isCashKind(r.kind) || r.quoteSource === "cash",
     );
-    const { inserted, skipped } = insertTransactionsDeduped(insertRows);
+    const {
+      result: { inserted, skipped },
+      linkedTo: links,
+    } = withFundLinks(
+      bucketId,
+      insertRows.filter((r) => r.quoteSource !== "cash"),
+      undefined,
+      () => insertTransactionsDeduped(insertRows),
+    );
+    // A re-sync that adds nothing under a code has nothing new to report for it.
+    const added = new Set(inserted.map((t) => tickerKey(t.ticker)));
+    const linkedTo = links.filter((l) => added.has(tickerKey(l.ticker)));
     totalInserted += inserted.length;
     totalSkipped += skipped;
     results.push({
@@ -242,6 +256,7 @@ function commit(
       inserted: inserted.length,
       skipped,
       ...(recordedUnder.length > 0 ? { recordedUnder } : {}),
+      ...(linkedTo.length > 0 ? { linkedTo } : {}),
     });
 
     if (account) {

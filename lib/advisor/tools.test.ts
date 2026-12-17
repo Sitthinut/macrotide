@@ -496,6 +496,39 @@ describe("advisor tools — propose_holding", () => {
     expect(result.count).toBe(0);
   });
 
+  it("names the fund a holding under a reused code will be linked to", async () => {
+    const out = (await withFresh(async () => {
+      createBucket(BUCKET);
+      upsertFund({
+        projId: "P-CLOSED",
+        abbrName: "EXAMPLE-REUSED",
+        englishName: "Example Closed Fund",
+        status: "inactive",
+        initDate: "2020-01-01",
+        cancelDate: "2024-09-30",
+      });
+      upsertFund({
+        projId: "P-LIVE",
+        abbrName: "EXAMPLE-REUSED",
+        englishName: "Example Live Fund",
+        initDate: "2024-11-01",
+      });
+      upsertShareClasses([{ projId: "P-LIVE", className: "main", ticker: "EXAMPLE-REUSED" }]);
+      const tools = createAdvisorTools({ userId: null });
+      return run(tools.propose_holding, {
+        ticker: "EXAMPLE-REUSED",
+        englishName: "Example",
+        units: 10,
+        quoteSource: "thai_mutual_fund",
+        bucketId: BUCKET.id,
+        rationale: "Read from the statement.",
+      });
+    })) as { message: string };
+    expect(out.message).toContain(
+      "EXAMPLE-REUSED is a code more than one fund has used: this links to Example Live Fund (Open since Nov 1, 2024).",
+    );
+  });
+
   it("defaults quoteSource to market and nulls absent optional fields", async () => {
     const out = (await withFresh(async () => {
       const tools = createAdvisorTools({ userId: null });

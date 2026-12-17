@@ -7,6 +7,7 @@ import {
   type ProjectionEvent,
   projectPositions,
 } from "@/lib/portfolio/project-positions";
+import { UNIT_ADDING_KINDS } from "@/lib/portfolio/reused-code";
 import { isAnchorKind } from "@/lib/portfolio/txn-import";
 import { getDb } from "../context";
 import { earmarks, holdings, transactions } from "../schema";
@@ -156,7 +157,7 @@ function withFoldedPosition(row: HoldingRow): Holding {
   return { ...row, units: p?.units ?? 0, avgCost: p?.avgCost ?? null };
 }
 
-const ADDS_UNITS = new Set(["buy", "reinvest", "opening", "snapshot"]);
+const ADDS_UNITS = UNIT_ADDING_KINDS;
 const UNIT_EPSILON = 1e-9;
 
 /** A catalog symbol as the anchor fields a holdings row stores. */
@@ -240,8 +241,16 @@ const navOverride = (r: Transaction, fund: CatalogSymbol) =>
  * they're folded on read (listHoldings/getHolding). This keeps one row per held
  * ticker: create a row when a ticker is first held, drop it when it's no longer
  * held, preserve metadata across rebuilds. Idempotent and deterministic.
+ *
+ * `bindTo` holds the operator's pick of fund for a shared code (by {@link tickerKey}).
+ * It decides only where the trade dates would: a holding not bound yet, or one sold
+ * out and bought again. A holding already bound keeps its fund, and one bought again
+ * after its fund closed never goes back to that fund by a pick.
  */
-export function rebuildHoldingsForBucket(bucketId: string): void {
+export function rebuildHoldingsForBucket(
+  bucketId: string,
+  bindTo?: ReadonlyMap<string, CatalogSymbol>,
+): void {
   const db = getDb();
   const ledger = db.select().from(transactions).where(eq(transactions.bucketId, bucketId)).all();
 
@@ -274,7 +283,7 @@ export function rebuildHoldingsForBucket(bucketId: string): void {
     }
   }
   // Decided before the fold: it says which fund's NAV turns baht into units.
-  const closedFunds = new Map<string, CatalogSymbol>();
+  const chosenFunds = new Map<string, CatalogSymbol>();
   const reused = new Set<string>();
   const navOverrides = new Map<string, string>();
   for (const k of sharedCodes([...rowsByCode.keys()])) {
@@ -284,11 +293,12 @@ export function rebuildHoldingsForBucket(bucketId: string): void {
       if (!endedBeforeReuse(rows, boundTo)) continue;
       reused.add(k);
     }
-    const closed = closedFundBehind(rows);
-    if (closed) closedFunds.set(k, closed);
+    const pick = bindTo?.get(k);
+    const chosen = (pick?.projId === boundTo ? null : pick) ?? closedFundBehind(rows);
+    if (chosen) chosenFunds.set(k, chosen);
     // A live fund the class refresh hasn't listed yet prices under its own anchor key,
     // not the code's (still the closed fund's prices).
-    const fund = closed ?? resolveFundToBind(rows[0].ticker);
+    const fund = chosen ?? resolveFundToBind(rows[0].ticker);
     if (fund) for (const [key, nav] of navOverride(rows[0], fund)) navOverrides.set(key, nav);
     else if (boundTo) navOverrides.set(navTickerKey(bucketId, k), rows[0].ticker);
   }
@@ -310,7 +320,7 @@ export function rebuildHoldingsForBucket(bucketId: string): void {
       const sc =
         p.quoteSource === "cash"
           ? null
-          : (closedFunds.get(tickerKey(p.ticker)) ?? resolveFundToBind(p.ticker));
+          : (chosenFunds.get(tickerKey(p.ticker)) ?? resolveFundToBind(p.ticker));
       // US (`market`) holdings anchor on the rename-persistent FIGI from the US
       // catalog (null until the symbol is FIGI-enriched, then the bare ticker
       // anchors — like a Thai class with no ISIN).
@@ -384,8 +394,11 @@ export function rebuildHoldingsForBucket(bucketId: string): void {
 }
 
 /** Rebuild several buckets (e.g. after a multi-bucket import). */
-export function rebuildHoldingsForBuckets(bucketIds: Iterable<string>): void {
-  for (const id of new Set(bucketIds)) rebuildHoldingsForBucket(id);
+export function rebuildHoldingsForBuckets(
+  bucketIds: Iterable<string>,
+  bindTo?: ReadonlyMap<string, CatalogSymbol>,
+): void {
+  for (const id of new Set(bucketIds)) rebuildHoldingsForBucket(id, bindTo);
 }
 
 // ─── Holdings write paths, routed through the ledger (ADR 0004) ───────────────
@@ -411,6 +424,8 @@ export interface CreateHoldingInput {
   assetClass?: string | null;
   region?: string | null;
   ter?: number | null;
+  /** The operator's pick of fund for a shared code (see {@link rebuildHoldingsForBucket}). */
+  bindTo?: CatalogSymbol | null;
 }
 
 /** Patch for {@link editHoldingViaLedger} — any subset of position/identity/metadata. */
@@ -478,7 +493,10 @@ export function createHoldingViaLedger(input: CreateHoldingInput): Holding | und
         importBatchId: "add-holding",
       })
       .run();
-    rebuildHoldingsForBucket(input.bucketId);
+    rebuildHoldingsForBucket(
+      input.bucketId,
+      input.bindTo ? new Map([[tickerKey(ticker), input.bindTo]]) : undefined,
+    );
 
     const meta = pickMetadata(input as unknown as Record<string, unknown>);
     const row = db

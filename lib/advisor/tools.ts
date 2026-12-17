@@ -10,7 +10,8 @@
 // automatically per-user scoped (ownedBy/ownerId) — never bypass it.
 import { tool } from "ai";
 import { z } from "zod";
-import { type Bucket, listBuckets } from "../db/queries/buckets";
+import { type Bucket, getBucket, listBuckets } from "../db/queries/buckets";
+import { codeFunds } from "../db/queries/fund-links";
 import {
   canonicalTicker,
   findFundOptions,
@@ -51,6 +52,7 @@ import { computeLookThrough } from "../portfolio/look-through";
 import { isMixComplete, mixTotal } from "../portfolio/model-figures";
 import type { ExtractedRow } from "../portfolio/ocr";
 import { parsePlan } from "../portfolio/plan-parser";
+import { fundStatusLabel, previewLink } from "../portfolio/reused-code";
 import { computeTransactionAnalytics } from "../portfolio/transaction-analytics";
 import type { Holding as AdapterHolding, ModelPortfolio } from "../static/types";
 import {
@@ -1004,12 +1006,21 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
           source: input.source?.trim() ?? null,
           rationale: input.rationale,
         };
+        // A code more than one fund has used: say which fund a holding of it today
+        // links to (the card shows the same line, with a way to pick the other).
+        const bucketId = holding.bucketId && getBucket(holding.bucketId) ? holding.bucketId : null;
+        const [shared] = codeFunds(bucketId, [holding.ticker]);
+        // Dated as the accept path dates the opening it writes.
+        const link = shared ? previewLink(shared, [new Date().toISOString().slice(0, 10)]) : null;
+        const linkNote = link
+          ? ` ${holding.ticker} is a code more than one fund has used: this links to ${link.fund.name} (${fundStatusLabel(link.fund)}).`
+          : "";
         return {
           ok: true as const,
           holding,
           message: `Drafted ${holding.ticker}${
             Number.isFinite(holding.units) ? ` (${holding.units} units)` : ""
-          } — confirm on the card to add it to your portfolio.`,
+          } — confirm on the card to add it to your portfolio.${linkNote}`,
         };
       }
 

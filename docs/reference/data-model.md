@@ -141,9 +141,19 @@ fund.
 A holding **first recorded after the handover** is anchored by its trade dates
 (`closedFundBehind` in `lib/db/queries/project-holdings.ts`, run by every ledger
 write). It goes to a closed fund only when, for every trade behind the units held
-now, that is the one fund under the code that can have been held that day. A fund's
-days run from 14 days before its start (`init_date` or `regis_date`, the earlier) for
-the offering period, to its `cancel_date`. Trades from before the position was last
+now, that is the one fund under the code that can have been held that day
+(`datedClosedFund` in `lib/portfolio/reused-code.ts`, the rule the Record sheet's
+preview uses too). A fund's days run from 14 days before its start (`init_date` or
+`regis_date`, the earlier) for the offering period, up to and including its
+`cancel_date`, the day of its last NAV, so a Balance from its final statement is the
+closed fund's. A live fund that took over a recycled
+code often carries the closed fund's `init_date` and only its own, later `regis_date`
+(its NAV starts there, not at the inherited date), so a live fund whose start is no
+later than a closed fund's under the same code starts from the later of the two
+(`listFundsUnderCode` in `lib/db/queries/funds.ts`). This matches the NAV cut-off
+above, which keeps the cancel date's NAV with the closed fund and drops only later
+rows; an inherited inception gives no cut-off, so the cancel date alone splits the
+history. Trades from before the position was last
 sold out, or before its latest Balance, don't count, and a Balance counts by the date
 it is recorded for. When a date is missing, or two funds fit, the holding goes to the
 code's current owner (`resolveFundToBind` in `lib/db/queries/funds.ts`). That is the
@@ -154,6 +164,22 @@ under the fund's own anchor-scoped ticker, since the code's cached NAV is still 
 closed fund's. Once the refresh lists the live fund, the holding resolves to its new
 class under the code. A live fund sold only as named classes can't be held under its
 parent code, so the code stays with the closed fund's class.
+
+The operator can pick the fund instead (`fundProjId` on a transaction row, or on an
+Advisor holding proposal). The pick goes to the rebuild as a bind hint and decides
+only where the dates would: a holding not bound yet, or one sold out and bought
+again, and a holding bought again after its fund closed never goes back to that fund
+by a pick. It must be a fund that has used the code and can be held under it, one per
+code per write, with a price on the date of every row whose units come from its baht
+figure (one given no units); anything else is refused before writing (`fundChoices`
+in `lib/db/queries/fund-links.ts`). A pick of another fund than the one the portfolio
+holds the code as is refused unless the write sells that holding out first; the
+write is undone (`withFundLinks`). A pick on a row moved to a renamed fund's ledger
+code is dropped. The Record sheet offers only the funds that can have been held on
+the rows' dates, and waits for the lookup before it saves. Every write path reports the fund a shared code is
+linked to and why (`linkedTo`: by the holding it joined, the pick, or the dates).
+A portfolio holds one fund per code, so trades dated in the other fund's time are
+counted with the fund it holds; the Record sheet says so before saving.
 
 The anchor is chosen once: correcting a trade's date later doesn't move it, so a
 holding on the wrong fund has to be deleted and recorded again. The exception is a

@@ -11,6 +11,12 @@
 // caller's own rows), and reject anything that doesn't belong to them. Never
 // insert against a bucketId we haven't confirmed the user owns.
 import { getBucket, listBuckets } from "@/lib/db/queries/buckets";
+import {
+  FundChoiceError,
+  type FundLink,
+  fundChoices,
+  withFundLinks,
+} from "@/lib/db/queries/fund-links";
 import type { Holding } from "@/lib/db/queries/holdings";
 import { createHoldingViaLedger, syncedBrokerForTicker } from "@/lib/db/queries/project-holdings";
 import { QUOTE_SOURCES, type QuoteSource } from "@/lib/market/sources";
@@ -33,12 +39,15 @@ export interface HoldingProposalInput {
   ter?: number | null;
   quoteSource?: string | null;
   source?: string | null;
+  /** The fund to link to when more than one fund has used the code (its proj_id). */
+  fundProjId?: string | null;
 }
 
 export type HoldingProposalError =
   | "no_bucket" // user has no buckets at all — nothing to attach to
   | "bucket_not_found" // bucketId given but not owned by / known to the user
   | "synced_duplicate" // a broker connection already syncs this ticker into the bucket
+  | "fund_choice" // the picked fund can't be recorded under this code (see `message`)
   | "invalid"; // payload failed validation
 
 export interface HoldingProposalResult {
@@ -47,6 +56,10 @@ export interface HoldingProposalResult {
   error?: HoldingProposalError;
   /** Broker label when `error === "synced_duplicate"`. */
   broker?: string;
+  /** Why, when `error === "fund_choice"`. */
+  message?: string;
+  /** The fund a code more than one fund has used is linked to (empty otherwise). */
+  linkedTo?: FundLink[];
 }
 
 function normalizeQuoteSource(value: string | null | undefined): QuoteSource {
@@ -91,21 +104,36 @@ export function applyHoldingProposal(input: HoldingProposalInput): HoldingPropos
   const ter = input.ter != null && Number.isFinite(Number(input.ter)) ? Number(input.ter) : null;
 
   // Routes through the ledger: writes an `opening` anchor, then the holding is
-  // the projection of it (ADR 0004).
-  const holding = createHoldingViaLedger({
-    bucketId,
-    ticker,
-    englishName: input.englishName.trim() || ticker,
-    thaiName: input.thaiName?.trim() || null,
-    category: input.category?.trim() || null,
-    assetClass: input.assetClass?.trim() || null,
-    region: input.region?.trim() || null,
-    units,
-    avgCost,
-    ter,
-    source: input.source?.trim() || "Advisor (OCR)",
-    quoteSource: normalizeQuoteSource(input.quoteSource),
-  });
-
-  return holding ? { ok: true, holding } : { ok: false, error: "invalid" };
+  // the projection of it (ADR 0004). A pick is refused before the write, or after it
+  // (the holding kept its fund), when the write is undone.
+  const today = new Date().toISOString().slice(0, 10);
+  try {
+    const bindTo = fundChoices(bucketId, [{ ticker, fundProjId: input.fundProjId }]);
+    const { result: holding, linkedTo } = withFundLinks(
+      bucketId,
+      [{ ticker, tradeDate: today, kind: "opening" }],
+      bindTo,
+      () =>
+        createHoldingViaLedger({
+          bucketId,
+          ticker,
+          englishName: input.englishName.trim() || ticker,
+          thaiName: input.thaiName?.trim() || null,
+          category: input.category?.trim() || null,
+          assetClass: input.assetClass?.trim() || null,
+          region: input.region?.trim() || null,
+          units,
+          avgCost,
+          ter,
+          source: input.source?.trim() || "Advisor (OCR)",
+          quoteSource: normalizeQuoteSource(input.quoteSource),
+          bindTo: bindTo.values().next().value ?? null,
+        }),
+    );
+    return holding ? { ok: true, holding, linkedTo } : { ok: false, error: "invalid" };
+  } catch (e) {
+    if (e instanceof FundChoiceError)
+      return { ok: false, error: "fund_choice", message: e.message };
+    throw e;
+  }
 }

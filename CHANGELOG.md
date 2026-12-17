@@ -15,6 +15,24 @@ cut: this section is sliced into a dated/versioned heading and a fresh
 
 ### Added
 
+- **Past history under a reused fund code links to the fund it was in.** When a
+  closed fund's code has been taken by a live fund, an entry dated on or before the
+  closed fund's cancel date (and before the live fund's start) links to the closed fund, and
+  anything later, a current balance, or dates that don't settle it, to the live one.
+  A live fund that inherited the closed fund's start date counts from its own
+  registration. The Record sheet and the Advisor's holding card show a notice for
+  such a code, when the entry's date makes the closed fund possible, that says which
+  fund it goes to and why, with a small choice
+  between the closed fund (until its close date) and the live one (since its start),
+  offering only a fund that can have been held on the entry's date;
+  a live fund held only under class codes offers those codes. Saving from the Record sheet, the Advisor, MCP
+  `record_transactions` or a broker sync reports the fund each shared code was linked
+  to, and History says where the Record sheet's entries went. Holdings already
+  recorded keep their fund. Known limit: a portfolio holds one
+  fund per code, so closed-fund history and live-fund trades in the same portfolio
+  are counted together under one fund; the Record sheet says so before saving, and
+  keeping them apart means recording them in separate portfolios.
+
 - **A US ETF's fee counts at its real size.** The US catalog stores an expense
   ratio as a fraction (0.0003 for 0.03%), while holdings, the blended fee, the fee
   score and the high-fee checks work in percent, so a US ETF you hold counted as

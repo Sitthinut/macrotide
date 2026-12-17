@@ -16,8 +16,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { Modal } from "@/components/Modal";
+import { FundChoiceField, useCodeFunds } from "@/components/portfolio/FundChoice";
 import { SymbolCombobox } from "@/components/portfolio/SymbolCombobox";
 import { Combobox } from "@/components/ui/Combobox";
+import { MiniTag } from "@/components/ui/MiniTag";
 import { MoneyInput } from "@/components/ui/MoneyInput";
 import { QtyInput, qtyDefaultMode } from "@/components/ui/QtyInput";
 import { fxCurrency, useFxEntry } from "@/components/ui/useFxEntry";
@@ -36,12 +38,14 @@ import { invalidate, useResource } from "@/lib/fetchers/swr";
 import { fmtDate, fmtTHBClean } from "@/lib/format";
 import { readExifCapture } from "@/lib/image-exif";
 import { normalizeImage } from "@/lib/image-normalize";
-import { isQuoteSource, type QuoteSource } from "@/lib/market/sources";
+import { isQuoteSource, type QuoteSource, tickerKey } from "@/lib/market/sources";
 import { looksLikeBrokerExport, parseBrokerExport } from "@/lib/portfolio/broker-import";
 import { type HeldLedgerCode, savedTicker } from "@/lib/portfolio/ledger-ticker";
 import type { LedgerTxn, TxnKind } from "@/lib/portfolio/lots";
 import type { NativeInputs } from "@/lib/portfolio/native-inputs";
 import type { ExtractedTxnRow, ImportDocType } from "@/lib/portfolio/ocr";
+import type { FundLink } from "@/lib/portfolio/record-transactions";
+import { type FundChoice, fundChoice, UNIT_ADDING_KINDS } from "@/lib/portfolio/reused-code";
 import { type CashNudge, previewBalanceChange } from "@/lib/portfolio/settlement-cash";
 import { TXN_KIND_HELP, TXN_KIND_LABEL, typeSelectOptions } from "@/lib/portfolio/txn-display";
 import {
@@ -328,6 +332,9 @@ export interface RecordSheetProps {
   /** Funded-from-cash nudges the save produced (#232) — the parent surfaces them
    * (the sheet has already closed by then). */
   onCashNudges?: (bucketId: string, nudges: CashNudge[]) => void;
+  /** The fund each code more than one fund has used was saved to — the parent says so
+   * where the operator lands. */
+  onFundLinks?: (links: FundLink[]) => void;
   defaultBucketId?: string | null;
   /** "opening" when entered from Holdings "Add"; "buy" from a Record action. */
   defaultKind?: RowKind;
@@ -349,6 +356,7 @@ export function RecordSheet({
   onClose,
   onSaved,
   onCashNudges,
+  onFundLinks,
   defaultBucketId,
   defaultKind = "opening",
   defaultMode = "investment",
@@ -391,6 +399,9 @@ export function RecordSheet({
   const [mode, setMode] = useState<"investment" | "cash">(defaultMode);
   const [rows, setRows] = useState<Row[]>([]);
   const [editing, setEditing] = useState<number | null>(null);
+  // The fund picked for a code more than one fund has used, by tickerKey. One per
+  // code: a portfolio holds one fund per code, so every row of it follows the pick.
+  const [fundPicks, setFundPicks] = useState<Record<string, string>>({});
   const [pasteText, setPasteText] = useState("");
   const [imgBusy, setImgBusy] = useState(false);
   // Set when an imported screenshot's type (snapshot vs history) was a
@@ -431,6 +442,7 @@ export function RecordSheet({
     if (seeded.length) {
       seededRef.current = true;
       setRows(seeded);
+      setFundPicks({});
     }
   }, [open, holdingsSeed, txnSeed]);
 
@@ -458,6 +470,7 @@ export function RecordSheet({
           : blankRow(defaultKind === "opening" ? "opening" : "buy");
     setRows([r]);
     setEditing(r.id);
+    setFundPicks({});
     setPasteText("");
     setError(null);
     setMode(defaultMode);
@@ -803,6 +816,49 @@ export function RecordSheet({
     }).ok;
   const readyRows = rows.filter(valid);
 
+  // Which fund each row under a shared code will link to, decided per code over all
+  // of its rows (as the save will), and the notice that shows and changes it.
+  const fundRows = useMemo(
+    () => rows.filter((r) => !isCashKind(r.kind) && r.ticker.trim()),
+    [rows],
+  );
+  const { codes, pending: fundsPending } = useCodeFunds(
+    bucketId,
+    fundRows.map((r) => r.ticker),
+  );
+  const fundLinks = useMemo(() => {
+    const out = new Map<string, FundChoice>();
+    for (const [key, code] of codes) {
+      const mine = fundRows.filter((r) => tickerKey(r.ticker) === key);
+      const dates = mine.filter((r) => UNIT_ADDING_KINDS.has(r.kind)).map((r) => r.tradeDate);
+      const choice = fundChoice(
+        code,
+        dates,
+        fundPicks[key],
+        mine.map((r) => r.tradeDate),
+      );
+      if (choice) out.set(key, choice);
+    }
+    return out;
+  }, [codes, fundRows, fundPicks]);
+  // A pick stops applying once the dates leave only the live fund possible, or leave
+  // the picked fund out; drop it, so a later date starts from the date rule again.
+  useEffect(() => {
+    const stale = Object.keys(fundPicks).filter((k) => {
+      const c = fundLinks.get(k);
+      return !!c && (!c.shown || !c.options.some((o) => o.projId === fundPicks[k]));
+    });
+    if (stale.length === 0) return;
+    setFundPicks((prev) => {
+      const next = { ...prev };
+      for (const k of stale) delete next[k];
+      return next;
+    });
+  }, [fundLinks, fundPicks]);
+  const pickFund = (row: Row, projId: string) =>
+    setFundPicks((prev) => ({ ...prev, [tickerKey(row.ticker)]: projId }));
+  const pickClass = (row: Row, ticker: string) => patch(row.id, { ticker, englishName: undefined });
+
   const submit = async () => {
     if (!bucketId) {
       setError("Pick a portfolio first.");
@@ -825,6 +881,16 @@ export function RecordSheet({
       setError(
         `Add the ${fxCurrency(missingFx)}→฿ FX rate for ${missingFx.ticker.trim() || "the non-THB row"} so its cost basis stores in baht.`,
       );
+      return;
+    }
+    // Live fund chosen for a code it is held under only by class: the bare code would
+    // save to the closed fund, so ask for the class instead.
+    const needsClass = readyRows.find((r) => {
+      const c = isCashKind(r.kind) ? undefined : fundLinks.get(tickerKey(r.ticker));
+      return !!c && c.selected !== c.preview.fund.projId;
+    });
+    if (needsClass) {
+      setError(`Choose a class for ${needsClass.ticker.trim()} to save it to the live fund.`);
       return;
     }
     setSubmitting(true);
@@ -964,13 +1030,39 @@ export function RecordSheet({
       const res = await fetch("/api/transactions", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ bucketId, transactions }),
+        body: JSON.stringify({
+          bucketId,
+          // The fund picked for a shared code rides on each of its rows.
+          transactions: transactions.map((t, i) => {
+            // Picks are kept under the code the row shows, not its saved ledger code.
+            const key = tickerKey(readyRows[i].ticker);
+            const pick = fundPicks[key];
+            return pick && fundLinks.get(key)?.preview.by === "choice"
+              ? { ...t, fundProjId: pick }
+              : t;
+          }),
+        }),
       });
       // Facts-only ledger (ADR 0004): a value-only Balance always saves — even with no
       // NAV on its date yet — storing the ฿ value as the fact; its units derive at the
       // fold when that date's NAV lands. So there's no "couldn't price it" reject here.
-      if (!res.ok) throw new Error(String(res.status));
-      const body = (await res.json()) as { count: number; cashNudges?: CashNudge[] };
+      if (!res.ok) {
+        // A pick of fund the server can't record says why in plain words.
+        const refusal = (await res.json().catch(() => null)) as {
+          error?: string;
+          message?: string;
+        } | null;
+        if (refusal?.error === "fund_choice" && refusal.message) {
+          setError(refusal.message);
+          return;
+        }
+        throw new Error(String(res.status));
+      }
+      const body = (await res.json()) as {
+        count: number;
+        cashNudges?: CashNudge[];
+        linkedTo?: FundLink[];
+      };
       // Save the cash Purpose for any Set-balance row that set one — only when Reserved
       // or a label is given, so a plain Set balance never clobbers an existing designation.
       for (const r of readyRows) {
@@ -997,6 +1089,7 @@ export function RecordSheet({
       // Funded-from-cash nudges (#232) outlive the sheet — the parent shows them
       // where the user lands after saving.
       if (body.cashNudges?.length) onCashNudges?.(bucketId, body.cashNudges);
+      onFundLinks?.(body.linkedTo ?? []);
       onSaved?.(body.count);
       reset();
       onClose();
@@ -1209,6 +1302,9 @@ export function RecordSheet({
                   cashAccounts={cashAccounts}
                   purposeOptions={purposeLabels}
                   bucketLedger={bucketLedger}
+                  fundChoice={isCashKind(r.kind) ? undefined : fundLinks.get(tickerKey(r.ticker))}
+                  onPickFund={(projId) => pickFund(r, projId)}
+                  onPickClass={(ticker) => pickClass(r, ticker)}
                   onChange={(p) => patch(r.id, p)}
                   onDone={() => setEditing(null)}
                   onRemove={() => removeRow(r.id)}
@@ -1217,6 +1313,11 @@ export function RecordSheet({
                 <DraftRow
                   key={r.id}
                   row={r}
+                  closedFund={
+                    !isCashKind(r.kind) &&
+                    !!fundLinks.get(tickerKey(r.ticker))?.shown &&
+                    !!fundLinks.get(tickerKey(r.ticker))?.preview.fund.closed
+                  }
                   onEdit={() => setEditing(r.id)}
                   onRemove={() => removeRow(r.id)}
                 />
@@ -1253,7 +1354,8 @@ export function RecordSheet({
           type="button"
           className="btn primary"
           onClick={submit}
-          disabled={submitting || readyRows.length === 0 || !bucketId}
+          // Waits for the shared-code lookup, so a quick Save can't skip its notice.
+          disabled={submitting || fundsPending || readyRows.length === 0 || !bucketId}
         >
           {submitting ? "Saving…" : `Save ${readyRows.length || ""}`.trim()}{" "}
           <Icon name="check" size={13} />
@@ -1266,10 +1368,13 @@ export function RecordSheet({
 // Collapsed draft row — the native holdings-row grammar.
 function DraftRow({
   row,
+  closedFund,
   onEdit,
   onRemove,
 }: {
   row: Row;
+  /** The row's code is shared, and the row links to the closed fund. */
+  closedFund?: boolean;
   onEdit: () => void;
   onRemove: () => void;
 }) {
@@ -1341,8 +1446,13 @@ function DraftRow({
           {ABBR[row.kind]}
         </span>
         <span style={{ minWidth: 0 }}>
-          <span className="name" style={{ display: "block" }}>
-            {name || "New row"}
+          <span className="name" style={{ display: "flex", alignItems: "center", gap: 5 }}>
+            <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
+              {name || "New row"}
+            </span>
+            {closedFund ? (
+              <MiniTag label="Closed" color="var(--muted)" bg="var(--card-soft)" />
+            ) : null}
           </span>
           <span className="sub" style={{ display: "block" }}>
             {/* No symbol yet → unfilled, regardless of a Balance's default date. */}
@@ -1376,6 +1486,9 @@ function RowEditor({
   cashAccounts,
   purposeOptions,
   bucketLedger,
+  fundChoice: choice,
+  onPickFund,
+  onPickClass,
   onChange,
   onDone,
   onRemove,
@@ -1384,6 +1497,10 @@ function RowEditor({
   tickers: TickerSuggestion[];
   cashAccounts: string[];
   purposeOptions: string[];
+  /** Which fund the row links to, when more than one fund has used its code. */
+  fundChoice?: FundChoice;
+  onPickFund: (projId: string) => void;
+  onPickClass: (ticker: string) => void;
   /** The bucket's ledger (fetched while a Set balance is edited) — feeds the
    * sale-proceeds "no money moved" default (#232). */
   bucketLedger?: LedgerTxn[];
@@ -1748,6 +1865,14 @@ function RowEditor({
           </>
         )}
       </div>
+      {choice ? (
+        <FundChoiceField
+          ticker={row.ticker}
+          choice={choice}
+          onPick={onPickFund}
+          onPickClass={onPickClass}
+        />
+      ) : null}
       {/* Purpose (Role + Label) now lives in the main `.rec-edit` grid above — single row
           on desktop, wraps on narrow — instead of a separate block here. */}
       {classifyHint ? (

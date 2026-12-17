@@ -4314,6 +4314,25 @@ button.chip {
   padding: 5px 11px;
   font-size: 12px;
 }
+.rec-segment button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* The notice under a row whose code more than one fund has used (Record sheet,
+   Advisor holding card), holding a compact .rec-segment choice under its text. */
+.fund-choice {
+  margin-top: 10px;
+}
+.fund-choice .rec-segment,
+.fund-choice .sheet-input {
+  margin-top: 8px;
+}
+.fund-choice .rec-segment {
+  flex-wrap: wrap;
+}
+.fund-choice .rec-hint {
+  margin-top: 0;
+}
 /* "+ Add" split button (#149) — the Material 3 split-button structure adapted to our
    accent/ghost tokens: TWO buttons with a small gap (not a shared border). OUTER corners
    use the app's button radius (--r-sm, not a full pill — full pills are reserved for the

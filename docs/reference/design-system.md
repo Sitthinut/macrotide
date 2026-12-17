@@ -231,6 +231,14 @@ change line. Layout is composed inline per usage rather than via dedicated class
 </div>
 ```
 
+### Status tags
+
+A holding's or row's state is a [`MiniTag`](../../components/ui/MiniTag.tsx) beside its name:
+
+- Grey, `color="var(--muted)" bg="var(--card-soft)"`, as with "Estimated", "Closed" and the type tags. Green (`--accent-ink` on `--accent-soft`) is for fund attributes in Explore (ACC, DIV, INDEX, tax).
+- The label is one word in sentence case that names the state ("Closed", "Estimated"); don't repeat what the row already shows, like "fund".
+- Amber is for callouts (`StatusCallout` / `.status-callout`), never a tag: at tag size it fails contrast.
+
 ## Buttons
 
 `.btn` base: `font-family: var(--font-sans); 14px/500; border: 0; border-radius:
@@ -334,6 +342,7 @@ holdings-empty fallback on Portfolio is simpler: `color: var(--muted); font-size
 | KPI grid | `.stat-cards`/`.stat-card`, or `.stats-strip` | Summary metrics |
 | Buttons | `.btn.primary`/`.ghost`/`.sm`, `.icon-btn` | Actions |
 | Chips / tabs | `.filter-chips`+`.chip`, `.method-tabs` | Toggles, method selection |
+| Status tag | `MiniTag` (grey: `--muted` on `--card-soft`) | A holding's or row's state ("Closed", "Estimated") |
 | Modal + forms | `Modal`, `.sheet-input`, `FormRow` | Dialogs, add/edit/import sheets |
 | Delta / change | `.delta.up`/`.down`, `.delta-pill` | Gain/loss indication |
 | Mono numbers | `.num` + tabular-nums | Currency, percentages, dates |

@@ -6,7 +6,13 @@ import "server-only";
 // callers check that the bucket belongs to the user first.
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { canonicalTickerMap, catalogQuoteSource } from "@/lib/db/queries/funds";
+import {
+  FundChoiceError,
+  type FundLink,
+  fundChoices,
+  withFundLinks,
+} from "@/lib/db/queries/fund-links";
+import { type CatalogSymbol, canonicalTickerMap, catalogQuoteSource } from "@/lib/db/queries/funds";
 import { heldLedgerCodes, type LedgerCode } from "@/lib/db/queries/holdings";
 import {
   insertTransactions,
@@ -78,6 +84,9 @@ export const txnInputRateOptional = z
     nativeInputs: nativeInputsSchema.nullish(),
     note: z.string().trim().max(500).optional(),
     source: z.string().trim().max(120).optional(),
+    // The fund to link to when more than one fund has used the code (its proj_id):
+    // overrides the trade-date rule for a holding not bound yet. Never stored on the row.
+    fundProjId: z.string().trim().min(1).max(64).optional(),
   })
   // A cash-moving trade must carry the money fact: a positive ฿ `amount`, OR a unit
   // count (a units-only trade — its amount derives from units × NAV(date) at the fold,
@@ -134,6 +143,9 @@ export const postBody = z.object({
 
 export type TransactionInput = z.infer<typeof txnInput>;
 
+export type { FundLink };
+export { FundChoiceError };
+
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /** A row given under a renamed fund's shown code, recorded under its ledger code. */
@@ -183,20 +195,47 @@ export function routeToLedgerCodes<T extends { ticker: string; quoteSource?: str
 }
 
 /**
+ * The checked picks of fund in rows already routed (see {@link fundChoices}). A pick
+ * on a row moved to a renamed fund's ledger code is dropped: it named a fund under
+ * the code as given, and the row joins the holding that code is held as.
+ */
+export function fundChoicesFor(
+  bucketId: string,
+  routed: LedgerRouting<TransactionInput>,
+): Map<string, CatalogSymbol> {
+  return fundChoices(
+    bucketId,
+    routed.rows
+      .map((r, i) => (routed.moved.has(i) ? { ...r, fundProjId: undefined } : r))
+      .filter((r) => !isCashInput(r)),
+  );
+}
+
+/**
  * Build and insert the ledger rows for `transactions` into `bucketId`, as one
  * import batch. Sends a renamed fund's rows to the code its ledger holds it under,
  * then applies anchor promotion, the catalog's ticker case and quote source, and
  * the kind's sign; stores only the facts given (ADR 0004). A caller that already
- * routed these same rows (to check them first) passes that `routing`.
+ * routed these same rows (to check them first) passes that `routing`, and the
+ * checked picks of fund (`fundChoicesFor`) as `bindTo`. Throws FundChoiceError for a
+ * pick that can't be recorded, before writing anything. Reports the fund each code
+ * more than one fund has used is linked to (`linkedTo`).
  */
 export function recordTransactions(
   bucketId: string,
   given: TransactionInput[],
   routing?: LedgerRouting<TransactionInput>,
-): { inserted: Transaction[]; importBatchId: string; recordedUnder: RecordedUnder[] } {
+  bindTo?: ReadonlyMap<string, CatalogSymbol>,
+): {
+  inserted: Transaction[];
+  importBatchId: string;
+  recordedUnder: RecordedUnder[];
+  linkedTo: FundLink[];
+} {
   // Before anchor promotion, so a Balance re-entered under the fund's new code is a
   // Restatement of the position it already holds, not a second Starting balance.
   const routed = routing ?? routeToLedgerCodes(bucketId, given, isCashInput);
+  const picks = bindTo ?? fundChoicesFor(bucketId, routed);
   const transactions = routed.rows;
   // Auto-promote anchors (ADR 0004): the FIRST anchor for a fund is its
   // Starting balance (opening); any LATER anchor — a quarterly re-paste of
@@ -285,11 +324,13 @@ export function recordTransactions(
       importBatchId,
     };
   });
-  return {
-    inserted: insertTransactions(rows),
-    importBatchId,
-    recordedUnder: routed.recordedUnder,
-  };
+  const { result: inserted, linkedTo } = withFundLinks(
+    bucketId,
+    rows.filter((r) => r.quoteSource !== "cash"),
+    picks,
+    () => insertTransactions(rows, picks),
+  );
+  return { inserted, importBatchId, recordedUnder: routed.recordedUnder, linkedTo };
 }
 
 const CURRENCY_CODES = new Set(Intl.supportedValuesOf("currency"));

@@ -43,6 +43,7 @@ import {
   retiredClassTicker,
   tickerKey,
 } from "../../market/sources";
+import { datedClosedFund, FOREVER, type FundWindow } from "../../portfolio/reused-code";
 import { searchFundIds, searchFundIdsScored } from "../../search/fund-index";
 import { getMarketDb } from "../context";
 import {
@@ -1319,17 +1320,18 @@ export function resolveFundToBind(ticker: string): CatalogSymbol | null {
     : owner;
 }
 
-/** One of the funds that have carried a code, with the days it can have been held. */
-export interface FundUnderCode {
+/** One of the funds that have carried a code, with the days it can have been held
+ * ("" / {@link FOREVER} when the SEC publishes no start or end). */
+export interface FundUnderCode extends FundWindow {
   symbol: CatalogSymbol;
-  /** First and last day ("" / {@link FOREVER} when the SEC publishes none). */
-  from: string;
-  until: string;
-  /** A closed fund with both its dates published: certain enough to bind to. */
-  datedAndClosed: boolean;
+  /** Can be held under the code itself (see {@link listFundsUnderCode}). */
+  holdable: boolean;
+  closed: boolean;
+  /** The SEC cancel date (ISO day), when published. */
+  closedOn: string | null;
+  /** The day it began (ISO day), when the SEC publishes it: see {@link listFundsUnderCode}. */
+  startedOn: string | null;
 }
-
-const FOREVER = "9999-12-31";
 /** A new fund takes subscriptions before its inception, and a fixed-term fund's
  * successor sells while the old term is still running. */
 const OFFERING_DAYS = 14;
@@ -1419,13 +1421,27 @@ export function listFundsUnderCode(ticker: string): FundUnderCode[] {
     .all())
     classNames.set(c.projId, [...(classNames.get(c.projId) ?? []), c.className]);
   const day = (d: string | null) => (d && /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 10) : null);
+  const startOf = (f: (typeof funds)[number]) =>
+    [f.initDate, f.regisDate].map(day).filter(Boolean).sort()[0] ?? null;
+  const closedStarts = funds
+    .filter((f) => f.status !== "active")
+    .map(startOf)
+    .filter((d): d is string => !!d);
   return funds.map((f) => {
     const cls = classOf.get(f.projId);
     const names = classNames.get(f.projId);
     // A fund sold only as named classes was never held under its parent code, so which
     // class was meant is unknown: it can contest the code but not be bound to.
     const holdable = !!cls || !names || names.includes("main");
-    const [start] = [f.initDate, f.regisDate].map(day).filter(Boolean).sort();
+    // A live fund that took a closed fund's code can carry that fund's inception date
+    // (the SEC copies it to the new registration): it then claims to have begun no
+    // later than the fund it replaced. Its registration is when it really began, and
+    // its own NAV starts there, so that is its start. An older fund that began on its
+    // own before the closed one keeps both dates early and is unchanged.
+    const inherited = f.status === "active" && closedStarts.some((c) => (startOf(f) ?? c) <= c);
+    const start = inherited
+      ? ([f.initDate, f.regisDate].map(day).filter(Boolean).sort().at(-1) ?? null)
+      : startOf(f);
     const end = f.status === "active" ? null : day(f.cancelDate);
     return {
       symbol: {
@@ -1439,17 +1455,17 @@ export function listFundsUnderCode(ticker: string): FundUnderCode[] {
         : "",
       until: end ?? FOREVER,
       datedAndClosed: holdable && !!start && !!end,
+      holdable,
+      closed: f.status !== "active",
+      closedOn: f.status === "active" ? null : day(f.cancelDate),
+      startedOn: start,
     };
   });
 }
 
-/**
- * The closed fund a trade dated `date` was in: the only one under the code that can
- * have been held that day. Null when that is a live fund, or the dates don't settle it.
- */
+/** The closed fund a trade dated `date` was in ({@link datedClosedFund}), as an anchor. */
 export function closedFundOnDate(funds: FundUnderCode[], date: string): CatalogSymbol | null {
-  const possible = funds.filter((f) => f.from <= date && date <= f.until);
-  return possible.length === 1 && possible[0].datedAndClosed ? possible[0].symbol : null;
+  return datedClosedFund(funds, date)?.symbol ?? null;
 }
 
 /**

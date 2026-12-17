@@ -5,6 +5,7 @@ import { BrandMark } from "@/components/BrandMark";
 import { ChatThreadList } from "@/components/ChatThreadList";
 import { Icon } from "@/components/Icon";
 import { MarkdownMessage } from "@/components/MarkdownMessage";
+import { FundChoiceField, useCodeFunds } from "@/components/portfolio/FundChoice";
 import { SaveNoteButton } from "@/components/SaveNoteButton";
 import type { EntryContext } from "@/lib/advisor/entry-context";
 import { MAX_CHAT_ATTACHMENTS, withImageMarker } from "@/lib/advisor/image-turn";
@@ -14,12 +15,16 @@ import {
   usePortfolioView,
   useSelectedModelId,
 } from "@/lib/fetchers/legacy";
+import { useBuckets } from "@/lib/fetchers/portfolio";
 import { invalidate, useResource } from "@/lib/fetchers/swr";
+import { localToday } from "@/lib/format";
 import { readExifCapture } from "@/lib/image-exif";
 import { normalizeImage } from "@/lib/image-normalize";
+import { tickerKey } from "@/lib/market/sources";
 import { type AdvisorScreenContext, buildChatSuggestions } from "@/lib/portfolio/chat-suggestions";
 import { computeHealth } from "@/lib/portfolio/health";
 import type { ExtractedTxnRow } from "@/lib/portfolio/ocr";
+import { fundChoice } from "@/lib/portfolio/reused-code";
 import { AI_PERSONALITIES } from "@/lib/static/personalities";
 import { loadChatThreadCards, saveChatCard } from "@/lib/stores/chat-cards";
 import { type ChatImage, loadChatThreadImages, saveChatImages } from "@/lib/stores/chat-images";
@@ -521,9 +526,26 @@ function HoldingProposalCard({
 }: {
   holding: HoldingProposal;
   status?: "applied" | "rejected";
-  onApply: () => void;
+  /** `ticker`: the code to save under (a class code picked on the card, else the
+   * proposal's); `fundProjId`: the fund picked when more than one fund has used it. */
+  onApply: (ticker: string, fundProjId?: string) => void;
   onReject: () => void;
 }) {
+  // A code more than one fund has used: which fund a holding of it today links to,
+  // in the portfolio the accept path saves to (the first one when none is named).
+  // A card already answered asks nothing.
+  const [pick, setPick] = useState<string | undefined>();
+  const [ticker, setTicker] = useState(holding.ticker);
+  const { data: buckets } = useBuckets();
+  const { codes, pending } = useCodeFunds(
+    holding.bucketId ?? buckets?.[0]?.id,
+    status ? [] : [ticker],
+  );
+  const code = codes.get(tickerKey(ticker));
+  const choice = code ? fundChoice(code, [localToday()], pick) : null;
+  const link = choice?.preview;
+  // The live fund is chosen but held only by class: the card waits for the class.
+  const needsClass = !!choice && choice.selected !== choice.preview.fund.projId;
   if (status === "applied") {
     return (
       <div
@@ -568,7 +590,7 @@ function HoldingProposalCard({
     <div className="plan-proposal">
       <div className="label">
         <Icon name="sparkle" size={12} />
-        <span>ADD HOLDING · {holding.ticker}</span>
+        <span>ADD HOLDING · {ticker}</span>
       </div>
       <div className="diff">
         <span className="add">
@@ -581,11 +603,27 @@ function HoldingProposalCard({
           {holding.rationale}
         </div>
       )}
+      {choice ? (
+        <FundChoiceField
+          ticker={ticker}
+          choice={choice}
+          onPick={setPick}
+          onPickClass={(c) => {
+            setTicker(c);
+            setPick(undefined);
+          }}
+        />
+      ) : null}
       <div className="actions">
         <button className="btn ghost sm" onClick={onReject}>
           Skip
         </button>
-        <button className="btn primary sm" onClick={onApply} style={{ flex: 1 }}>
+        <button
+          className="btn primary sm"
+          onClick={() => onApply(ticker, link?.by === "choice" ? link.fund.projId : undefined)}
+          disabled={needsClass || pending}
+          style={{ flex: 1 }}
+        >
           <Icon name="check" size={12} /> Add to portfolio
         </button>
       </div>
@@ -1884,7 +1922,12 @@ export function ChatScreen({
   // the per-user-scoped accept route, then invalidate the holdings SWR cache so
   // the portfolio refreshes. Rolls back on failure. `msgIdx` is the message in
   // the stream; `holdingIdx` is which card within that message's list.
-  const applyHolding = async (msgIdx: number, holdingIdx: number, holding: HoldingProposal) => {
+  const applyHolding = async (
+    msgIdx: number,
+    holdingIdx: number,
+    holding: HoldingProposal,
+    fundProjId?: string,
+  ) => {
     setMessages((prev) =>
       prev.map((x, i) =>
         i === msgIdx ? { ...x, holdingStatus: { ...x.holdingStatus, [holdingIdx]: "applied" } } : x,
@@ -1906,13 +1949,16 @@ export function ChatScreen({
           ter: holding.ter,
           quoteSource: holding.quoteSource,
           source: holding.source,
+          fundProjId,
         }),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as {
           error?: string;
           broker?: string;
+          message?: string;
         } | null;
+        if (body?.error === "fund_choice" && body.message) throw new Error(body.message);
         if (body?.error === "synced_duplicate") {
           throw new Error(
             `${holding.ticker} is already synced from ${body.broker ?? "a connected broker"} in this portfolio`,
@@ -2171,7 +2217,18 @@ export function ChatScreen({
                         key={`${m.id}-holding-${hIdx}`}
                         holding={h}
                         status={m.holdingStatus?.[hIdx]}
-                        onApply={() => applyHolding(i, hIdx, h)}
+                        onApply={(ticker, fundProjId) =>
+                          applyHolding(
+                            i,
+                            hIdx,
+                            // A class code picked on the card is another fund: drop the
+                            // proposal's names, as the Record sheet does, so the code's own apply.
+                            ticker === h.ticker
+                              ? h
+                              : { ...h, ticker, englishName: "", thaiName: null },
+                            fundProjId,
+                          )
+                        }
                         onReject={() => rejectHolding(i, hIdx)}
                       />
                     ))}

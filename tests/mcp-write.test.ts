@@ -37,7 +37,14 @@ import {
   listTransactionsByBucket,
   updateTransaction,
 } from "@/lib/db/queries/transactions";
-import { oauthClient, oauthConsent, user as userTable, usSecurities } from "@/lib/db/schema";
+import {
+  fundCatalog,
+  fundShareClasses,
+  oauthClient,
+  oauthConsent,
+  user as userTable,
+  usSecurities,
+} from "@/lib/db/schema";
 import { createAppKey } from "@/lib/mcp/app-keys";
 import { listChanges, undoChange } from "@/lib/mcp/changes";
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "@/lib/mcp/scopes";
@@ -431,6 +438,105 @@ describe("transaction writes", () => {
     expect(res.isError).toBe(true);
     expect(text(res)).toContain(`${renamed} (synced from Example Broker)`);
     expect(asUser(alice, () => listTransactionsByBucket(`bucket-${alice}`))).toHaveLength(1);
+    await client.close();
+  });
+
+  /** A code a closed fund used until 2024-09-30 and a live fund has used since. */
+  function reusedCode() {
+    const id = randomUUID().slice(0, 8).toUpperCase();
+    const code = `EXAMPLE-RE${id}`;
+    const [closed, live] = [`P-CLOSED-${id}`, `P-LIVE-${id}`];
+    marketDb
+      .insert(fundCatalog)
+      .values([
+        {
+          projId: closed,
+          abbrName: code,
+          englishName: "Example Closed Fund",
+          status: "inactive",
+          initDate: "2020-01-01",
+          cancelDate: "2024-09-30",
+        },
+        {
+          projId: live,
+          abbrName: code,
+          englishName: "Example Live Fund",
+          status: "active",
+          initDate: "2024-11-01",
+        },
+      ])
+      .run();
+    marketDb
+      .insert(fundShareClasses)
+      .values([{ projId: live, className: "main", ticker: code }])
+      .run();
+    return { code, closed, live };
+  }
+
+  it("links a past trade under a reused code to the closed fund and says so", async () => {
+    const { code, closed, live } = reusedCode();
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: {
+        portfolio: "Alice",
+        transactions: [{ ...buy, ticker: code, tradeDate: "2022-03-01" }],
+      },
+    });
+    expect(res.isError, text(res)).toBeFalsy();
+    expect(data(res).linkedTo).toMatchObject([
+      { ticker: code, projId: closed, by: "date", otherFunds: [{ projId: live }] },
+    ]);
+    expect(text(res)).toContain(
+      `${code} is linked to Example Closed Fund (Closed Sep 30, 2024), by the trade dates.`,
+    );
+    await client.close();
+  });
+
+  it("refuses a picked fund that never used the code, recording nothing", async () => {
+    const { code } = reusedCode();
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: {
+        portfolio: "Alice",
+        transactions: [{ ...buy, ticker: code, fundProjId: "P-NOT-THIS-CODE" }],
+      },
+    });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain("Nothing was recorded.");
+    expect(
+      asUser(alice, () => listTransactionsByBucket(`bucket-${alice}`)).filter(
+        (t) => t.ticker === code,
+      ),
+    ).toEqual([]);
+    await client.close();
+  });
+
+  it("says why a pick the held fund can't take was refused, recording nothing", async () => {
+    const { code, closed } = reusedCode();
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const first = await client.callTool({
+      name: "record_transactions",
+      arguments: { portfolio: "Alice", transactions: [{ ...buy, ticker: code }] },
+    });
+    expect(first.isError, text(first)).toBeFalsy();
+    // Held as the live fund now; a pick of the closed fund is refused after the write.
+    const res = await client.callTool({
+      name: "record_transactions",
+      arguments: {
+        portfolio: "Alice",
+        transactions: [{ ...buy, ticker: code, tradeDate: "2022-03-01", fundProjId: closed }],
+      },
+    });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain(`already holds ${code} as Example Live Fund`);
+    expect(text(res)).toContain("Nothing was recorded.");
+    expect(
+      asUser(alice, () => listTransactionsByBucket(`bucket-${alice}`)).filter(
+        (t) => t.ticker === code,
+      ),
+    ).toHaveLength(1);
     await client.close();
   });
 

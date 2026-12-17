@@ -16,6 +16,7 @@ import { z } from "zod";
 import { isRateLimited, rateLimit } from "@/lib/api/rate-limit";
 import { getAppDb } from "@/lib/db/context";
 import { type Bucket, listBuckets } from "@/lib/db/queries/buckets";
+import { fundLinkText } from "@/lib/db/queries/fund-links";
 import { createJournalEntry, JOURNAL_KINDS } from "@/lib/db/queries/journal";
 import { getPlan } from "@/lib/db/queries/plan";
 import { syncedBrokerForTicker } from "@/lib/db/queries/project-holdings";
@@ -23,7 +24,9 @@ import { persistPlanEdit } from "@/lib/portfolio/apply-plan-edit";
 import {
   cashTickerWarnings,
   type FilledRate,
+  FundChoiceError,
   fillTradeDateRates,
+  fundChoicesFor,
   isCashInput,
   lacksTradeDateRate,
   MAX_FILLED_CURRENCIES,
@@ -345,6 +348,10 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
         "tradeCurrency (e.g. USD) and units = the amount in that currency, with amount 0 (and no " +
         "value): Macrotide fills in fxToThb (the rate on that date, 1 unit in baht) and the baht " +
         "amount, and says which rate it used. Pass fxToThb only when the user states the rate. " +
+        "When more than one fund has used a code (a closed fund's code taken by a live one), a " +
+        "row is linked by its date: the closed fund for a date in its life, else the live fund; " +
+        "the result's linkedTo says which. To pick the other, pass its fundProjId (from " +
+        "linkedTo.otherFunds or find_funds). A portfolio holds one fund per code. " +
         "Read the portfolio first " +
         "(read_portfolio) to avoid recording something twice. Applies immediately as one batch; " +
         "the user can undo the whole batch.",
@@ -417,11 +424,22 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
               `A broker connection already keeps ${list} up to date in "${bucket.name}". Recording them here would count them twice, so nothing was recorded.`,
             );
           }
-          const { inserted, importBatchId, recordedUnder } = recordTransactions(
-            bucket.id,
-            transactions,
-            routing,
-          );
+          // A pick is refused before the write, or after it (the holding kept its
+          // fund), when the write is undone.
+          let recorded: ReturnType<typeof recordTransactions>;
+          try {
+            recorded = recordTransactions(
+              bucket.id,
+              transactions,
+              routing,
+              fundChoicesFor(bucket.id, routing),
+            );
+          } catch (e) {
+            if (e instanceof FundChoiceError)
+              throw new ToolInputError(`${e.message} Nothing was recorded.`);
+            throw e;
+          }
+          const { inserted, importBatchId, recordedUnder, linkedTo } = recorded;
           const warnings = cashTickerWarnings(transactions);
           const tickers = [...new Set(inserted.map((t) => t.ticker))];
           const summary = `Recorded ${inserted.length} transaction${inserted.length === 1 ? "" : "s"} in "${bucket.name}" (${tickers.slice(0, 5).join(", ")}${tickers.length > 5 ? ", …" : ""})`;
@@ -440,13 +458,15 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
             recordedUnder.length > 0
               ? `\nRecorded ${recordedUnder.map((m) => `${m.ticker} under ${m.recordedAs}`).join(", ")}: the code this portfolio holds that fund under (it was renamed).`
               : "";
-          return ok(`${summary}.${rateText}${movedText}${warningText}`, {
+          const linkText = linkedTo.length > 0 ? `\n${fundLinkText(linkedTo)}` : "";
+          return ok(`${summary}.${rateText}${movedText}${linkText}${warningText}`, {
             portfolio: bucket.name,
             count: inserted.length,
             ids: inserted.map((t) => t.id),
             changeId,
             ...(filled.length > 0 ? { filledRates: filled } : {}),
             ...(recordedUnder.length > 0 ? { recordedUnder } : {}),
+            ...(linkedTo.length > 0 ? { linkedTo } : {}),
             ...(warnings.length > 0 ? { warnings } : {}),
           });
         },

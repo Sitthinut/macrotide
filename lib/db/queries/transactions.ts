@@ -2,6 +2,7 @@ import "server-only";
 import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "../context";
 import { buckets, transactions } from "../schema";
+import type { CatalogSymbol } from "./funds";
 import {
   brokerAccountRows,
   rebuildHoldingsForBucket,
@@ -45,14 +46,23 @@ export function listTransactionsForBuckets(bucketIds: string[]): Transaction[] {
     .all();
 }
 
-/** Insert a batch of rows atomically, then rebuild the affected buckets' holdings. */
-export function insertTransactions(rows: TransactionInsert[]): Transaction[] {
+/**
+ * Insert a batch of rows atomically, then rebuild the affected buckets' holdings.
+ * `bindTo` carries the operator's pick of fund for a shared code to that rebuild.
+ */
+export function insertTransactions(
+  rows: TransactionInsert[],
+  bindTo?: ReadonlyMap<string, CatalogSymbol>,
+): Transaction[] {
   if (rows.length === 0) return [];
   const db = getDb();
   const inserted = db.transaction((tx) =>
     rows.map((r) => tx.insert(transactions).values(r).returning().get()),
   );
-  rebuildHoldingsForBuckets(rows.map((r) => r.bucketId));
+  rebuildHoldingsForBuckets(
+    rows.map((r) => r.bucketId),
+    bindTo,
+  );
   return inserted;
 }
 

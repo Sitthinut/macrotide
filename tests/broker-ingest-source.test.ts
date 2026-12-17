@@ -234,3 +234,44 @@ describe("broker sync of a renamed fund", () => {
     expect(tickers).toEqual(["EXAMPLE-OLD-A"]);
   });
 });
+
+describe("broker sync under a reused code", () => {
+  it("reports the fund each new order's code is linked to", async () => {
+    const ctx = aliceContext();
+    ctx.marketDb
+      .insert(fundCatalog)
+      .values([
+        {
+          projId: "P-CLOSED",
+          abbrName: "EXAMPLE-FUND-A",
+          englishName: "Example Closed Fund",
+          status: "inactive",
+          initDate: "2020-01-01",
+          cancelDate: "2024-09-30",
+        },
+        {
+          projId: "P-LIVE",
+          abbrName: "EXAMPLE-FUND-A",
+          englishName: "Example Live Fund",
+          status: "active",
+          initDate: "2024-11-01",
+        },
+      ])
+      .run();
+    ctx.marketDb
+      .insert(fundShareClasses)
+      .values({ projId: "P-LIVE", className: "main", ticker: "EXAMPLE-FUND-A" })
+      .run();
+    await runWithDbContext(ctx, async () => {
+      const res = await post(brokerExport("example-broker"), "good-token");
+      expect(res.status).toBe(201);
+      const body = await res.json();
+      expect(body.accounts[0].linkedTo).toMatchObject([
+        { ticker: "EXAMPLE-FUND-A", projId: "P-CLOSED", by: "date" },
+      ]);
+      // A re-sync adds nothing, so it has nothing new to report.
+      const again = await (await post(brokerExport("example-broker"), "good-token")).json();
+      expect(again.accounts[0].linkedTo).toBeUndefined();
+    });
+  });
+});

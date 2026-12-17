@@ -180,7 +180,13 @@ like a listed symbol, or a security's ticker is a currency code. A row given und
 a renamed fund's current code goes under the code the portfolio holds it under, so
 it offsets those units; the result lists each such move (`recordedUnder`). Where more
 than one old code shows as that code, or the portfolio also holds the current code
-itself, the row keeps the code it was given.
+itself, the row keeps the code it was given. Under a code more than one fund has
+used (a closed fund's code taken by a live one), a row is linked by its date: the
+closed fund for a date in its life, else the live fund. The result says which, and
+why (`linkedTo`, with the code's `otherFunds`); a row's `fundProjId` picks the other.
+A pick that can't be recorded (a fund that never used the code, one held only under
+class codes, two funds for one code, or a fund other than the one the portfolio holds
+the code as) records nothing.
 
 A repeated identical call (same app, tool and arguments within 10 minutes, the
 first change not undone) is treated as a retry: it returns the first change's

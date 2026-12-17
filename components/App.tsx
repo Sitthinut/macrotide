@@ -40,6 +40,8 @@ import { invalidate, useResource } from "@/lib/fetchers/swr";
 import { clearBackLayers, pushBackLayer } from "@/lib/nav/back-stack";
 import type { AdvisorScreenContext } from "@/lib/portfolio/chat-suggestions";
 import type { ExtractedTxnRow } from "@/lib/portfolio/ocr";
+import type { FundLink } from "@/lib/portfolio/record-transactions";
+import { savedToLine } from "@/lib/portfolio/reused-code";
 import type { CashNudge } from "@/lib/portfolio/settlement-cash";
 import { getScrollRoot, saveScreenScroll } from "@/lib/screenScroll";
 import type { Portfolio } from "@/lib/static/types";
@@ -408,6 +410,9 @@ export function App({ isDemo }: { isDemo: boolean }) {
   const [cashNudges, setCashNudges] = useState<{ bucketId: string; nudges: CashNudge[] } | null>(
     null,
   );
+  // Which fund each code more than one fund has used went to in the last save: a line
+  // on the same History screen, replaced by the next save.
+  const [fundLinks, setFundLinks] = useState<FundLink[]>([]);
   // Ticker for the per-position drill-in screen (One Truth: a holding opens its
   // own record — summary above the history that produced it).
   const [positionTicker, setPositionTicker] = useState<string | null>(null);
@@ -888,14 +893,19 @@ export function App({ isDemo }: { isDemo: boolean }) {
             setAddOpen(true);
           }}
           notice={
-            cashNudges && cashNudges.nudges.length > 0 ? (
+            (cashNudges && cashNudges.nudges.length > 0) || fundLinks.length > 0 ? (
               <div
                 style={{ display: "flex", flexDirection: "column", gap: 8, margin: "4px 0 12px" }}
               >
-                {cashNudges.nudges.map((n) => (
+                {fundLinks.map((l) => (
+                  <p key={l.ticker} className="rec-hint" style={{ margin: 0 }}>
+                    {savedToLine(l)}
+                  </p>
+                ))}
+                {(cashNudges?.nudges ?? []).map((n) => (
                   <CashNudgeCard
                     key={`${n.buyTicker}-${n.tradeDate}-${n.shortfall}`}
-                    bucketId={cashNudges.bucketId}
+                    bucketId={cashNudges?.bucketId ?? ""}
                     nudge={n}
                     onResolve={() =>
                       setCashNudges((prev) =>
@@ -1058,6 +1068,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
         }}
         onSaved={() => navigate("activity")}
         onCashNudges={(bucketId, nudges) => setCashNudges({ bucketId, nudges })}
+        onFundLinks={setFundLinks}
       />
     </>
   );

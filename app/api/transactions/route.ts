@@ -9,7 +9,7 @@ import {
   type Transaction,
 } from "@/lib/db/queries/transactions";
 import { tickerKey } from "@/lib/market/sources";
-import { postBody, recordTransactions } from "@/lib/portfolio/record-transactions";
+import { FundChoiceError, postBody, recordTransactions } from "@/lib/portfolio/record-transactions";
 import {
   type CashNudge,
   cashBalancesAsOf,
@@ -58,7 +58,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "bucket_not_found" }, { status: 404 });
     }
 
-    const { inserted, importBatchId, recordedUnder } = recordTransactions(bucketId, transactions);
+    let recorded: ReturnType<typeof recordTransactions>;
+    try {
+      recorded = recordTransactions(bucketId, transactions);
+    } catch (e) {
+      if (e instanceof FundChoiceError)
+        return NextResponse.json({ error: "fund_choice", message: e.message }, { status: 400 });
+      throw e;
+    }
+    const { inserted, importBatchId, recordedUnder, linkedTo } = recorded;
     const cashNudges = fundedFromCashNudges(bucketId, inserted);
     return NextResponse.json(
       {
@@ -67,6 +75,8 @@ export async function POST(req: Request) {
         count: inserted.length,
         // Rows given under a renamed fund's current code, saved under its held code.
         ...(recordedUnder.length > 0 ? { recordedUnder } : {}),
+        // The fund each code more than one fund has used is linked to, and why.
+        ...(linkedTo.length > 0 ? { linkedTo } : {}),
         ...(cashNudges.length > 0 ? { cashNudges } : {}),
       },
       { status: 201 },
