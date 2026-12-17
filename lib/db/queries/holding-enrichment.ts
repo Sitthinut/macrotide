@@ -306,8 +306,9 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
         assetClass: us.assetClass ?? h.assetClass,
         region: "United States",
         // Overlay the catalog ETF TER so blended-fee/health count US ETFs — but a
-        // user-entered TER wins (broker fee on top, or a stock the user set).
-        ter: h.ter ?? us.ter,
+        // user-entered TER wins (broker fee on top, or a stock the user set). The
+        // catalog stores a decimal fraction; holdings carry percent points.
+        ter: h.ter ?? (us.ter == null ? null : us.ter * 100),
         instrumentType: us.securityType,
         exposureRegion: us.exposureRegion,
         ...tickerOverlay,

@@ -15,6 +15,11 @@ cut: this section is sliced into a dated/versioned heading and a fresh
 
 ### Added
 
+- **A US ETF's fee counts at its real size.** The US catalog stores an expense
+  ratio as a fraction (0.0003 for 0.03%), while holdings, the blended fee, the fee
+  score and the high-fee checks work in percent, so a US ETF you hold counted as
+  almost free. Its catalog fee is now converted; a fee you set yourself is unchanged.
+
 - **Activity for a renamed fund offsets the units you hold.** A fund whose code
   changed shows its new code, but its history keeps the old one. A sale, switch,
   payout or re-entered balance recorded under the new code, from the Record sheet,
