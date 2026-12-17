@@ -187,11 +187,16 @@ function same(a: unknown, b: unknown): boolean {
   return stableJson(a) === stableJson(b);
 }
 
+/** A row's fields for comparison: no update timestamp, and a null field the same as a
+ * missing one, so a snapshot logged before a column existed still matches the row. */
+function txnFields(row: Transaction): Record<string, unknown> {
+  const { updatedAt: _, ...rest } = row;
+  return Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== null));
+}
+
 /** Two snapshots of one ledger row match, ignoring the update timestamp. */
-function sameTxn(a: Transaction, b: Transaction): boolean {
-  const { updatedAt: _a, ...ra } = a;
-  const { updatedAt: _b, ...rb } = b;
-  return same(ra, rb);
+export function sameTxn(a: Transaction, b: Transaction): boolean {
+  return same(txnFields(a), txnFields(b));
 }
 
 /** Record a change. Call inside the same DB transaction as the write. */

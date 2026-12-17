@@ -23,7 +23,7 @@ import {
 } from "@/lib/db/queries/transactions";
 import { holdings, mcpChange, oauthClient, oauthConsent, user as userTable } from "@/lib/db/schema";
 import { createAppKey } from "@/lib/mcp/app-keys";
-import { checkBudget, listChanges, undoChange } from "@/lib/mcp/changes";
+import { checkBudget, listChanges, sameTxn, undoChange } from "@/lib/mcp/changes";
 import { MCP_LIMITS } from "@/lib/mcp/limits";
 import { MCP_EDIT_SCOPE, MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "@/lib/mcp/scopes";
 
@@ -363,6 +363,47 @@ describe("edit_transactions", () => {
     expect(text(res)).toContain(`id ${theirs.id}`);
     expect(ledger(bob)[0].amount).toBe(-1000);
     await client.close();
+  });
+
+  it("undoes an edit logged before the ledger had fund columns", async () => {
+    const [row] = seedRows(alice, [{}]);
+    const before = ledger(alice)[0];
+    const client = await connect(await accessToken(alice, READ_EDIT));
+    const res = await client.callTool({
+      name: "edit_transactions",
+      arguments: { edits: [{ id: row.id, amount: 2000 }] },
+    });
+    const changeId = data(res).changeId as string;
+    const [change] = appDb.select().from(mcpChange).where(eq(mcpChange.id, changeId)).all();
+    type Snap = Record<string, unknown>;
+    const spec = change.undo as { rows: { before: Snap; after: Snap }[] };
+    const withoutFund = ({ fundProjId: _p, fundClassName: _c, ...rest }: Snap) => rest;
+    const old = spec.rows.map((r) => ({
+      before: withoutFund(r.before),
+      after: withoutFund(r.after),
+    }));
+    expect(old[0].after).not.toHaveProperty("fundProjId");
+    appDb
+      .update(mcpChange)
+      .set({ undo: { ...spec, rows: old } })
+      .where(eq(mcpChange.id, changeId))
+      .run();
+    expect(asUser(alice, () => undoChange(alice, changeId))).toEqual({ ok: true });
+    expect(ledger(alice)[0]).toEqual(before);
+    await client.close();
+  });
+
+  it("matches a row whether a column is missing or null, but not when it holds a value", () => {
+    const [row] = seedRows(alice, [{}]);
+    const now = ledger(alice).find((t) => t.id === row.id);
+    if (!now) throw new Error("seeded row missing");
+    expect(now.fundProjId).toBeNull();
+    const { fundProjId: _p, fundClassName: _c, ...older } = now;
+    const logged = older as typeof now;
+    expect(sameTxn(now, logged)).toBe(true);
+    expect(sameTxn(logged, now)).toBe(true);
+    expect(sameTxn({ ...now, fundProjId: "M0001_2566" }, logged)).toBe(false);
+    expect(sameTxn(logged, { ...now, fundProjId: "M0001_2566" })).toBe(false);
   });
 
   it("refuses undo after the user changed the row again", async () => {

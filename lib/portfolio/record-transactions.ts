@@ -259,6 +259,19 @@ export function recordTransactions(
   // (lib/db/queries/resolve-derived-units.ts), so it self-corrects when that date's
   // NAV lands or is corrected — no estimate is ever frozen here.
   const importBatchId = randomUUID();
+  // The fund a row's own pick names, checked by `fundChoices` (ADR 0007): stored as
+  // a fact on that row, alongside the bind hint the rebuild uses. A row without a
+  // pick, a cash row, or a row moved to a renamed fund's ledger code (its pick is
+  // dropped) states none.
+  const statedFund = (t: TransactionInput, i: number) => {
+    const pick =
+      !routed.moved.has(i) && !isCashInput(t) && t.fundProjId
+        ? picks.get(tickerKey(t.ticker))
+        : undefined;
+    return pick && pick.projId === t.fundProjId?.trim()
+      ? { fundProjId: pick.projId, fundClassName: pick.className }
+      : {};
+  };
   const rows: TransactionInsert[] = transactions.map((t, i) => {
     const kind = kinds[i];
     const anchor = isAnchorKind(kind);
@@ -322,6 +335,7 @@ export function recordTransactions(
       note: t.note ?? null,
       source: t.source ?? null,
       importBatchId,
+      ...statedFund(t, i),
     };
   });
   const { result: inserted, linkedTo } = withFundLinks(

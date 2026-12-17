@@ -1,5 +1,6 @@
 import "server-only";
 import { and, eq, inArray } from "drizzle-orm";
+import { tickerKey } from "@/lib/market/sources";
 import { getDb } from "../context";
 import { buckets, transactions } from "../schema";
 import type { CatalogSymbol } from "./funds";
@@ -122,6 +123,23 @@ export function insertTransactionsDeduped(rows: TransactionInsert[]): {
   return { inserted, skipped };
 }
 
+type TransactionPatch = Partial<Omit<TransactionInsert, "id" | "bucketId" | "createdAt">>;
+
+/**
+ * A stated fund (ADR 0007) names a fund under the row's own code. A patch that
+ * moves the row to another code, or off Thai funds, drops it with that code,
+ * unless the patch states a fund itself. A change of case alone keeps it.
+ */
+export function keepStatedFund(
+  prev: Pick<Transaction, "ticker">,
+  patch: TransactionPatch,
+): TransactionPatch {
+  if (patch.fundProjId !== undefined || patch.fundClassName !== undefined) return patch;
+  const moved = patch.ticker !== undefined && tickerKey(patch.ticker) !== tickerKey(prev.ticker);
+  const offFunds = patch.quoteSource !== undefined && patch.quoteSource !== "thai_mutual_fund";
+  return moved || offFunds ? { ...patch, fundProjId: null, fundClassName: null } : patch;
+}
+
 /**
  * Update one transaction (gated by the caller-owned bucket set), then rebuild
  * the affected bucket's holdings. Returns the updated row, or undefined if the
@@ -131,19 +149,19 @@ export function insertTransactionsDeduped(rows: TransactionInsert[]): {
 export function updateTransaction(
   id: number,
   ownedBucketIds: string[],
-  patch: Partial<Omit<TransactionInsert, "id" | "bucketId" | "createdAt">>,
+  patch: TransactionPatch,
 ): Transaction | undefined {
   if (ownedBucketIds.length === 0) return undefined;
   const db = getDb();
   const existing = db
-    .select({ bucketId: transactions.bucketId })
+    .select({ bucketId: transactions.bucketId, ticker: transactions.ticker })
     .from(transactions)
     .where(and(eq(transactions.id, id), inArray(transactions.bucketId, ownedBucketIds)))
     .get();
   if (!existing) return undefined;
   const updated = db
     .update(transactions)
-    .set({ ...patch, updatedAt: new Date().toISOString() })
+    .set({ ...keepStatedFund(existing, patch), updatedAt: new Date().toISOString() })
     .where(eq(transactions.id, id))
     .returning()
     .get();
@@ -289,7 +307,7 @@ export function getOwnedTransactions(ids: number[], ownedBucketIds: string[]): T
 export function updateTransactions(
   patches: {
     id: number;
-    patch: Partial<Omit<TransactionInsert, "id" | "bucketId" | "createdAt">>;
+    patch: TransactionPatch;
   }[],
   ownedBucketIds: string[],
 ): Transaction[] {
@@ -298,10 +316,13 @@ export function updateTransactions(
   const now = new Date().toISOString();
   const updated = db.transaction((tx) =>
     patches.flatMap(({ id, patch }) => {
+      const owned = and(eq(transactions.id, id), inArray(transactions.bucketId, ownedBucketIds));
+      const prev = tx.select({ ticker: transactions.ticker }).from(transactions).where(owned).get();
+      if (!prev) return [];
       const row = tx
         .update(transactions)
-        .set({ ...patch, updatedAt: now })
-        .where(and(eq(transactions.id, id), inArray(transactions.bucketId, ownedBucketIds)))
+        .set({ ...keepStatedFund(prev, patch), updatedAt: now })
+        .where(owned)
         .returning()
         .get();
       return row ? [row] : [];

@@ -287,6 +287,15 @@ export const transactions = sqliteTable(
      * lib/portfolio/settlement-cash.ts.
      */
     reconcile: integer("reconcile", { mode: "boolean" }),
+    /**
+     * The fund this row is, when someone STATED it (ADR 0007): the SEC
+     * `(proj_id, class_name)` of the share class an operator or agent picked for a
+     * code more than one fund has used. A fact, set only from that input, never by
+     * the app from the dates or the catalog; both set or both NULL. NULL is the
+     * common case: nobody said, and the fund is worked out from the code and date.
+     */
+    fundProjId: text("fund_proj_id"),
+    fundClassName: text("fund_class_name"),
   },
   (table) => [
     index("idx_transactions_bucket").on(table.bucketId, table.tradeDate),

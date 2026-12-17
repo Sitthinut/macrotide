@@ -218,6 +218,13 @@
       "when": 1796230355775,
       "tag": "0030_spooky_jane_foster",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1797522915786,
+      "tag": "0031_chief_groot",
+      "breakpoints": true
     }
   ]
 }

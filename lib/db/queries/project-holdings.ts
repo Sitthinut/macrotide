@@ -491,6 +491,11 @@ export function createHoldingViaLedger(input: CreateHoldingInput): Holding | und
         fxToThb: 1,
         source: input.source ?? null,
         importBatchId: "add-holding",
+        // The operator's pick is a fact on the row (ADR 0007), as well as the bind
+        // hint below that decides the holding today.
+        ...(input.bindTo && input.quoteSource === "thai_mutual_fund"
+          ? { fundProjId: input.bindTo.projId, fundClassName: input.bindTo.className }
+          : {}),
       })
       .run();
     rebuildHoldingsForBucket(
@@ -551,6 +556,14 @@ export function editHoldingViaLedger(id: number, patch: EditHoldingPatch): Holdi
     const idSet: Record<string, unknown> = {};
     if (newTicker !== oldTicker) idSet.ticker = newTicker;
     if (patch.quoteSource) idSet.quoteSource = patch.quoteSource;
+    // A fund stated on these rows named a fund under the old code (ADR 0007).
+    if (
+      tickerKey(newTicker) !== tickerKey(oldTicker) ||
+      (patch.quoteSource && patch.quoteSource !== "thai_mutual_fund")
+    ) {
+      idSet.fundProjId = null;
+      idSet.fundClassName = null;
+    }
     if (patch.englishName !== undefined) idSet.englishName = patch.englishName;
     if (patch.source !== undefined) idSet.source = patch.source;
     if (Object.keys(idSet).length > 0) {
