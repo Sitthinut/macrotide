@@ -8,6 +8,7 @@ import { getDb } from "@/lib/db/context";
 import {
   brokerConnectionKey,
   brokerConnectionKeys,
+  listBrokerAccountOrders,
   resolveAccountBucket,
   setBrokerAccountOrder,
   setBrokerLoginLabel,
@@ -22,6 +23,7 @@ import {
   type TransactionInsert,
 } from "@/lib/db/queries/transactions";
 import { tickerKey } from "@/lib/market/sources";
+import { dropReshapedDuplicates } from "@/lib/portfolio/broker-dedupe";
 import { parseBrokerExport } from "@/lib/portfolio/broker-import";
 import {
   checkSyncLimits,
@@ -236,15 +238,22 @@ function commit(
       toInsertRows(groupRows, bucketId, sourceLabel, catalogSources, canon, importBatchId),
       (r) => isCashKind(r.kind) || r.quoteSource === "cash",
     );
+    // The id dedupes a re-sync only while the broker keeps an order's shape; an
+    // order the ledger already holds under another shape is skipped here.
+    const reshaped = dropReshapedDuplicates(
+      insertRows,
+      listBrokerAccountOrders(sourceTag, account, ownedIds),
+    );
     const {
-      result: { inserted, skipped },
+      result: { inserted, skipped: idSkipped },
       linkedTo: links,
     } = withFundLinks(
       bucketId,
-      insertRows.filter((r) => r.quoteSource !== "cash"),
+      reshaped.rows.filter((r) => r.quoteSource !== "cash"),
       undefined,
-      () => insertTransactionsDeduped(insertRows),
+      () => insertTransactionsDeduped(reshaped.rows),
     );
+    const skipped = idSkipped + reshaped.skipped;
     // A re-sync that adds nothing under a code has nothing new to report for it.
     const added = new Set(inserted.map((t) => tickerKey(t.ticker)));
     const linkedTo = links.filter((l) => added.has(tickerKey(l.ticker)));

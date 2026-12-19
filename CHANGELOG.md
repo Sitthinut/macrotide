@@ -15,6 +15,11 @@ cut: this section is sliced into a dated/versioned heading and a fresh
 
 ### Added
 
+- **A broker that changes how it reports an order no longer records it twice.**
+  When a broker without order numbers starts sending a switch as one switch order
+  instead of a sell plus a buy dated on allotment, a sync skips the trades already
+  in the ledger: the same fund, units and amount from the same account, at most two
+  weeks apart.
 - **Past history under a reused fund code links to the fund it was in.** When a
   closed fund's code has been taken by a live fund, an entry dated on or before the
   closed fund's cancel date (and before the live fund's start) links to the closed fund, and

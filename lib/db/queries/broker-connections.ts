@@ -1,8 +1,9 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import type { SyncedOrderRow } from "@/lib/portfolio/broker-dedupe";
 import { getDb } from "../context";
-import { brokerConnections } from "../schema";
+import { brokerConnections, transactions } from "../schema";
 import { createBucket, getBucket } from "./buckets";
 import { ownedBy, ownerId } from "./scope";
 import { getSetting, setSetting, userSettingKey } from "./settings";
@@ -165,4 +166,37 @@ export function getBrokerAccountOrder(source: string): string[] {
 
 export function setBrokerAccountOrder(source: string, accountCodes: string[]): void {
   setSetting(userSettingKey("broker_account_order", source), accountCodes);
+}
+
+/**
+ * The trades one broker account has put in the caller's ledger, across their
+ * portfolios, for matching a re-sync against (lib/portfolio/broker-dedupe.ts).
+ * Matched by the id prefix every imported row carries (`<source>:<account>:`),
+ * so rows synced with no account match under an empty account.
+ */
+export function listBrokerAccountOrders(
+  source: string,
+  accountCode: string,
+  ownedBucketIds: string[],
+): SyncedOrderRow[] {
+  if (ownedBucketIds.length === 0) return [];
+  const prefix = `${source}:${accountCode}:`;
+  return getDb()
+    .select({
+      kind: transactions.kind,
+      ticker: transactions.ticker,
+      tradeDate: transactions.tradeDate,
+      units: transactions.units,
+      amount: transactions.amount,
+      externalId: transactions.externalId,
+    })
+    .from(transactions)
+    .where(
+      and(
+        sql`substr(${transactions.externalId}, 1, ${prefix.length}) = ${prefix}`,
+        inArray(transactions.bucketId, ownedBucketIds),
+        inArray(transactions.kind, ["buy", "sell"]),
+      ),
+    )
+    .all();
 }
