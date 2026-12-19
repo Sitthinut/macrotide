@@ -32,7 +32,9 @@ COPY . .
 # sessions; the runtime secret comes from compose `env_file` (.env.local).
 # Mirrors the CI build step.
 RUN AUTH_SECRET=docker-build-placeholder-not-used-at-runtime-32chars npm run build
-# Drop devDependencies now the build is done. Pruning keeps the better-sqlite3
+# Drop devDependencies now the build is done, and Next's build cache (webpack
+# and SWC caches only the build reads; the runner makes an empty .next/cache
+# for the images it resizes at runtime). Pruning keeps the better-sqlite3
 # binary compiled above, which a fresh `npm ci --omit=dev` would rebuild.
 # `--omit=dev` keeps packages the lockfile marks devOptional: dev tools that a
 # production package lists only as an optional peer (better-auth names vitest
@@ -42,7 +44,8 @@ RUN AUTH_SECRET=docker-build-placeholder-not-used-at-runtime-32chars npm run bui
 RUN npm prune --omit=dev \
   && node -e 'const fs = require("node:fs"); for (const [p, e] of Object.entries(require("./package-lock.json").packages)) if (e.devOptional && !e.os && !e.cpu) fs.rmSync(p, { recursive: true, force: true });' \
   && find node_modules/.bin -xtype l -delete \
-  && npm ls --omit=dev --all > /dev/null
+  && npm ls --omit=dev --all > /dev/null \
+  && rm -rf .next/cache
 
 # ── Runner ───────────────────────────────────────────────────────────────────
 FROM node:24-bookworm-slim AS runner
