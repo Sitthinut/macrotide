@@ -133,9 +133,10 @@ docker compose logs -f macrotide          # watch startup
 curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3100/login   # 200
 ```
 
-The image carries the full source tree + node_modules on purpose: migrations are
-read from `lib/db/migrations/` at startup, and the fund-catalog job runs the
-TypeScript in `scripts/` via `tsx` (step 5).
+The image carries the full source tree + production node_modules on purpose:
+migrations are read from `lib/db/migrations/` at startup, and the jobs run the
+TypeScript in `scripts/` via `tsx` (step 5). Dev dependencies (test and lint
+tools) are pruned after the build.
 
 ### 3. Install cloudflared + create the tunnel
 
@@ -404,7 +405,7 @@ npx -y tsx --env-file=.env.local scripts/backfill-owner.ts
 
 This finds your account by `OWNER_EMAIL`, attaches any pre-existing `NULL`-owned data to it, and sets its tier to `trusted`. It's idempotent — safe to re-run, and a no-op if `OWNER_EMAIL` is unset.
 
-> `tsx` is a devDependency, so a production box built with `npm ci --omit=dev` won't have it locally — the `-y` flag above lets `npx` fetch it on demand. Alternatively run this step from a full checkout (with dev deps) pointed at the same `DB_PATH`.
+> `tsx` is a production dependency (the jobs run through it), so a box built with `npm ci --omit=dev` has it locally; `-y` only matters on a checkout that skipped the install.
 
 To promote anyone else (family/friends) to `trusted`, update their tier directly — `UPDATE account_tier SET tier='trusted' WHERE user_id=(SELECT id FROM user WHERE email='…')`. The change applies on their next request (tier is read per request, not cached).
 

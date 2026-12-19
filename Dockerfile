@@ -8,9 +8,11 @@
 # trace) into the runner because:
 #   - migrate() reads the SQL files in lib/db/migrations/ from disk at startup
 #     (resolved relative to WORKDIR), and
-#   - the fund-catalog refresh job runs the TypeScript in scripts/ + lib/ via
-#     `tsx` (a devDependency) through `docker compose run --rm --no-deps`.
-# A standalone trace would drop both. Image size is a non-issue on the target.
+#   - the maintenance jobs run the TypeScript in scripts/ + lib/ via `tsx`
+#     through `docker compose run --rm --no-deps`.
+# A standalone trace would drop both. node_modules is pruned to production
+# dependencies after the build, so test and lint tools never reach the runner;
+# anything the runner executes (tsx included) belongs in `dependencies`.
 
 FROM node:24-bookworm-slim AS builder
 WORKDIR /app
@@ -30,6 +32,17 @@ COPY . .
 # sessions; the runtime secret comes from compose `env_file` (.env.local).
 # Mirrors the CI build step.
 RUN AUTH_SECRET=docker-build-placeholder-not-used-at-runtime-32chars npm run build
+# Drop devDependencies now the build is done. Pruning keeps the better-sqlite3
+# binary compiled above, which a fresh `npm ci --omit=dev` would rebuild.
+# `--omit=dev` keeps packages the lockfile marks devOptional: dev tools that a
+# production package lists only as an optional peer (better-auth names vitest
+# and drizzle-kit), so those are removed by hand. Platform binaries (os/cpu set)
+# stay, in case a runtime optional one is shared with a dev tool. `npm ls` then
+# fails the build if anything a production dependency needs went with them.
+RUN npm prune --omit=dev \
+  && node -e 'const fs = require("node:fs"); for (const [p, e] of Object.entries(require("./package-lock.json").packages)) if (e.devOptional && !e.os && !e.cpu) fs.rmSync(p, { recursive: true, force: true });' \
+  && find node_modules/.bin -xtype l -delete \
+  && npm ls --omit=dev --all > /dev/null
 
 # ── Runner ───────────────────────────────────────────────────────────────────
 FROM node:24-bookworm-slim AS runner
@@ -39,8 +52,8 @@ ENV NODE_ENV=production \
     DB_PATH=/app/data/app.db \
     MARKET_DB_PATH=/app/data/market.db
 
-# Everything from the builder: compiled node_modules (better-sqlite3 .node built
-# for this arch), the .next build, source (migrations + job scripts), configs.
+# Everything from the builder: production node_modules (better-sqlite3 .node
+# built for this arch), the .next build, source (migrations + job scripts), configs.
 COPY --from=builder /app ./
 
 # The SQLite file + daily backups live here; mounted as a volume at runtime.

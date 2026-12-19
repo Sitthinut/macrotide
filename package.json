@@ -76,6 +76,7 @@
     "recharts": "^3.8.1",
     "remark-gfm": "^4.0.1",
     "swr": "^2.4.1",
+    "tsx": "^4.22.3",
     "zod": "^4.4.3"
   },
   "devDependencies": {
@@ -90,7 +91,6 @@
     "drizzle-kit": "^0.31.10",
     "lint-staged": "17.0.7",
     "simple-git-hooks": "2.13.1",
-    "tsx": "^4.22.3",
     "typescript": "^6.0.3",
     "vitest": "^4.1.7"
   },
