@@ -12,13 +12,15 @@ Project-specific rules for AI agents working on this repo.
 ## Sources of truth & what to update
 
 [README.md](./README.md#features) holds the Features list (notable shipped
-capabilities, no status — the board owns status); [CHANGELOG.md](./CHANGELOG.md) holds shipped detail by capability; the
+capabilities, no status — the board owns status); the commit message and PR body hold shipped detail by capability; the
 [GitHub Project board](https://github.com/users/Sitthinut/projects/2) tracks
 forward-looking work (issues grouped by Priority). When you ship or change
 anything user-visible:
 
-1. Add a one-line entry under `## [Unreleased]` in [CHANGELOG.md](./CHANGELOG.md),
-   described by capability — not "yesterday", not a phase number.
+1. Describe the change by capability in the commit message and PR body, not
+   "yesterday", not a phase number. They are the change record: release notes
+   are generated from merged PRs when a release is cut
+   ([cut-a-release.md](./docs/how-to/cut-a-release.md)).
 2. If it's a notable user-facing capability, add a line to the
    [README.md](./README.md#features) Features list (shipped-only — no status
    column, so skip minor or in-progress work), and close the matching
@@ -49,13 +51,12 @@ before committing — treat docs as part of the change, not a follow-up. Keep do
 delivered it (a closed-issue number is dead weight — strip a ref when its work
 ships). Link an issue only for **not-yet-built behavior a doc must mention** — its
 open tracking issue, so the live link is the reminder to revisit when the work
-lands. Status lives in the board and CHANGELOG, not in prose; the README Features
+lands. Status lives in the board and merged PRs, not in prose; the README Features
 list names shipped capabilities only (no status column). The same holds for
 **code comments**: no issue or PR numbers, ROADMAP phase numbers, or status tags
 (`[shipped]`, `[next]`); describe behavior in present tense and frame future work
 as a design direction. Stable artifacts (a migration file, a function, an env
-var) are fine to cite. Issue numbers belong in commit subjects, PR bodies and the
-CHANGELOG.
+var) are fine to cite. Issue numbers belong in commit subjects and PR bodies.
 
 **Exception — numbered ADRs (`decisions/NNNN-*.md`) are immutable:** a record of a
 decision *when it was made*. **Never rewrite one to match new behavior** (it's
@@ -66,7 +67,7 @@ the ADR.
 
 | When you change… | Update… |
 | --- | --- |
-| Shipped a behavior change | [CHANGELOG.md](./CHANGELOG.md) `## [Unreleased]` (by capability) |
+| Shipped a behavior change | the commit message and PR body (by capability); release notes come from merged PRs |
 | A notable user-facing feature shipped | [README.md](./README.md#features) Features list (shipped-only) |
 | Planned, unbuilt work | the [GitHub Project board](https://github.com/users/Sitthinut/projects/2) (an issue, labelled + prioritized) |
 | Env vars | the canonical table in [configuration.md](./docs/reference/configuration.md#environment-variables) + [.env.example](.env.example) + [auth-and-providers.md](./docs/reference/auth-and-providers.md) + [deploy.md](./docs/how-to/deploy.md) |

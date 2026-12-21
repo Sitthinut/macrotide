@@ -57,7 +57,7 @@ plan, and journal — including plan edits it proposes as accept/reject cards.
 - **Scheduled jobs** — NAV/AUM history pre-warm and a nightly SEC fund-data ELT pipeline run on systemd timers, so your view stays current
 
 For what's next see the **[project board](https://github.com/users/Sitthinut/projects/2)**;
-for shipped detail see [CHANGELOG.md](./CHANGELOG.md) and the **[docs/](./docs)**
+for shipped detail see the [merged pull requests](https://github.com/Sitthinut/macrotide/pulls?q=is%3Apr+is%3Amerged), [releases](https://github.com/Sitthinut/macrotide/releases) and the **[docs/](./docs)**
 user + developer guide.
 
 ## Tech stack

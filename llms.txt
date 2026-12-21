@@ -25,6 +25,7 @@ root so they resolve when browsing the source.
 - [Add a broker connector](./docs/how-to/add-a-broker-connector.md): Write a connector manifest (data-only, with a response `shape`) to support a new broker — no app code.
 - [Connect an app](./docs/how-to/connect-an-app.md): Add Macrotide as an MCP connector in Claude, Claude Code or Codex; API keys for headless clients.
 - [Deploy](./docs/how-to/deploy.md): Single-VM (Caddy/systemd) and tailnet deployment.
+- [Cut a release](./docs/how-to/cut-a-release.md): Tag, generate release notes from merged PRs, and add a reviewed summary.
 - [Architecture](./docs/explanation/architecture.md): System shape, request lifecycle, demo/owner DB routing, where everything lives.
 - [Balances and History](./docs/explanation/balances-and-history.md): How a Balance and a trade fit together — the one-ledger model, cost-basis-delta math with worked examples, self-healing edits, custom-asset pricing, and the History/entry/Balance vocabulary.
 - [Portfolio chart](./docs/explanation/portfolio-chart.md): How to read the Portfolio screen's chart — its three modes (Value = absolute wealth + contribution + gain wedge; Performance = a deposit-proof time-weighted return curve, benchmark at the same 0% origin, vs the money-weighted figure in the returns breakdown; Breakdown = funds-vs-cash stacked area, share-of-100% or absolute ฿), the rule that only the mode changes the line's meaning (period + scale never do), the auto-fit non-zero-based y-axis ("auto-zoom"), and Linear vs Log scale (framing ⊥ scale; Log on ≥1Y, needs a positive line so it falls back to Linear otherwise). Ranges 1M/3M/YTD/1Y/5Y/All, default 1Y.
@@ -50,8 +51,9 @@ root so they resolve when browsing the source.
 
 ## Optional
 
-- [Roadmap (GitHub Project)](https://github.com/users/Sitthinut/projects/2): Forward-looking work as issues grouped by Priority. Product intent + out-of-scope notes live in [product-direction.md](./docs/explanation/product-direction.md). For what's *done*, see the README Features list and the changelog.
-- [Changelog](./CHANGELOG.md): Notable changes per release, Keep a Changelog format.
+- [Roadmap (GitHub Project)](https://github.com/users/Sitthinut/projects/2): Forward-looking work as issues grouped by Priority. Product intent + out-of-scope notes live in [product-direction.md](./docs/explanation/product-direction.md). For what's *done*, see the README Features list, merged PRs and the releases.
+- [Merged pull requests](https://github.com/Sitthinut/macrotide/pulls?q=is%3Apr+is%3Amerged): The change record; each PR body describes its change by capability.
+- [Releases](https://github.com/Sitthinut/macrotide/releases): Notable changes per release, with notes generated from merged PRs.
 - [Memory-systems research](./docs/explanation/research/memory-systems.md): Prior-art survey behind the memory design.
 - [Feedback-mechanisms research](./docs/explanation/research/feedback-mechanisms.md): Prior-art survey behind feedback-by-memory (ADR 0006) — why corrections, not thumbs.
 - [Context-engineering research](./docs/explanation/research/context-engineering.md): Prior-art survey on context engineering for tool-using agents — the Advisor loop, failure modes, and recovery.

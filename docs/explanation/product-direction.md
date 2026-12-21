@@ -251,6 +251,6 @@ do.
 
 - **Forward build order** → [GitHub Project board](https://github.com/users/Sitthinut/projects/2) (issues by Priority)
 - **What works today** → [README features list](../../README.md#features)
-- **What shipped** → [CHANGELOG.md](../../CHANGELOG.md)
+- **What shipped** → [merged PRs](https://github.com/Sitthinut/macrotide/pulls?q=is%3Apr+is%3Amerged) and [releases](https://github.com/Sitthinut/macrotide/releases)
 - **Why we picked what we picked** → [decisions/](./decisions/)
 - **Architecture** → [architecture.md](./architecture.md)
