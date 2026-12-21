@@ -52,7 +52,31 @@ export interface BucketSummary {
   irrUnavailable: string | null;
 }
 
+/** A holding under a code more than one fund has carried: which fund it is, and
+ * whether a row of it needs the operator to pick or re-pick its fund. */
+export interface SharedCodeFund {
+  ticker: string;
+  fund: string;
+  status: "closed" | "live";
+  check: boolean;
+}
+
+/** "Codes more than one fund has used: K-X is Closed (Name); K-X is Live (Name, a row
+ * needs its fund picked in History)." */
+export function sharedCodesLine(list: readonly SharedCodeFund[] | undefined): string | null {
+  if (!list?.length) return null;
+  const items = list.map(
+    (s) =>
+      `${s.ticker} is ${s.status === "closed" ? "Closed" : "Live"} (${s.fund}${
+        s.check ? ", a row needs its fund picked in History" : ""
+      })`,
+  );
+  return `Codes more than one fund has used, each fund its own holding: ${items.join("; ")}.`;
+}
+
 export interface PortfolioOutput {
+  /** Holdings under a code more than one fund has carried, named by fund. */
+  sharedCodes?: SharedCodeFund[];
   hasHoldings: boolean;
   totalValue: number;
   baseCurrency: string;
@@ -130,6 +154,7 @@ export function portfolioModelText(o: PortfolioOutput): string {
     customLine(o.customHoldings),
     positionLine(o.position),
     byBucketLines(o.byBucket),
+    sharedCodesLine(o.sharedCodes),
     `${o.headline.title} — ${o.headline.body}`,
   ]
     .filter(Boolean)
@@ -246,6 +271,8 @@ export type PerformanceOutput =
       benchmarks: { label: string; returnPct: number | null; beating: boolean | null }[];
       // Present when the return was scoped to a single portfolio by name/id.
       scope?: { bucketId: string; name: string } | null;
+      /** Holdings in scope under a code more than one fund has carried. */
+      sharedCodes?: SharedCodeFund[];
       message: string;
     };
 
@@ -258,7 +285,12 @@ export function performanceModelText(o: PerformanceOutput): string {
     })
     .join(", ");
   const head = o.scope ? `"${o.scope.name}" portfolio` : "Portfolio";
-  return `${head} ${num(o.periodReturnPct, { pct: true, sign: true })} over ${o.range} (${o.startDate}→${o.endDate}). Benchmarks: ${benches}.`;
+  return [
+    `${head} ${num(o.periodReturnPct, { pct: true, sign: true })} over ${o.range} (${o.startDate}→${o.endDate}). Benchmarks: ${benches}.`,
+    sharedCodesLine(o.sharedCodes),
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 // ─── find_funds ─────────────────────────────────────────────────────────────

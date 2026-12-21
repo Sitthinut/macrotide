@@ -2,8 +2,16 @@ import { asc, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runWithDbContext } from "@/lib/db/context";
 import { createBucket } from "@/lib/db/queries/buckets";
+import {
+  FundChoiceError,
+  sharedCodeFunds,
+  statedFundEdit,
+  withFundReads,
+} from "@/lib/db/queries/fund-links";
+import { listHoldings } from "@/lib/db/queries/holdings";
 import { createHoldingViaLedger, editHoldingViaLedger } from "@/lib/db/queries/project-holdings";
 import {
+  listTransactionsByBucket,
   restoreTransactions,
   updateTransaction,
   updateTransactions,
@@ -20,6 +28,7 @@ import {
   type TransactionInput,
   txnInput,
 } from "@/lib/portfolio/record-transactions";
+import { fundPickLine } from "@/lib/portfolio/reused-code";
 import { makeTestDbContext } from "@/tests/db-helpers";
 
 // ADR 0007, first step: a fund someone states for a row is stored on that row, and
@@ -112,6 +121,16 @@ function seedReusedCode() {
     .run();
 }
 
+/** The closed fund runs on to 25 days ago, into the live fund's offering fortnight. */
+const overlap = () =>
+  run(() =>
+    ctx()
+      .marketDb.update(fundCatalog)
+      .set({ cancelDate: day(25) })
+      .where(eq(fundCatalog.projId, "P-CLOSED"))
+      .run(),
+  );
+
 beforeEach(() => {
   h.ctx = makeTestDbContext();
   run(() => {
@@ -122,21 +141,21 @@ beforeEach(() => {
 
 describe("a stated fund on the ledger", () => {
   it("stores the pick on the row that made it, and nothing on the others", () => {
-    run(() => recordTransactions("b1", [row(60, { fundProjId: "P-ACTIVE" }), row(55), row(50)]));
+    overlap();
+    run(() => recordTransactions("b1", [row(30, { fundProjId: "P-CLOSED" }), row(55), row(50)]));
     expect(ledger().map((r) => [r.fundProjId, r.fundClassName])).toEqual([
-      ["P-ACTIVE", "main"],
+      ["P-CLOSED", "main"],
       [null, null],
       [null, null],
     ]);
-    // The holding is bound as before: the pick decides a new holding.
-    expect(boundTo()).toBe("P-ACTIVE");
+    expect(boundTo()).toBe("P-CLOSED");
   });
 
   it("never stores a fund on a cash row", () => {
     run(() =>
       recordTransactions("b1", [
-        row(60, { fundProjId: "P-ACTIVE" }),
-        row(60, {
+        row(30, { fundProjId: "P-ACTIVE" }),
+        row(30, {
           kind: "deposit",
           quoteSource: "cash",
           units: undefined,
@@ -151,7 +170,8 @@ describe("a stated fund on the ledger", () => {
   it("never stores the fund the dates link a row to", () => {
     run(() => recordTransactions("b1", [row(60)]));
     expect(boundTo()).toBe("P-CLOSED");
-    expect(ledger()[0]).toMatchObject({ fundProjId: null, fundClassName: null });
+    // Nor its position key: the row keeps the code it was recorded under.
+    expect(ledger()[0]).toMatchObject({ ticker: CODE, fundProjId: null, fundClassName: null });
   });
 
   it("stores nothing for a row moved to a renamed fund's ledger code", () => {
@@ -170,12 +190,12 @@ describe("a stated fund on the ledger", () => {
         englishName: "Example",
         units: 5,
         quoteSource: "thai_mutual_fund",
-        fundProjId: "P-CLOSED",
+        fundProjId: "P-ACTIVE",
       }),
     );
     expect(result.ok).toBe(true);
     expect(ledger()).toEqual([
-      expect.objectContaining({ fundProjId: "P-CLOSED", fundClassName: "main" }),
+      expect.objectContaining({ fundProjId: "P-ACTIVE", fundClassName: "main" }),
     ]);
   });
 
@@ -230,5 +250,107 @@ describe("a stated fund on the ledger", () => {
       run(() => restoreTransactions(before, ["b1"]));
       expect(ledger()[0]).toMatchObject({ ticker: CODE, fundProjId: "P-CLOSED" });
     });
+  });
+});
+
+describe("renaming a holding", () => {
+  it("keeps its row, id and metadata, cash and custom alike", () => {
+    for (const [ticker, quoteSource] of [
+      ["EXAMPLE CASH", "cash"],
+      ["EXAMPLE-CUSTOM", "market"],
+    ] as const) {
+      const made = run(() =>
+        createHoldingViaLedger({
+          bucketId: "b1",
+          ticker,
+          englishName: ticker,
+          units: 5,
+          quoteSource,
+        }),
+      );
+      const id = made?.id ?? -1;
+      const renamed = `${ticker}-NEW`;
+      const returned = run(() =>
+        editHoldingViaLedger(id, { ticker: renamed, englishName: "Renamed name" }),
+      );
+      expect(returned).toMatchObject({ id, ticker: renamed, englishName: "Renamed name" });
+      expect(run(() => listHoldings("b1")).find((h) => h.id === id)).toMatchObject({
+        ticker: renamed,
+        englishName: "Renamed name",
+      });
+    }
+  });
+});
+
+describe("setting or clearing a fund on a saved row", () => {
+  // The closed fund runs on to 10 days ago, past the live fund's start 20 days ago:
+  // a buy between them is one the dates can't decide.
+  beforeEach(() => {
+    run(() => {
+      ctx()
+        .marketDb.update(fundCatalog)
+        .set({ cancelDate: day(10) })
+        .where(eq(fundCatalog.projId, "P-CLOSED"))
+        .run();
+      recordTransactions("b1", [row(15)]);
+    });
+  });
+  const saved = () => run(() => withFundReads(listTransactionsByBucket("b1")))[0];
+  const setFund = (fundProjId: string | null, daysAgo = 15) =>
+    run(() => {
+      const r = listTransactionsByBucket("b1")[0];
+      const patch = statedFundEdit({ ...r, tradeDate: day(daysAgo) }, fundProjId);
+      return updateTransaction(r.id, ["b1"], { ...patch, tradeDate: day(daysAgo) });
+    });
+
+  it("words the notice for entries to settle by their count", () => {
+    expect(fundPickLine(1)).toBe("1 entry needs its fund picked");
+    expect(fundPickLine(3)).toBe("3 entries need their fund picked");
+  });
+
+  it("reads a row the dates can't decide as needing a pick", () => {
+    expect(saved().fund).toMatchObject({ projId: "P-ACTIVE", flag: "needs_pick" });
+  });
+
+  it("carries a flagged row's funds, so its switch needs no second request", () => {
+    expect(
+      saved()
+        .fundCode?.funds.map((f) => f.projId)
+        .sort(),
+    ).toEqual(["P-ACTIVE", "P-CLOSED"]);
+    setFund("P-CLOSED");
+    expect(saved().fundCode).toBeUndefined();
+  });
+
+  it("stores a fund that was open on the row's date, and follows it", () => {
+    setFund("P-CLOSED");
+    expect(saved()).toMatchObject({ fundProjId: "P-CLOSED", fundClassName: "main" });
+    expect(saved().fund).toMatchObject({ projId: "P-CLOSED", by: "pick", flag: null });
+  });
+
+  it("clears a pick back to the date rule", () => {
+    setFund("P-CLOSED");
+    setFund(null);
+    expect(saved()).toMatchObject({ fundProjId: null, fundClassName: null });
+    expect(saved().fund).toMatchObject({ flag: "needs_pick" });
+  });
+
+  it("marks the holding to check, and names its fund for the Advisor, until a pick", () => {
+    const held = () => run(() => listHoldings("b1"));
+    const rowId = run(() => listTransactionsByBucket("b1")[0].id);
+    expect(held()[0].fundCheck).toEqual({ count: 1, firstRowId: rowId });
+    expect(run(() => sharedCodeFunds(held()))).toEqual([
+      { ticker: CODE, fund: "Example Live Fund", status: "live", check: true },
+    ]);
+    setFund("P-CLOSED");
+    expect(held()[0].fundCheck).toBeUndefined();
+    expect(run(() => sharedCodeFunds(held()))).toEqual([
+      { ticker: CODE, fund: "Example Closed Fund", status: "closed", check: false },
+    ]);
+  });
+
+  it("refuses a fund that wasn't open on the row's date", () => {
+    expect(() => setFund("P-CLOSED", 5)).toThrow(FundChoiceError);
+    expect(saved().fundProjId).toBeNull();
   });
 });

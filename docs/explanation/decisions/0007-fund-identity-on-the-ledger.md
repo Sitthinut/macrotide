@@ -150,6 +150,7 @@ the current data already shows impossible is refused when it is written.
 | **Renames, handovers, more funds** | | |
 | A fund renamed its code | Its rows under both codes resolve to it, as one position | The code log (section 4) keeps the old code under the fund |
 | A code moved from one share class to another | Each class's window from its own NAV history, then the dates the class refresh saw it carry the code; else the live class | Classes of one fund share the fund's SEC dates, so only their own prices and the code log separate them |
+| A live fund renamed away, and another fund took its old code | Under the old code, the renamed fund's window ends the day before the taker starts; rows since then are the taker's by date, and the default is the fund carrying the code now | A live fund has no cancel date, and its own prices run on under its new code, so the taker opening is the evidence that it left |
 | More than two funds over a code's life | The windows in start order; each neighbouring pair is judged as above | Every overlap is between neighbours |
 | **Picks and the switch** | | |
 | The evidence decides | No switch shown | Asking would only let the operator contradict the data |
@@ -157,6 +158,7 @@ the current data already shows impossible is refused when it is written.
 | A pick the data supports | The picked fund | The pick is the fact |
 | A pick corrected data no longer supports | The date rule; the row is flagged; the pick stays stored | The ledger never loses what someone said, and never follows it into an impossible answer |
 | A pick the current data shows impossible | Refused at write | Storing it would only create a flagged row |
+| A Balance written by editing a holding's units | The holding's fund, stated on the row; a stated Balance fits while that fund holds a position, even after it closed | The operator edited that holding, so its fund is the fact; the edit is dated today, which the date alone could read as another fund |
 | **Broker rows** | | |
 | Any broker row | The rule above; never a pick | A broker sends a code, not a fund; its duplicate check keeps comparing that code |
 

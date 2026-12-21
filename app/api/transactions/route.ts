@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withDb } from "@/lib/api/with-db";
 import { listBuckets } from "@/lib/db/queries/buckets";
 import { listEarmarks } from "@/lib/db/queries/earmarks";
+import { withFundReads } from "@/lib/db/queries/fund-links";
 import { foldableEvents } from "@/lib/db/queries/resolve-derived-units";
 import {
   listTransactionsByBucket,
@@ -26,9 +27,9 @@ export async function GET(req: Request) {
     const owned = listBuckets();
     if (bucket) {
       if (!owned.some((b) => b.id === bucket)) return NextResponse.json([]);
-      return NextResponse.json(listTransactionsByBucket(bucket));
+      return NextResponse.json(withFundReads(listTransactionsByBucket(bucket)));
     }
-    return NextResponse.json(listTransactionsForBuckets(owned.map((b) => b.id)));
+    return NextResponse.json(withFundReads(listTransactionsForBuckets(owned.map((b) => b.id))));
   });
 }
 

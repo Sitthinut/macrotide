@@ -43,11 +43,13 @@ import {
   retiredClassTicker,
   tickerKey,
 } from "../../market/sources";
-import { datedClosedFund, FOREVER, type FundWindow } from "../../portfolio/reused-code";
+import { type DatedFund, fundWindows } from "../../portfolio/fund-windows";
 import { searchFundIds, searchFundIdsScored } from "../../search/fund-index";
 import { getMarketDb } from "../context";
+import { marketMemo } from "../market-memo";
 import {
   fundCatalog,
+  fundCodeClaims,
   fundFees,
   fundQuotes,
   fundShareClasses,
@@ -1320,21 +1322,18 @@ export function resolveFundToBind(ticker: string): CatalogSymbol | null {
     : owner;
 }
 
-/** One of the funds that have carried a code, with the days it can have been held
- * ("" / {@link FOREVER} when the SEC publishes no start or end). */
-export interface FundUnderCode extends FundWindow {
+/** One of the funds that have carried a code, with the days it can have been held,
+ * filled from the evidence ({@link fundWindows}). */
+export interface FundUnderCode extends DatedFund {
   symbol: CatalogSymbol;
-  /** Can be held under the code itself (see {@link listFundsUnderCode}). */
-  holdable: boolean;
   closed: boolean;
-  /** The SEC cancel date (ISO day), when published. */
+  /** When it ended (ISO day), as filled from the evidence; null while open. */
   closedOn: string | null;
-  /** The day it began (ISO day), when the SEC publishes it: see {@link listFundsUnderCode}. */
+  /** When it began (ISO day), as filled from the evidence; null when nothing says. */
   startedOn: string | null;
+  /** A closed fund with both ends known. */
+  datedAndClosed: boolean;
 }
-/** A new fund takes subscriptions before its inception, and a fixed-term fund's
- * successor sells while the old term is still running. */
-const OFFERING_DAYS = 14;
 
 /** A fund class that has carried a code. A named class's code IS its class name, which
  * outlives its claim on the code. */
@@ -1347,9 +1346,22 @@ const carriedCode = (keys: string[]) =>
     ),
   );
 
+/** The classes the code log says carried these codes (as {@link tickerKey}s). */
+const claimsFor = (keys: string[]) =>
+  getMarketDb()
+    .select({
+      codeKey: fundCodeClaims.codeKey,
+      projId: fundCodeClaims.projId,
+      className: fundCodeClaims.className,
+    })
+    .from(fundCodeClaims)
+    .where(inArray(fundCodeClaims.codeKey, keys))
+    .all();
+
 /**
- * Which of these codes (as {@link tickerKey}s) two or more funds have carried. One
- * query for all of them, since nearly every code is used once.
+ * Which of these codes (as {@link tickerKey}s) two or more funds have carried, by the
+ * catalog and the code log. One query each for all of them, since nearly every code
+ * is used once.
  */
 export function sharedCodes(keys: string[]): Set<string> {
   const wanted = new Set(keys.filter(Boolean));
@@ -1374,16 +1386,44 @@ export function sharedCodes(keys: string[]): Set<string> {
     add(c.ticker, c.projId);
     if (c.className !== "main") add(c.className, c.projId);
   }
+  for (const c of claimsFor([...wanted])) add(c.codeKey, c.projId);
   return new Set([...fundsOf].filter(([, funds]) => funds.size > 1).map(([k]) => k));
 }
 
+/** First and last day priced under each of these NAV tickers, merged. */
+function navRange(tickers: string[]): { first: string; last: string } | null {
+  if (tickers.length === 0) return null;
+  const r = getMarketDb()
+    .select({
+      first: sql<string | null>`min(${navHistory.date})`,
+      last: sql<string | null>`max(${navHistory.date})`,
+    })
+    .from(navHistory)
+    .where(
+      inArray(
+        navHistory.ticker,
+        tickers.map((t) => quoteCacheKey("thai_mutual_fund", t)),
+      ),
+    )
+    .get();
+  return r?.first && r.last ? { first: r.first.slice(0, 10), last: r.last.slice(0, 10) } : null;
+}
+
 /**
- * The funds in the catalog that have carried `ticker`, as their own code or as the
- * code of one of their share classes (retired ones included).
+ * The funds in the catalog that have carried `ticker`, as their own code, as the code
+ * of one of their share classes (retired ones included), or by the code log, each with
+ * its window filled from the evidence ({@link fundWindows}). With more than one, each
+ * fund's own prices count as evidence: those under a key no other fund carries (its
+ * retired classes' moved history, or a class code of its own), never the shared code.
+ * Every fold asks this for every code, so it is remembered until market.db changes.
  */
-export function listFundsUnderCode(ticker: string): FundUnderCode[] {
+export function listFundsUnderCode(ticker: string): readonly FundUnderCode[] {
+  if (!tickerKey(ticker)) return [];
+  return marketMemo(`under ${ticker}`, () => readFundsUnderCode(ticker));
+}
+
+function readFundsUnderCode(ticker: string): FundUnderCode[] {
   const key = tickerKey(ticker);
-  if (!key) return [];
   const db = getMarketDb();
   const classOf = new Map<string, ShareClassRow>();
   for (const c of db
@@ -1392,6 +1432,8 @@ export function listFundsUnderCode(ticker: string): FundUnderCode[] {
     .where(carriedCode([key]))
     .all())
     if (c.ticker || !classOf.has(c.projId)) classOf.set(c.projId, c);
+  const claimed = new Map<string, string>();
+  for (const c of claimsFor([key])) if (!claimed.has(c.projId)) claimed.set(c.projId, c.className);
   const funds = db
     .select({
       projId: fundCatalog.projId,
@@ -1404,13 +1446,13 @@ export function listFundsUnderCode(ticker: string): FundUnderCode[] {
     .where(
       or(
         sql`upper(${fundCatalog.abbrName}) = ${key}`,
-        inArray(fundCatalog.projId, [...classOf.keys()]),
+        inArray(fundCatalog.projId, [...new Set([...classOf.keys(), ...claimed.keys()])]),
       ),
     )
     .all();
-  const classNames = new Map<string, string[]>();
+  const classesOf = new Map<string, ShareClassRow[]>();
   for (const c of db
-    .select({ projId: fundShareClasses.projId, className: fundShareClasses.className })
+    .select(SHARE_CLASS_COLS)
     .from(fundShareClasses)
     .where(
       inArray(
@@ -1419,53 +1461,52 @@ export function listFundsUnderCode(ticker: string): FundUnderCode[] {
       ),
     )
     .all())
-    classNames.set(c.projId, [...(classNames.get(c.projId) ?? []), c.className]);
-  const day = (d: string | null) => (d && /^\d{4}-\d{2}-\d{2}/.test(d) ? d.slice(0, 10) : null);
-  const startOf = (f: (typeof funds)[number]) =>
-    [f.initDate, f.regisDate].map(day).filter(Boolean).sort()[0] ?? null;
-  const closedStarts = funds
-    .filter((f) => f.status !== "active")
-    .map(startOf)
-    .filter((d): d is string => !!d);
-  return funds.map((f) => {
+    classesOf.set(c.projId, [...(classesOf.get(c.projId) ?? []), c]);
+  const shared = funds.length > 1;
+  const evidence = funds.map((f) => {
     const cls = classOf.get(f.projId);
-    const names = classNames.get(f.projId);
+    const own = classesOf.get(f.projId) ?? [];
+    const names = own.map((c) => c.className);
+    const className = cls?.className ?? claimed.get(f.projId) ?? "main";
     // A fund sold only as named classes was never held under its parent code, so which
-    // class was meant is unknown: it can contest the code but not be bound to.
-    const holdable = !!cls || !names || names.includes("main");
-    // A live fund that took a closed fund's code can carry that fund's inception date
-    // (the SEC copies it to the new registration): it then claims to have begun no
-    // later than the fund it replaced. Its registration is when it really began, and
-    // its own NAV starts there, so that is its start. An older fund that began on its
-    // own before the closed one keeps both dates early and is unchanged.
-    const inherited = f.status === "active" && closedStarts.some((c) => (startOf(f) ?? c) <= c);
-    const start = inherited
-      ? ([f.initDate, f.regisDate].map(day).filter(Boolean).sort().at(-1) ?? null)
-      : startOf(f);
-    const end = f.status === "active" ? null : day(f.cancelDate);
+    // class was meant is unknown: it can contest the code but not be bound to. A code
+    // the log says the class carried counts as held under it.
+    const holdable = !!cls || claimed.has(f.projId) || names.length === 0 || names.includes("main");
+    const ownKeys = shared
+      ? [
+          ...own.map((c) => retiredClassTicker(f.projId, c.className)),
+          ...own
+            .filter((c) => c.ticker && tickerKey(c.ticker) !== key)
+            .map((c) => c.ticker as string),
+        ]
+      : [];
     return {
-      symbol: {
-        projId: f.projId,
-        className: cls?.className ?? "main",
-        currentTicker: ticker,
-        isin: cls?.isin ?? null,
-      },
-      from: start
-        ? new Date(Date.parse(start) - OFFERING_DAYS * 86_400_000).toISOString().slice(0, 10)
-        : "",
-      until: end ?? FOREVER,
-      datedAndClosed: holdable && !!start && !!end,
+      projId: f.projId,
+      className,
+      isin: cls?.isin ?? null,
+      live: f.status === "active",
       holdable,
-      closed: f.status !== "active",
-      closedOn: f.status === "active" ? null : day(f.cancelDate),
-      startedOn: start,
+      initDate: f.initDate,
+      regisDate: f.regisDate,
+      cancelDate: f.cancelDate,
+      ownNav: shared ? navRange(ownKeys) : null,
+      // Live, its classes listed and none carries the code now: the log's record of a
+      // rename. A live fund the class refresh hasn't listed yet has no classes, and
+      // still carries the code.
+      leftCode: f.status === "active" && !cls && claimed.has(f.projId) && own.length > 0,
     };
   });
-}
-
-/** The closed fund a trade dated `date` was in ({@link datedClosedFund}), as an anchor. */
-export function closedFundOnDate(funds: FundUnderCode[], date: string): CatalogSymbol | null {
-  return datedClosedFund(funds, date)?.symbol ?? null;
+  return fundWindows(evidence).map((w) => {
+    const isin = evidence.find((e) => e.projId === w.projId)?.isin ?? null;
+    return {
+      ...w,
+      symbol: { projId: w.projId, className: w.className, currentTicker: ticker, isin },
+      closed: !w.live,
+      closedOn: w.live ? null : w.end,
+      startedOn: w.start,
+      datedAndClosed: w.holdable && !!w.start && !!w.end,
+    };
+  });
 }
 
 /**
@@ -1529,14 +1570,23 @@ export function resolveCatalogSymbol(input: {
  * (the old series was moved there, see `upsertShareClasses`), else the held ticker
  * itself (custom assets, US holdings, anything off-catalog). Every valuation read
  * builds its cache key from this, so a holding is never priced as another fund.
+ * Remembered until market.db changes: every fold asks it for every position.
  */
-export function navTickerFor(input: {
+export function navTickerFor(input: NavTickerInput): string {
+  const { ticker, quoteSource, catalogProjId, catalogClassName, catalogIsin } = input;
+  const key = JSON.stringify([ticker, quoteSource, catalogProjId, catalogClassName, catalogIsin]);
+  return marketMemo(`nav ${key}`, () => readNavTicker(input));
+}
+
+interface NavTickerInput {
   ticker: string;
   quoteSource?: string | null;
   catalogProjId?: string | null;
   catalogClassName?: string | null;
   catalogIsin?: string | null;
-}): string {
+}
+
+function readNavTicker(input: NavTickerInput): string {
   const sym = resolveCatalogSymbol(input);
   if (sym) return sym.currentTicker;
   const { catalogProjId: projId, catalogClassName: className } = input;

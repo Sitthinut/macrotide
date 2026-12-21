@@ -12,6 +12,7 @@
 import { getFeederLookThroughHoldings } from "@/lib/db/queries/feeder-enrichment";
 import { getFundTopHoldings } from "@/lib/db/queries/fund-enrichment";
 import { resolveFundToBind } from "@/lib/db/queries/funds";
+import { tickerKey } from "@/lib/market/sources";
 import type { Holding } from "@/lib/static/types";
 import type { LookThrough } from "./health";
 import {
@@ -67,11 +68,13 @@ export function computeLookThrough(holdings: Holding[]): LookThrough | null {
   const totalBook = holdings.reduce((s, h) => s + h.value, 0);
   if (totalBook <= 0) return null;
 
-  // Group by ticker (a fund may sit in several buckets) → value + class.
+  // Group by position (a fund may sit in several buckets; two funds under one code
+  // are two positions) → value + class.
   const byTicker = new Map<string, { value: number; isEquity: boolean; held: Holding }>();
   for (const h of holdings) {
-    const prev = byTicker.get(h.ticker);
-    byTicker.set(h.ticker, {
+    const at = tickerKey(h.positionKey ?? h.ticker);
+    const prev = byTicker.get(at);
+    byTicker.set(at, {
       value: (prev?.value ?? 0) + h.value,
       isEquity: prev?.isEquity || h.class === "equity",
       held: prev?.held ?? h,
@@ -79,10 +82,10 @@ export function computeLookThrough(holdings: Holding[]): LookThrough | null {
   }
 
   const funds: FundLookThroughInput[] = [];
-  for (const [ticker, { value, isEquity, held }] of byTicker) {
+  for (const { value, isEquity, held } of byTicker.values()) {
     const projId = fundOf(held);
     funds.push({
-      ticker,
+      ticker: held.ticker,
       bookWeight: value / totalBook,
       isEquity,
       underlying: projId ? underlyingFor(projId) : null,

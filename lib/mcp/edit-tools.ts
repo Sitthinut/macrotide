@@ -16,6 +16,7 @@ import "server-only";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { type Bucket, listBuckets } from "@/lib/db/queries/buckets";
+import { FundChoiceError, statedFundEdit } from "@/lib/db/queries/fund-links";
 import { canonicalTicker, catalogQuoteSource } from "@/lib/db/queries/funds";
 import type { HoldingRow } from "@/lib/db/queries/holdings";
 import {
@@ -108,6 +109,17 @@ const txnEdit = z.object({
   pricePerUnit: z.number().finite().nonnegative().nullable().optional(),
   fee: z.number().finite().nonnegative().nullable().optional(),
   note: z.string().trim().max(500).nullable().optional(),
+  fundProjId: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .nullable()
+    .optional()
+    .describe(
+      "Under a code more than one fund has used: the fund the row means (its fundProjId, from " +
+        "read_transactions or find_funds), or null to clear a pick and let the date decide.",
+    ),
 });
 type TxnEdit = z.infer<typeof txnEdit>;
 
@@ -252,6 +264,25 @@ function patchFor(row: Transaction, edit: TxnEdit): TxnPatch {
     const source = catalogQuoteSource([ticker]).get(tickerKey(ticker));
     if (source === "thai_mutual_fund") patch.quoteSource = source;
     else if (row.quoteSource === "thai_mutual_fund") patch.quoteSource = "market";
+  }
+  try {
+    Object.assign(
+      patch,
+      statedFundEdit(
+        {
+          bucketId: row.bucketId,
+          ticker: patch.ticker ?? row.ticker,
+          kind,
+          tradeDate: patch.tradeDate ?? row.tradeDate,
+          quoteSource: patch.quoteSource ?? row.quoteSource,
+        },
+        edit.fundProjId,
+      ),
+    );
+  } catch (e) {
+    if (e instanceof FundChoiceError)
+      throw new ToolInputError(`Transaction ${row.id}: ${e.message} Nothing was changed.`);
+    throw e;
   }
   return patch;
 }

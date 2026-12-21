@@ -32,7 +32,7 @@ app.db but share the real market.db read-write (same warm cache as real users).
 |---|---|---|
 | `buckets` | Portfolio slices (Core, SSF, experiment, …) | `target_allocation` (JSON), `target_model_id`, `position` (sidebar order), `user_id` |
 | `transactions` | The canonical event ledger — the single source of truth for positions ([ADR 0004](../explanation/decisions/0004-unified-ledger-positions-derived.md)). DELTAS (`buy`/`sell`/`dividend`/`fee`/`split`/`reinvest`) move a position; ANCHORS (`opening`/`snapshot`) assert an absolute position at a date. | `bucket_id` (FK, cascade), `kind` (TEXT, Zod-validated), `trade_date` (economic event date), `units`, `price_per_unit` (avg cost on anchors), signed THB `amount` (the return primitive; 0 for a snapshot, −cost for a costed opening), `fee`, `quote_source`, `fx_to_thb`, `import_batch_id`; `fund_proj_id` + `fund_class_name`, the share class someone **stated** for the row (an operator or agent pick under a code more than one fund has used), never filled in by the app ([ADR 0007](../explanation/decisions/0007-fund-identity-on-the-ledger.md)). **No `user_id`** — scoped through its bucket. |
-| `holdings` | A DERIVED projection of the ledger (one row per held ticker), reconciled after every ledger write — not typed directly. Stores no position columns: `units`/`avg_cost` are folded from the ledger on READ (`listHoldings`/`getHolding` overlay the live position — ADR 0004), so they always reflect the latest NAV and can't go stale; `avg_cost` is `null` when cost is unknown. The row also stores portfolio/source/color and custom-asset metadata. The `ticker` is stored in its official **catalog case** (custom/cash keep the typed case) and matched case-insensitively (`tickerKey`). For catalog-backed funds, fund facts (`thai_name`, `english_name`, `category`, `asset_class`, `region`, `ter`) **and the current symbol** are read from `market.db` at read time and stale `app.db` values are ignored — resolved through a **layered, most-stable-first** catalog anchor — `catalog_isin` → `(catalog_proj_id, catalog_class_name)` — so even a multi-class rebrand (which changes the ticker *and* the class_name) stays linked where an ISIN is published (#235). A US (`market`) holding anchors instead on `catalog_figi` (its composite FIGI — the rename-persistent US security id), so a US ticker rename (FB→META) resolves the same way. | `bucket_id` (FK, cascade), `quote_source` (routing key), `catalog_isin` + `catalog_proj_id` + `catalog_class_name` (the layered Thai share-class anchor) + `catalog_figi` (the US anchor); all `null` for custom/cash. (The SEC `unique_id` is an AMC/company code, not a security id, so it is NOT used as an anchor.) Read overlay + projection: `lib/db/queries/holdings.ts`, `lib/db/queries/holding-enrichment.ts`, `lib/db/queries/project-holdings.ts`. |
+| `holdings` | A DERIVED projection of the ledger (one row per held position: per fund, so two funds under one code are two rows, keyed by `position_key`), reconciled after every ledger write — not typed directly. Stores no position columns: `units`/`avg_cost` are folded from the ledger on READ (`listHoldings`/`getHolding` overlay the live position — ADR 0004), so they always reflect the latest NAV and can't go stale; `avg_cost` is `null` when cost is unknown. The row also stores portfolio/source/color and custom-asset metadata. The `ticker` is stored in its official **catalog case** (custom/cash keep the typed case) and matched case-insensitively (`tickerKey`). For catalog-backed funds, fund facts (`thai_name`, `english_name`, `category`, `asset_class`, `region`, `ter`) **and the current symbol** are read from `market.db` at read time and stale `app.db` values are ignored — resolved through a **layered, most-stable-first** catalog anchor — `catalog_isin` → `(catalog_proj_id, catalog_class_name)` — so even a multi-class rebrand (which changes the ticker *and* the class_name) stays linked where an ISIN is published (#235). A US (`market`) holding anchors instead on `catalog_figi` (its composite FIGI — the rename-persistent US security id), so a US ticker rename (FB→META) resolves the same way. | `bucket_id` (FK, cascade), `quote_source` (routing key), `catalog_isin` + `catalog_proj_id` + `catalog_class_name` (the layered Thai share-class anchor) + `catalog_figi` (the US anchor); all `null` for custom/cash. (The SEC `unique_id` is an AMC/company code, not a security id, so it is NOT used as an anchor.) Read overlay + projection: `lib/db/queries/holdings.ts`, `lib/db/queries/holding-enrichment.ts`, `lib/db/queries/project-holdings.ts`. |
 | `plans` | The investment plan | Single-row in v1; `markdown`, `selected_model_id`, `user_id` |
 | `journal_entries` | Notes, decisions, questions and reading (`kind` is one of `note`, `decision`, `question`, `reading`) | `kind`, `tags` (JSON), `pinned`, `archived_at`, `user_id` |
 | `model_portfolios` | Built-in + custom model allocations | `built_in`, `allocation` (JSON slices: label, pct, optional ticker, color and `assetClass`), risk/return metadata, `user_id`. A custom template's return, volatility and fee are estimated from its mix on read ([`lib/portfolio/model-figures.ts`](../../lib/portfolio/model-figures.ts)); built-ins keep their written figures and are never edited in place. A plan's target is `plans.selected_model_id`; a portfolio's own is `buckets.target_model_id` |
@@ -139,57 +139,59 @@ fetched as the fund that owns it in this table (`primeFromClassTable` in
 `lib/market/cache.ts`), since the SEC's lookup by code can answer with the closed
 fund.
 
-A holding **first recorded after the handover** is anchored by its trade dates
-(`closedFundBehind` in `lib/db/queries/project-holdings.ts`, run by every ledger
-write). It goes to a closed fund only when, for every trade behind the units held
-now, that is the one fund under the code that can have been held that day
-(`datedClosedFund` in `lib/portfolio/reused-code.ts`, the rule the Record sheet's
-preview uses too). A fund's days run from 14 days before its start (`init_date` or
-`regis_date`, the earlier) for the offering period, up to and including its
-`cancel_date`, the day of its last NAV, so a Balance from its final statement is the
-closed fund's. A live fund that took over a recycled
-code often carries the closed fund's `init_date` and only its own, later `regis_date`
-(its NAV starts there, not at the inherited date), so a live fund whose start is no
-later than a closed fund's under the same code starts from the later of the two
-(`listFundsUnderCode` in `lib/db/queries/funds.ts`). This matches the NAV cut-off
-above, which keeps the cancel date's NAV with the closed fund and drops only later
-rows; an inherited inception gives no cut-off, so the cancel date alone splits the
-history. Trades from before the position was last
-sold out, or before its latest Balance, don't count, and a Balance counts by the date
-it is recorded for. When a date is missing, or two funds fit, the holding goes to the
-code's current owner (`resolveFundToBind` in `lib/db/queries/funds.ts`). That is the
-fund whose class claims the code, except that a live fund wins it from a closed one.
-The class refresh already gives the code to a live fund it lists; until it does, a
-live fund with a catalog row and no class rows still wins, and its holding prices
-under the fund's own anchor-scoped ticker, since the code's cached NAV is still the
-closed fund's. Once the refresh lists the live fund, the holding resolves to its new
-class under the code. A live fund sold only as named classes can't be held under its
-parent code, so the code stays with the closed fund's class.
+**Which fund a row is** is read at the fold, never frozen ([ADR 0007](../explanation/decisions/0007-fund-identity-on-the-ledger.md)):
+`keyByFund` in `lib/db/queries/fund-positions.ts` resolves every Thai-fund row of a
+portfolio under one code, in date order, with the pure rule in
+`lib/portfolio/fund-windows.ts`. Each fund under the code gets a window filled from
+the evidence in order: the SEC dates (the earlier of `init_date` and `regis_date`, set
+aside when before the `proj_id` year or, for a live fund, no later than a closed
+fund's start under the code, which is a copied inception), then the fund's own NAV
+history, then the `proj_id` year after the previous fund's end; an end is the
+`cancel_date`, then the last own NAV day, then the day before the next fund's start.
+A live fund renamed away from the code (only the code log says it carried it) ends
+there the day before the next fund under the code starts. A window opens 14 days
+before the start for the offering period and includes its end day. A row then reads as: a pick the data supports; for a sell, dividend, fee, split
+or reinvest, the one fund holding a position; else its date (in an offering overlap
+or on a handover day a buy or opening goes to the newer fund, anything else to the
+older; before the first fund, the first; after the last, the latest; in a gap, a
+subscription to the next fund and anything else to the previous). When two windows
+overlap beyond that, or undated funds leave not exactly one live, the row reads as
+the live fund (else the latest) and is flagged `needs_pick`.
 
-The operator can pick the fund instead (`fundProjId` on a transaction row, or on an
-Advisor holding proposal). The pick is stored on the row it was made on
-(`fund_proj_id`, `fund_class_name`) and also goes to the rebuild as a bind hint and decides
-only where the dates would: a holding not bound yet, or one sold out and bought
-again, and a holding bought again after its fund closed never goes back to that fund
-by a pick. It must be a fund that has used the code and can be held under it, one per
-code per write, with a price on the date of every row whose units come from its baht
-figure (one given no units); anything else is refused before writing (`fundChoices`
-in `lib/db/queries/fund-links.ts`). A pick of another fund than the one the portfolio
-holds the code as is refused unless the write sells that holding out first; the
-write is undone (`withFundLinks`). A pick on a row moved to a renamed fund's ledger
-code is dropped. The Record sheet offers only the funds that can have been held on
-the rows' dates, and waits for the lookup before it saves. Every write path reports the fund a shared code is
-linked to and why (`linkedTo`: by the holding it joined, the pick, or the dates).
-A portfolio holds one fund per code, so trades dated in the other fund's time are
-counted with the fund it holds; the Record sheet says so before saving.
+The fold rewrites each row's ticker to its **position key**, the ticker its fund's
+NAV is cached under (`navTickerFor`): the current code, or a retired class's
+anchor-scoped ticker once another fund took the code. So two funds under one code
+are two positions, each priced and charted on its own, and a renamed fund's rows
+under its old and new codes fold as one. A holdings row stores its key in
+`position_key` (unique per portfolio) and shows the fund's current code, or the code
+its rows were recorded under for an anchor-scoped key; the rebuild writes the fund
+the fold resolved, so a corrected date or a fund listed late moves the row, and a
+read that finds a folded position with no row rebuilds that portfolio once. Editing
+or deleting a holding acts on the rows keyed to its position only. The position
+screen opens a holding by its key (`positionRef` in `lib/market/sources.ts`).
 
-The anchor is chosen once: correcting a trade's date later doesn't move it, so a
-holding on the wrong fund has to be deleted and recorded again. The exception is a
-closed fund's holding that the ledger shows sold out and then bought again after the
-fund's `cancel_date` (trades entered out of order): that is a new holding, and is
-anchored like one. A baht-only buy or Balance of a closed fund whose NAV isn't cached
-yet keeps its holdings row, so the quote refresh fetches the NAV, but stays out of the
-holdings list until it arrives.
+The operator can pick the fund (`fundProjId` on a transaction row, or on an Advisor
+holding proposal). The pick is stored on the row it was made on (`fund_proj_id`,
+`fund_class_name`). A pick the current data shows impossible (the fund's window
+doesn't hold the row's date, and the row doesn't act on a position the fund could
+hold) is refused when written, naming the fund's dates (`fundChoices` in
+`lib/db/queries/fund-links.ts`). If corrected data later contradicts a stored pick,
+the read follows the rule, flags the row `pick_contradicted`, and keeps the pick.
+Editing a saved row (`PATCH /api/transactions/[id]`, the Advisor's `edit_transactions`)
+can state a fund, checked the same way, or clear it back to the date rule; History's
+editor offers the same switch for a row that needs a pick or whose pick is
+contradicted, and the history load carries that row's funds so the switch needs no
+second request. A holding with such rows gets an amber dot beside its name in the
+holdings list; its position screen says "1 entry needs its fund picked" above its
+entries, with a "Pick fund" link that opens the first such row in History's editor;
+the row shows the dot and "Pick fund", and its editor says why. Under a shared code, the
+Advisor's `read_portfolio`, `read_performance` and `read_transactions` name each
+holding's or row's fund (Closed or Live) and these flags. The Record sheet shows the fund switch only for a row the dates can't decide, and
+every write path reports the fund each row read as and why (`linkedTo`: by the pick,
+the position it acts on, or the date), marking a row that needs a pick. A baht-only
+buy or Balance of a closed fund whose NAV isn't cached yet keeps its holdings row, so
+the quote refresh fetches the NAV, but stays out of the holdings list until it
+arrives.
 
 Rows are populated by the same SEC general-info/profiles enumeration that builds
 the catalog, de-duped per class — **no extra API calls**. Queries live in

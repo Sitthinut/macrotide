@@ -1,5 +1,6 @@
 import "server-only";
-import { navTickerKey, navTickersForBuckets } from "@/lib/db/queries/nav-tickers";
+import { keyByFund } from "@/lib/db/queries/fund-positions";
+import { navTickerKey } from "@/lib/db/queries/nav-tickers";
 import { listFundQuotes } from "@/lib/db/queries/quotes";
 import { foldableEvents } from "@/lib/db/queries/resolve-derived-units";
 import type { Transaction } from "@/lib/db/queries/transactions";
@@ -112,23 +113,14 @@ export async function computeTransactionAnalytics(
   ledger: readonly Transaction[],
   opts: AnalyticsOptions,
 ): Promise<TransactionAnalytics> {
-  // Where each held ticker's NAV is cached (a renamed fund's current code, or a
-  // retired class's anchor-scoped ticker after a different fund took its code).
-  const navTickers = navTickersForBuckets(ledger.map((r) => r.bucketId));
-  // Positions are reported per ticker across portfolios, so two funds that carried the
-  // same code would merge. Fold a holding priced elsewhere than its code under both,
-  // and give it its code back (`codeOf`) in the result.
+  // Each row keyed by its fund (ADR 0007): its ticker is the ticker its fund is priced
+  // under, so two funds that carried one code fold apart. A fund whose code another
+  // fund has taken gets its code back (`codeOf`) in the result.
+  const rows = keyByFund(ledger);
   const codes = new Map<string, string>();
-  const navTickerOf = new Map<string, string>();
-  const underOwnFund = (r: Transaction): Transaction => {
-    const nav = navTickers.get(navTickerKey(r.bucketId, r.ticker));
-    if (!nav) return r;
-    const ticker = `${tickerKey(r.ticker)} ${nav}`;
-    codes.set(ticker, r.ticker);
-    navTickerOf.set(ticker, nav);
-    return { ...r, ticker };
-  };
-  const rows = ledger.map(underOwnFund);
+  for (const r of rows)
+    if (r.fundRead && parseRetiredClassTicker(r.ticker))
+      codes.set(r.ticker, r.fundRead.recordedTicker);
   const codeOf = <T extends { ticker: string }>(x: T): T => ({
     ...x,
     ticker: codes.get(x.ticker) ?? x.ticker,
@@ -139,7 +131,7 @@ export async function computeTransactionAnalytics(
   // value-over-time always reflect the latest NAV — never a unit count frozen at
   // save (ADR 0004). An anchor still unpriceable is dropped (not folded as zero) so
   // it can't wipe a position — foldableEvents matches the holdings projection.
-  const txns = foldableEvents(ledger).map(underOwnFund).map(toLedgerTxn);
+  const txns = foldableEvents(rows).map(toLedgerTxn);
   const countUninvestedCash = opts.countUninvestedCash ?? true;
   const reservedTickers = opts.reservedTickers;
 
@@ -189,8 +181,7 @@ export async function computeTransactionAnalytics(
     marketValue = 0;
     ({ irr, irrUnavailable } = solveIrr(txns, null, opts.asOf, cashFlows));
   } else {
-    const navKeyOf = (source: string, ticker: string) =>
-      quoteCacheKey(source, navTickerOf.get(ticker) ?? ticker);
+    const navKeyOf = (source: string, ticker: string) => quoteCacheKey(source, ticker);
     const cacheKeys = held.map((p) => navKeyOf(sourceOf(p), p.ticker));
     const navByKey = new Map<string, number>();
     for (const q of listFundQuotes(cacheKeys)) {
@@ -224,7 +215,7 @@ export async function computeTransactionAnalytics(
       // key, but until that series is fetched it may have none. Value it at its last
       // recorded price, then its average cost, and say so in `estimatedPrices`; with
       // neither it is unpriced like any other position, never silently dropped.
-      if (nav === undefined && parseRetiredClassTicker(navTickerOf.get(p.ticker) ?? "")) {
+      if (nav === undefined && parseRetiredClassTicker(p.ticker)) {
         const fallback = retiredFallbackPrice(ownPrice.get(keyOf(p)), p.costBasis, p.units);
         if (fallback) {
           nav = fallback.price;

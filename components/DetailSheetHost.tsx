@@ -13,7 +13,7 @@ import { FundDetailSheet } from "@/components/FundDetailSheet";
 import { Modal } from "@/components/Modal";
 import type { RecordTarget } from "@/components/RecordSheet";
 import { UsSecurityDetailSheet } from "@/components/UsSecurityDetailSheet";
-import { tickerKey } from "@/lib/market/sources";
+import { positionRef, tickerKey } from "@/lib/market/sources";
 import { useDetailStack } from "@/lib/nav/detail-stack";
 import type { Holding } from "@/lib/static/types";
 
@@ -104,7 +104,7 @@ export function DetailSheetHost({
           onOpenPosition
             ? () => {
                 clear();
-                onOpenPosition(h.ticker);
+                onOpenPosition(positionRef(h));
               }
             : undefined
         }

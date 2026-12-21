@@ -1,11 +1,22 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { recordCodeClaims } from "@/lib/db/code-claims";
 import { runWithDbContext } from "@/lib/db/context";
 import { createBucket } from "@/lib/db/queries/buckets";
 import { heldLedgerCodes, listHoldings } from "@/lib/db/queries/holdings";
-import { createHoldingViaLedger } from "@/lib/db/queries/project-holdings";
+import {
+  createHoldingViaLedger,
+  deleteHoldingViaLedger,
+  editHoldingViaLedger,
+  rebuildHoldingsForBucket,
+} from "@/lib/db/queries/project-holdings";
 import { insertTransactions, listTransactionsByBucket } from "@/lib/db/queries/transactions";
-import { fundCatalog, fundShareClasses } from "@/lib/db/schema";
+import {
+  fundCatalog,
+  fundShareClasses,
+  holdings as holdingsTable,
+  transactions as transactionsTable,
+} from "@/lib/db/schema";
 import { savedTicker } from "@/lib/portfolio/ledger-ticker";
 import { recordTransactions, txnInput } from "@/lib/portfolio/record-transactions";
 import { makeTestDbContext } from "@/tests/db-helpers";
@@ -89,7 +100,202 @@ beforeEach(() => {
   });
 });
 
+describe("a holding whose fund's class record changes", () => {
+  const idAfter = (change: () => void) =>
+    run(() => {
+      seedFund("P1", "EXAMPLE-OLD-A");
+      hold("b1", "EXAMPLE-OLD-A", 10);
+      const before = listHoldings("b1")[0].id;
+      change();
+      rebuildHoldingsForBucket("b1");
+      return [before, ...listHoldings("b1").map((x) => x.id)];
+    });
+
+  it("keeps its row when a single-class fund splits into named classes", () => {
+    const [before, ...after] = idAfter(() => {
+      ctx()
+        .marketDb.update(fundShareClasses)
+        .set({ className: "EXAMPLE-OLD-A" })
+        .where(eq(fundShareClasses.projId, "P1"))
+        .run();
+    });
+    expect(after).toEqual([before]);
+  });
+
+  it("keeps a row with no key yet, though its anchor is another fund's", () => {
+    const [before, ...after] = idAfter(() => {
+      ctx().appDb.update(holdingsTable).set({ positionKey: null, catalogProjId: "P-STALE" }).run();
+    });
+    expect(after).toEqual([before]);
+    expect(run(() => listHoldings("b1")[0])).toMatchObject({
+      catalogProjId: "P1",
+      positionKey: "EXAMPLE-OLD-A",
+    });
+  });
+
+  it("keeps its row when it recorded the fund but no class", () => {
+    const [before, ...after] = idAfter(() => {
+      ctx().appDb.update(holdingsTable).set({ catalogClassName: null }).run();
+    });
+    expect(after).toEqual([before]);
+  });
+});
+
+describe("correcting a holding's fund code", () => {
+  it("keeps the row and its details, now anchored to the other fund", () => {
+    const [id, returned] = run(() => {
+      seedFund("P1", "EXAMPLE-TYPED-A");
+      seedFund("P2", "EXAMPLE-MEANT-B");
+      const id =
+        createHoldingViaLedger({
+          bucketId: "b1",
+          ticker: "EXAMPLE-TYPED-A",
+          englishName: "Example",
+          quoteSource: "thai_mutual_fund",
+          units: 10,
+          category: "Kept category",
+        })?.id ?? -1;
+      return [id, editHoldingViaLedger(id, { ticker: "EXAMPLE-MEANT-B" })];
+    });
+    const corrected = {
+      id,
+      ticker: "EXAMPLE-MEANT-B",
+      positionKey: "EXAMPLE-MEANT-B",
+      units: 10,
+      category: "Kept category",
+      catalogProjId: "P2",
+      catalogClassName: "main",
+    };
+    expect(returned).toMatchObject(corrected);
+    expect(run(() => listHoldings("b1").map((x) => [x.id, x.catalogProjId, x.units]))).toEqual([
+      [id, "P2", 10],
+    ]);
+    expect(ctx().appDb.select().from(holdingsTable).get()?.category).toBe("Kept category");
+  });
+});
+
+describe("correcting a code to one the portfolio already holds", () => {
+  it.each([
+    ["added first", ["EXAMPLE-TYPED-A", "EXAMPLE-MEANT-B"]],
+    ["added second", ["EXAMPLE-MEANT-B", "EXAMPLE-TYPED-A"]],
+  ])("returns the holding the two became, the mistyped one %s", (_, order) => {
+    const [returned, listed] = run(() => {
+      seedFund("P1", "EXAMPLE-TYPED-A");
+      seedFund("P2", "EXAMPLE-MEANT-B");
+      for (const code of order) hold("b1", code, 10);
+      const typed = listHoldings("b1").find((x) => x.catalogProjId === "P1");
+      return [
+        editHoldingViaLedger(typed?.id ?? -1, { ticker: "EXAMPLE-MEANT-B" }),
+        listHoldings("b1"),
+      ];
+    });
+    expect(listed).toHaveLength(1);
+    expect(returned).toMatchObject({ id: listed[0].id, catalogProjId: "P2" });
+    expect(returned?.units).toBe(listed[0].units);
+  });
+});
+
+describe("a position key that passes from one row to another", () => {
+  const held = () =>
+    listHoldings("b1")
+      .map((x) => `${x.catalogProjId} ${x.positionKey} ${x.units}`)
+      .sort();
+
+  it("goes to the fund re-registered under the code", () => {
+    run(() => {
+      seedFund("P1", "EXAMPLE-OLD-A");
+      hold("b1", "EXAMPLE-OLD-A", 10);
+      ctx().marketDb.delete(fundShareClasses).run();
+      ctx().marketDb.delete(fundCatalog).run();
+      seedFund("P2", "EXAMPLE-OLD-A");
+      rebuildHoldingsForBucket("b1");
+    });
+    expect(run(held)).toEqual(["P2 EXAMPLE-OLD-A 10"]);
+  });
+
+  it("moves along when one held fund takes the code another gave up", () => {
+    const ids = () => new Map(listHoldings("b1").map((x) => [x.catalogProjId, x.id]));
+    const [before, after] = run(() => {
+      seedFund("P1", "EXAMPLE-A");
+      seedFund("P2", "EXAMPLE-B");
+      hold("b1", "EXAMPLE-A", 10);
+      hold("b1", "EXAMPLE-B", 20);
+      // Each row states its fund, so only the keys move.
+      for (const [code, projId] of [
+        ["EXAMPLE-A", "P1"],
+        ["EXAMPLE-B", "P2"],
+      ]) {
+        recordCodeClaims(ctx().marketDb, [{ code, projId, className: "main" }], "class_refresh");
+        ctx()
+          .appDb.update(transactionsTable)
+          .set({ fundProjId: projId, fundClassName: "main" })
+          .where(eq(transactionsTable.ticker, code))
+          .run();
+      }
+      const before = ids();
+      renameFundCode("P2", "EXAMPLE-C");
+      renameFundCode("P1", "EXAMPLE-B");
+      rebuildHoldingsForBucket("b1");
+      return [before, ids()];
+    });
+    expect(run(held)).toEqual(["P1 EXAMPLE-B 10", "P2 EXAMPLE-C 20"]);
+    expect(after).toEqual(before);
+  });
+});
+
+describe("editing a holding after a catalog rename, before any rebuild", () => {
+  // Held under the old code, then renamed: the stored key is still the old code.
+  const renamedUnbuilt = () =>
+    run(() => {
+      seedFund("P1", "EXAMPLE-OLD-A");
+      recordCodeClaims(
+        ctx().marketDb,
+        [{ code: "EXAMPLE-OLD-A", projId: "P1", className: "main" }],
+        "class_refresh",
+      );
+      hold("b1", "EXAMPLE-OLD-A", 10);
+      const id = ctx().appDb.select().from(holdingsTable).get()?.id ?? -1;
+      renameFundCode("P1", "EXAMPLE-NEW-B");
+      return id;
+    });
+
+  it("deletes the position's ledger rows, not only its holding", () => {
+    const id = renamedUnbuilt();
+    expect(run(() => deleteHoldingViaLedger(id))).toBe(true);
+    expect(run(() => listTransactionsByBucket("b1"))).toEqual([]);
+    expect(run(() => listHoldings("b1"))).toEqual([]);
+  });
+
+  it("edits the units the position has, not a position of zero", () => {
+    const id = renamedUnbuilt();
+    // The same units are no change: nothing is written.
+    const before = run(() => listTransactionsByBucket("b1"));
+    run(() => editHoldingViaLedger(id, { units: 10 }));
+    expect(run(() => listTransactionsByBucket("b1"))).toEqual(before);
+    expect(run(() => editHoldingViaLedger(id, { units: 7 }))).toMatchObject({ id, units: 7 });
+    expect(run(() => listTransactionsByBucket("b1"))).toHaveLength(1);
+  });
+});
+
 describe("a renamed holding carries its ledger code", () => {
+  it("keeps its row, and the row's id, through the catalog rename", () => {
+    const [before, after] = run(() => {
+      seedFund("P1", "EXAMPLE-OLD-A");
+      // The code log keeps the old code under the fund, so both codes are one position.
+      recordCodeClaims(
+        ctx().marketDb,
+        [{ code: "EXAMPLE-OLD-A", projId: "P1", className: "main" }],
+        "class_refresh",
+      );
+      hold("b1", "EXAMPLE-OLD-A", 10);
+      const before = listHoldings("b1")[0].id;
+      renameFundCode("P1", "EXAMPLE-NEW-B");
+      rebuildHoldingsForBucket("b1");
+      return [before, listHoldings("b1").map((x) => x.id)];
+    });
+    expect(after).toEqual([before]);
+  });
+
   it("shows the current code and keeps the ledger code beside it", () => {
     const [held] = run(() => {
       renamedHolding();
@@ -222,7 +428,7 @@ describe("recording under a renamed fund's shown code", () => {
       ]);
       return { held, codes, result };
     });
-    expect(held[0]).toMatchObject({ ticker: "EXAMPLE-FUND-A", ledgerTicker: "example-fund-a" });
+    expect(held[0]).toMatchObject({ ticker: "EXAMPLE-FUND-A" });
     expect(codes.size).toBe(0);
     expect(result.recordedUnder).toEqual([]);
     expect(run(() => listHoldings("b1"))).toEqual([

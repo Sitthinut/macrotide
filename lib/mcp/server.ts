@@ -18,6 +18,7 @@ import { z } from "zod";
 import { createAdvisorTools } from "@/lib/advisor/tools";
 import { type DbContext, runWithDbContext } from "@/lib/db/context";
 import { listBuckets } from "@/lib/db/queries/buckets";
+import { withFundReads } from "@/lib/db/queries/fund-links";
 import { JOURNAL_KINDS, type JournalKind, listJournalEntries } from "@/lib/db/queries/journal";
 import { getPlan } from "@/lib/db/queries/plan";
 import { listTransactionsForBuckets } from "@/lib/db/queries/transactions";
@@ -527,7 +528,7 @@ function registerReadTransactions(
           }
           const names = new Map(buckets.map((b) => [b.id, b.name]));
           const want = ticker ? tickerKey(ticker) : null;
-          const matching = listTransactionsForBuckets(scope.map((b) => b.id))
+          const matching = withFundReads(listTransactionsForBuckets(scope.map((b) => b.id)))
             .filter(
               (t) =>
                 (!want || tickerKey(t.ticker) === want) &&
@@ -555,6 +556,19 @@ function registerReadTransactions(
             currency: t.tradeCurrency,
             note: t.note,
             brokerSynced: t.externalId !== null,
+            // Under a code more than one fund has carried: the fund the row counts
+            // toward, and whether the operator should pick or re-pick it.
+            ...(t.fund?.projId
+              ? {
+                  fund: {
+                    fundProjId: t.fund.projId,
+                    name: t.fund.name,
+                    status: t.fund.live ? "live" : "closed",
+                    picked: t.fund.by === "pick",
+                    ...(t.fund.flag ? { flag: t.fund.flag } : {}),
+                  },
+                }
+              : {}),
           }));
           const header =
             matching.length === 0
@@ -570,6 +584,15 @@ function registerReadTransactions(
               r.currency !== "THB" ? `(${r.currency} row)` : null,
               scope.length > 1 ? `in "${r.portfolio}"` : null,
               r.brokerSynced ? "[broker-synced]" : null,
+              r.fund
+                ? `fund: ${r.fund.status === "live" ? "Live" : "Closed"} ${r.fund.name}${
+                    r.fund.flag === "needs_pick"
+                      ? " [dates can't tell the funds apart: ask the user which fund]"
+                      : r.fund.flag === "pick_contradicted"
+                        ? " [the picked fund wasn't open on this date]"
+                        : ""
+                  }`
+                : null,
               r.note ? `note: ${r.note}` : null,
             ];
             return `- ${parts.filter(Boolean).join(" · ")}`;

@@ -520,6 +520,12 @@ describe("a held class code reaches its fund", () => {
         ({ value: 100, class: "equity", quoteSource: "thai_mutual_fund", ...h }) as Holding;
       const lt = computeLookThrough([held({ ticker: "EX500-E" })]);
       expect(lt?.maxName?.label).toBe("Example Corp");
+      // One fund in two portfolios counts once, keyed or not, whatever the code's case.
+      const twice = computeLookThrough([
+        held({ ticker: "Ex500-E", positionKey: "EX500-E" }),
+        held({ ticker: "Ex500-e" }),
+      ]);
+      expect(twice?.maxName?.fundCount).toBe(1);
       // An anchored holding keeps to its own fund, whatever now owns its code.
       expect(computeLookThrough([held({ ticker: "EX500-E", catalogProjId: "GONE" })])).toBeNull();
       expect(computeLookThrough([held({ ticker: "EX500-E", quoteSource: "cash" })])).toBeNull();

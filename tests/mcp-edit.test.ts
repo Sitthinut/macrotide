@@ -352,6 +352,19 @@ describe("edit_transactions", () => {
     await client.close();
   });
 
+  it("refuses a fund on a row that isn't a Thai fund, and changes nothing", async () => {
+    const [row] = seedRows(alice, [{ quoteSource: "market" }]);
+    const client = await connect(await accessToken(alice, READ_EDIT));
+    const res = await client.callTool({
+      name: "edit_transactions",
+      arguments: { edits: [{ id: row.id, fundProjId: "P-EXAMPLE" }] },
+    });
+    expect(isError(res)).toBe(true);
+    expect(text(res)).toContain("isn't a Thai fund");
+    expect(ledger(alice)[0].fundProjId).toBeNull();
+    await client.close();
+  });
+
   it("refuses another user's id and changes nothing", async () => {
     const [theirs] = seedRows(bob, [{}]);
     const client = await connect(await accessToken(alice, READ_EDIT));

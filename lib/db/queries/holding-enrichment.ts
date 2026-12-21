@@ -5,7 +5,7 @@ import { type FundClosure, fundClosure } from "../../portfolio/fund-closure";
 import { translateThaiPolicy } from "../../portfolio/holding-taxonomy";
 import { getDb, getMarketDb } from "../context";
 import { fundCatalog, fundShareClasses, transactions } from "../schema";
-import { navTickerFor, resolveCatalogSymbol } from "./funds";
+import { listFundsUnderCode, navTickerFor, resolveCatalogSymbol } from "./funds";
 import type { Holding } from "./holdings";
 import { resolveUsHolding } from "./us-securities";
 
@@ -291,7 +291,9 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
   const boundMetadata = catalogMetadataForClasses(
     thai.flatMap((r) => (r.sym && isBound(r.h) ? [r.sym] : [])),
   );
-  return resolved.map(({ h, sym }) => {
+  return resolved.map(({ h, sym }) => withEvidencedEnd(enrichOne(h, sym)));
+
+  function enrichOne(h: T, sym: (typeof resolved)[number]["sym"]): T {
     if (h.quoteSource === "cash") return h;
     if (h.quoteSource === "market") {
       const us = resolveUsHolding({ ticker: h.ticker, catalogFigi: h.catalogFigi });
@@ -354,5 +356,18 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
         ? { ticker: sym.currentTicker, ledgerTicker: h.ticker }
         : {};
     return classifyMixed({ ...h, ...meta, ...tickerOverlay } as T);
-  });
+  }
+}
+
+/**
+ * A closed fund the SEC gives no cancel date for ends where its window under the code
+ * does (ADR 0007's evidence: its last own price, or the next fund's start), so its
+ * callout can still say when it closed.
+ */
+function withEvidencedEnd<T extends Holding>(h: T): T {
+  const closure = h.fundClosure;
+  if (!closure || closure.closedOn || !h.catalogProjId) return h;
+  const code = h.ledgerTicker ?? h.ticker;
+  const end = listFundsUnderCode(code).find((f) => f.projId === h.catalogProjId)?.end ?? null;
+  return end ? { ...h, fundClosure: { ...closure, closedOn: end } } : h;
 }

@@ -43,6 +43,12 @@ export interface Holding {
   /** The code the ledger holds this under, set only when `ticker` shows another
    * (a renamed fund's current code): activity for this holding is recorded under it. */
   ledgerTicker?: string;
+  /** The fund's position key (ADR 0007): its code, or an anchor-scoped ticker for a
+   * fund whose code another fund took. Opens the position apart (`positionRef`). */
+  positionKey?: string | null;
+  /** Rows of this position that need a pick of fund, or whose pick the data
+   * contradicts: how many, and the first, which History opens. */
+  fundCheck?: { count: number; firstRowId: number };
   /**
    * Instrument type for a US (`market`) holding — "etf" | "stock", overlaid from
    * the us_securities catalog. Absent for Thai funds (identified by quoteSource ===

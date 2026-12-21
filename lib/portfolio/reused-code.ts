@@ -3,6 +3,7 @@
 // rebuild, the write reports and the Record sheet's preview decide with the same rule.
 
 import { fmtDate } from "@/lib/format";
+import { type DatedFund, fundByDate, pickPossible, type RowFund } from "./fund-windows";
 
 /** The `until` of a fund still running. */
 export const FOREVER = "9999-12-31";
@@ -25,21 +26,9 @@ export interface FundWindow {
   datedAndClosed: boolean;
 }
 
-/**
- * The closed fund an entry dated `date` belongs to: the only fund under the code that
- * can have been held that day. Null when that is a live fund, or the dates don't
- * settle it (a missing date, or two funds that both cover the day), which leaves the
- * entry to the code's live fund. A closed fund's own cancel date is in its window: its
- * last NAV is that day's.
- */
 /** `date` is in `f`'s window. */
 export function covers(f: FundWindow, date: string): boolean {
   return f.from <= date && date <= f.until;
-}
-
-export function datedClosedFund<T extends FundWindow>(funds: readonly T[], date: string): T | null {
-  const possible = funds.filter((f) => covers(f, date));
-  return possible.length === 1 && possible[0].datedAndClosed ? possible[0] : null;
 }
 
 /** One fund under a shared code, as the Record sheet shows it. */
@@ -73,43 +62,59 @@ export type LinkedBy = "holding" | "choice" | "date";
 export interface LinkPreview {
   fund: CodeFund;
   by: LinkedBy;
-  /** Another fund some of the entries are dated in, whose trades will be counted
-   * with `fund` (a portfolio holds one fund per code). */
-  mergedFrom: CodeFund | null;
+  /** Nothing in the dates tells the code's funds apart (ADR 0007): the entry reads
+   * as `fund`, the default, until someone picks. */
+  undecidable: boolean;
+}
+
+/** A shared code's funds as the fold's rule reads them. */
+function windowsOf(code: CodeFunds): DatedFund[] {
+  return code.funds.map((f) => ({
+    projId: f.projId,
+    className: "",
+    live: !f.closed,
+    holdable: f.holdable,
+    initDate: null,
+    regisDate: null,
+    cancelDate: null,
+    ownNav: null,
+    start: f.startedOn,
+    end: f.closedOn,
+    from: f.from,
+    until: f.until,
+    startBy: "none",
+    endBy: "open",
+  }));
 }
 
 /**
- * Which fund entries under a shared code will be linked to in one portfolio: the
- * fund it already holds the code as; else the operator's `choice`; else the closed
- * fund when every one of `dates` falls in its life only; else the code's default
- * (live) fund. `dates` are those of the entries that add units (a current holding
- * passes its own day); with none, no entry is dated in another fund's time. Mirrors
- * the holdings rebuild, which decides the real link.
+ * Which fund entries under a shared code, dated `dates`, will read as: the operator's
+ * `choice` when that fund was open on every date; else the fund the date rule gives
+ * (ADR 0007), as a subscription. Mirrors the fold, which decides the real link.
  */
 export function previewLink(
   code: CodeFunds,
   dates: readonly string[],
   choice?: string | null,
 ): LinkPreview | null {
+  const windows = windowsOf(code);
   const find = (projId: string | null | undefined) =>
     projId ? code.funds.find((f) => f.projId === projId) : undefined;
-  const dated = dates
-    .filter(Boolean)
-    .map((d) => datedClosedFund(code.funds, d)?.projId ?? code.defaultProjId);
-  const mergedInto = (fund: CodeFund) => find(dated.find((id) => id && id !== fund.projId)) ?? null;
-
-  const held = find(code.heldAs);
-  if (held) return { fund: held, by: "holding", mergedFrom: mergedInto(held) };
+  const given = dates.filter(Boolean);
   const chosen = find(choice);
-  if (chosen?.holdable) return { fund: chosen, by: "choice", mergedFrom: null };
-  const [first] = dated;
-  const fund =
-    (first && find(first)?.closed && dated.every((id) => id === first) ? find(first) : undefined) ??
-    find(code.defaultProjId);
-  return fund ? { fund, by: "date", mergedFrom: mergedInto(fund) } : null;
+  if (
+    chosen?.holdable &&
+    given.every((d) => pickPossible(windows, chosen.projId, { kind: "buy", tradeDate: d }))
+  )
+    return { fund: chosen, by: "choice", undecidable: false };
+  const read = given.map((d) => fundByDate(windows, "buy", d));
+  const undecidable = read.length === 0 ? false : read.some((r) => r.undecidable);
+  const projId = read.at(-1)?.fund?.projId ?? code.defaultProjId;
+  const fund = find(projId);
+  return fund ? { fund, by: "date", undecidable } : null;
 }
 
-/** One fund to choose for a shared code: "Closed · until Feb 20, 2026". */
+/** One fund to choose for a shared code: "Live · since Feb 20, 2026". */
 export interface FundOption {
   projId: string;
   label: string;
@@ -127,21 +132,18 @@ export interface FundCallout {
 /** What the Record sheet and the Advisor's holding card show for a shared code. */
 export interface FundChoice {
   preview: LinkPreview;
-  /** Whether to say anything: false when only the live fund can have been bought on
-   * the entries' dates, so there is nothing to choose and no pick applies. */
+  /** Whether to show the switch: only when nothing in the dates decides the fund. */
   shown: boolean;
-  /** One per fund the entry can go to; empty when the portfolio already holds the
-   * code, since a portfolio holds one fund per code. */
+  /** One per fund the entry can go to. */
   options: FundOption[];
   /** The option shown as chosen: the fund the entry saves to, or a class-only fund
    * whose class is still to be picked. */
   selected: string;
-  /** When the portfolio already holds the code and nothing needs a warning: which
-   * holding the entry adds to. */
-  heldLine: string | null;
-  /** Holds the choice: shown whenever there is one, with the same title whichever
-   * fund is chosen; only its sentence changes. */
+  /** Holds the switch, with the same title whichever fund is chosen. */
   callout: FundCallout | null;
+  /** The one thing to do when only one choice is valid (a stale pick whose date no
+   * other fund covers): a single button in place of the switch. `done` once chosen. */
+  action?: { label: string; value: string; done: boolean };
 }
 
 /** "Closed Sep 30, 2024", or "Open since Jun 22, 2026": funds under one code often
@@ -153,17 +155,26 @@ export function fundStatusLabel(
   return f.startedOn ? `Open since ${fmtDate(f.startedOn)}` : "Open now";
 }
 
-/** "until Sep 30, 2024" / "since Jun 22, 2026" / "open now". */
-function fundSpan(f: CodeFund): string {
-  if (f.closed) return f.closedOn ? `until ${fmtDate(f.closedOn)}` : "closed";
-  return f.startedOn ? `since ${fmtDate(f.startedOn)}` : "open now";
+/**
+ * A fund's label in the switch, from its own window (ADR 0007): "Live · since Jun 22,
+ * 2026" for an open fund; a closed one by its span, "Mar 2, 2016 – May 3, 2018" or
+ * "Mar 9, 2016 – end unknown", marked "Closed · " only beside an open fund.
+ */
+function fundLabel(f: CodeFund, allClosed: boolean): string {
+  if (!f.closed) return f.startedOn ? `Live · since ${fmtDate(f.startedOn)}` : "Live · open now";
+  const from = f.startedOn ? fmtDate(f.startedOn) : "start unknown";
+  const span = `${from} – ${f.closedOn ? fmtDate(f.closedOn) : "end unknown"}`;
+  return allClosed ? span : `Closed · ${span}`;
 }
 
-/** "the fund that closed on Sep 30, 2024" / "the fund that's open now". */
-function fundPhrase(f: CodeFund): string {
-  if (!f.closed) return "the fund that's open now";
-  return f.closedOn ? `the fund that closed on ${fmtDate(f.closedOn)}` : "the fund that has closed";
+/** The fund named by its switch label: "the fund marked “Live · since Jun 22, 2026”". */
+function fundPhrase(f: CodeFund, allClosed: boolean): string {
+  return `the fund marked “${fundLabel(f, allClosed)}”`;
 }
+
+/** Whether every fund offered is closed, which drops the "Closed · " mark. */
+const everyClosed = (funds: readonly CodeFund[]): boolean =>
+  funds.length > 0 && funds.every((f) => f.closed);
 
 const NUMBER_WORDS = ["", "One", "Two", "Three", "Four", "Five", "Six"];
 
@@ -180,17 +191,11 @@ export function savedToLine(l: {
 }
 
 /**
- * The choice for entries under a shared code, dated `dates` (those that add units),
- * with the operator's `choice` of fund if any: the options, which one is chosen, and
- * the notice that holds them. Decides with {@link previewLink}.
- *
- * Shown only when the closed fund is possible: one of `rowDates` (every entry's date
- * under the code; `dates` when omitted) is on or before a closed fund's cancel date, which
- * takes in the overlap with the live fund's offering period, or there is no date or
- * no cancel date to tell by. Otherwise only the live fund can have been bought, so
- * nothing is shown and the pick is dropped; unless the entry still goes to a closed
- * fund (the portfolio holds it, or the live fund is held only by class), which it
- * always says.
+ * The switch for entries under a shared code, dated `dates` (those that add units;
+ * every entry's `rowDates` when none do), with the operator's `choice` of fund if any.
+ * Shown only when the dates leave the fund undecidable (ADR 0007): two funds open
+ * beyond the offering fortnight, or undated funds without exactly one live. Any other
+ * entry goes where its date says, and the save reports which fund that was.
  */
 export function fundChoice(
   code: CodeFunds,
@@ -198,93 +203,141 @@ export function fundChoice(
   choice?: string | null,
   rowDates: readonly string[] = dates,
 ): FundChoice | null {
-  const seen = rowDates.filter(Boolean);
-  const choosable = code.funds.filter((f) => f.closed && (f.holdable || f.classes.length > 0));
-  const closedPossible = seen.length === 0 || seen.some((d) => choosable.some((f) => d <= f.until));
-  if (!closedPossible) {
-    const plain = previewLink(code, dates);
-    if (!plain) return null;
-    if (!plain.fund.closed)
-      return {
-        preview: plain,
-        shown: false,
-        options: [],
-        selected: plain.fund.projId,
-        heldLine: null,
-        callout: null,
-      };
-  }
-  // Only a fund that can have been held on every date is offered, or picked, besides
-  // the one the entry goes to anyway, so a pick can always be taken back.
-  const given = dates.filter(Boolean);
-  const unpicked = previewLink(code, dates)?.fund.projId;
-  const offered = code.funds.filter(
-    (f) =>
-      (f.holdable || f.classes.length > 0) &&
-      (f.projId === unpicked || given.every((d) => covers(f, d))),
-  );
-  const pick = offered.some((f) => f.projId === choice) ? choice : null;
-  const preview = previewLink(code, dates, pick);
-  if (!preview) return null;
-  const { fund, by, mergedFrom } = preview;
+  const given = (dates.length > 0 ? dates : rowDates).filter(Boolean);
   const t = code.ticker;
   const n = code.funds.length;
   const title = `${NUMBER_WORDS[n] ?? n} funds use ${t}`;
-  const options: FundOption[] =
-    by === "holding"
-      ? []
-      : offered.map((f) => ({
-          projId: f.projId,
-          label: `${f.closed ? "Closed" : "Live"} · ${f.holdable ? fundSpan(f) : "pick a class"}`,
-          classes: f.holdable ? [] : f.classes,
-        }));
-  const pickingClass = options.find((o) => o.projId === pick && o.classes.length > 0);
-  const yourDate = given.length > 1 ? "Your dates are" : "Your date is";
-  const liveClassOnly = code.funds.some((f) => !f.closed && !f.holdable && f.classes.length > 0);
-
-  let body: string;
-  if (by === "holding") {
-    body = !mergedFrom
-      ? ""
-      : fund.closed
-        ? `This portfolio holds ${t} as ${fundPhrase(fund)}, so entries dated after that will be counted with it; to record the fund that's open now, record the payout first or use another portfolio.`
-        : `This portfolio holds ${t} as the fund that's open now, so entries dated in the time of ${fundPhrase(mergedFrom)} will be counted with it; to keep them apart, record them in another portfolio.`;
-  } else if (pickingClass) {
-    body = "Pick a class to save this to the fund that's open now.";
-  } else if (mergedFrom) {
-    body = `Some of these entries are dated in the time of ${fundPhrase(mergedFrom)}, but a portfolio holds one fund per code, so they will all be counted with ${fundPhrase(fund)}; to keep them apart, record the earlier ones in another portfolio.`;
-  } else {
-    const byDate = previewLink(code, dates)?.fund;
-    const datesInIt =
+  // A live fund sold only as named classes, which the dates point to: the entry is
+  // saved under one of its class codes, so ask for the class.
+  const anyHeld = windowsOf(code).map((w) => ({ ...w, holdable: true }));
+  const classFund = code.funds.find(
+    (f) =>
+      !f.holdable &&
+      f.classes.length > 0 &&
       given.length > 0 &&
-      given.every((d) => datedClosedFund(code.funds, d)?.projId === fund.projId);
-    if (by === "choice" && byDate && byDate.projId !== fund.projId)
-      body = `You picked ${fundPhrase(fund)}; ${
-        given.length === 0
-          ? "otherwise"
-          : `by ${given.length > 1 ? "their dates" : "its date"} alone`
-      } this would go to ${fundPhrase(byDate)}.`;
-    else if (fund.closed && datesInIt && fund.closedOn)
-      body = `${yourDate} on or before ${fmtDate(fund.closedOn)}, so this goes to the fund that closed then.`;
-    else if (fund.closed)
-      body = liveClassOnly
-        ? `The fund that's open now is held only under its class codes, so this goes to ${fundPhrase(fund)}.`
-        : `This goes to ${fundPhrase(fund)}.`;
-    else
-      body = fund.startedOn
-        ? `This goes to the fund that's open now, since ${fmtDate(fund.startedOn)}.`
-        : "This goes to the fund that's open now.";
-  }
-
+      given.every((d) => fundByDate(anyHeld, "buy", d).fund?.projId === f.projId),
+  );
+  const byDate = previewLink(code, given);
+  if (classFund)
+    return {
+      // Never the class-only fund itself, so the save waits for the class.
+      preview: byDate ?? {
+        fund: code.funds.find((f) => f.holdable) ?? classFund,
+        by: "date",
+        undecidable: false,
+      },
+      shown: true,
+      options: [
+        { projId: classFund.projId, label: "Live · pick a class", classes: classFund.classes },
+      ],
+      selected: classFund.projId,
+      callout: { title, body: "Pick a class to save this to the fund that's open now." },
+    };
+  if (!byDate) return null;
+  if (!byDate.undecidable)
+    return {
+      preview: byDate,
+      shown: false,
+      options: [],
+      selected: byDate.fund.projId,
+      callout: null,
+    };
+  const offered = code.funds.filter(
+    (f) => (f.holdable || f.classes.length > 0) && given.every((d) => covers(f, d)),
+  );
+  const allClosed = everyClosed(offered);
+  const options: FundOption[] = offered.map((f) => ({
+    projId: f.projId,
+    label: f.holdable ? fundLabel(f, allClosed) : "Live · pick a class",
+    classes: f.holdable ? [] : f.classes,
+  }));
+  const pick = options.some((o) => o.projId === choice) ? choice : null;
+  const preview = previewLink(code, given, pick) ?? byDate;
+  const pickingClass = options.find((o) => o.projId === pick && o.classes.length > 0);
+  const yourDates = given.length > 1 ? "your dates" : "your date";
+  const body = pickingClass
+    ? "Pick a class to save this to the fund that's open now."
+    : preview.by === "choice"
+      ? `You picked ${fundPhrase(preview.fund, allClosed)}.`
+      : `Nothing in ${yourDates} tells these funds apart, so this goes to ${fundPhrase(preview.fund, allClosed)} until you pick one.`;
   return {
     preview,
     shown: true,
     options,
-    selected: pickingClass?.projId ?? fund.projId,
-    heldLine:
-      by === "holding" && !body
-        ? `Adds to your ${t} holding (${fund.closed ? "closed" : "live"} fund, ${fundSpan(fund)}).`
-        : null,
-    callout: body ? { title, body } : null,
+    selected: pickingClass?.projId ?? preview.fund.projId,
+    callout: { title, body },
   };
+}
+
+/**
+ * The switch for one saved row under a shared code, in the History editor: shown only
+ * for a row the dates can't decide (`needs_pick`) or whose pick the data contradicts.
+ * `pick` is the operator's choice in the editor so far: a `proj_id`, "" to leave the
+ * row to its date, or undefined for no change yet. Null when the row needs nothing.
+ */
+export function rowFundChoice(
+  code: CodeFunds,
+  row: { kind: string; tradeDate: string },
+  read: Pick<RowFund, "projId" | "flag">,
+  pick?: string,
+): FundChoice | null {
+  if (!read.flag) return null;
+  const windows = windowsOf(code);
+  const n = code.funds.length;
+  const current = code.funds.find((f) => f.projId === read.projId) ?? null;
+  const contradicted = read.flag === "pick_contradicted";
+  const offered = code.funds.filter((f) => f.holdable && pickPossible(windows, f.projId, row));
+  const allClosed = everyClosed(offered.length > 0 ? offered : code.funds);
+  const options: FundOption[] = offered.map((f) => ({
+    projId: f.projId,
+    label: fundLabel(f, allClosed),
+    classes: [],
+  }));
+  // No fund can be picked for the date: the only way on is the fund its date points
+  // to, one button that clears the stale pick.
+  const dateOnly = contradicted && options.length === 0;
+  if (contradicted && !dateOnly) options.push({ projId: "", label: "By date", classes: [] });
+  const selected = pick ?? (contradicted ? "" : (read.projId ?? ""));
+  const chosen = pick ? code.funds.find((f) => f.projId === pick) : undefined;
+  const counts = current ? fundPhrase(current, allClosed) : "no fund";
+  const body = chosen
+    ? `You picked ${fundPhrase(chosen, allClosed)}. Save to keep it.`
+    : dateOnly
+      ? pick === ""
+        ? `This entry will count toward ${counts} by its date. Save to keep it.`
+        : "The fund picked wasn't open on this date. Use the fund its date points to, or change the date."
+      : contradicted
+        ? `The fund picked for this entry wasn't open on its date, so it counts toward ${counts} by its date. Pick a fund, or keep it by date.`
+        : `Nothing in this entry's date tells these funds apart, so it counts toward ${counts} until you pick one.`;
+  // A contradicted row after every fund closed reads as no fund; it still gets the
+  // switch, so its pick can be cleared.
+  const shownFund = chosen ?? current ?? code.funds[0];
+  if (!shownFund) return null;
+  const preview: LinkPreview = {
+    fund: shownFund,
+    by: chosen ? "choice" : "date",
+    undecidable: !contradicted,
+  };
+  return {
+    preview,
+    shown: true,
+    options,
+    selected,
+    callout: { title: `${NUMBER_WORDS[n] ?? n} funds use ${code.ticker}`, body },
+    ...(dateOnly
+      ? {
+          action: {
+            label: `Use ${current ? fundLabel(current, allClosed) : "its date"}`,
+            value: "",
+            done: pick === "",
+          },
+        }
+      : {}),
+  };
+}
+
+/** Rows whose fund is still to be picked (ADR 0007): "1 entry needs its fund picked",
+ * or "3 entries need their fund picked". */
+export function fundPickLine(count: number): string {
+  return count === 1 ? "1 entry needs its fund picked" : `${count} entries need their fund picked`;
 }

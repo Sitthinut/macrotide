@@ -112,11 +112,21 @@ export const holdings = sqliteTable(
      * routing key, see lib/market/currency.ts).
      */
     currency: text("currency"),
+    /**
+     * The folded position this row is the metadata of, as a {@link tickerKey}: the
+     * ticker the position's fund is priced under (ADR 0007), so two funds that used
+     * one code are two rows with the same `ticker` (the code shown) and different
+     * keys. Written by the holdings rebuild; NULL until a rebuild keys the row.
+     */
+    positionKey: text("position_key"),
     acquiredOn: text("acquired_on"),
     createdAt: text("created_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
     updatedAt: text("updated_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
   },
-  (table) => [index("idx_holdings_bucket").on(table.bucketId)],
+  (table) => [
+    index("idx_holdings_bucket").on(table.bucketId),
+    uniqueIndex("idx_holdings_position").on(table.bucketId, table.positionKey),
+  ],
 );
 
 // Cash earmarks (issue #149) — a DESIGNATION of existing cash, never new money. An

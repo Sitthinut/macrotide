@@ -225,6 +225,13 @@
       "when": 1797522915786,
       "tag": "0031_chief_groot",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1797870131202,
+      "tag": "0032_ambiguous_hex",
+      "breakpoints": true
     }
   ]
 }

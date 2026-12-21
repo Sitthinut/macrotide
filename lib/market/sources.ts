@@ -73,6 +73,22 @@ export function tickerKey(ticker: string): string {
 }
 
 /**
+ * What opens a holding's position: its code, or, for a fund whose code another fund
+ * took, its position key, so two funds shown under one code open apart (ADR 0007).
+ */
+export function positionRef(h: { ticker: string; positionKey?: string | null }): string {
+  return h.positionKey?.startsWith("@") ? h.positionKey : h.ticker;
+}
+
+/** A ledger row folds into the position `ref` ({@link positionRef}) names. */
+export function inPosition(
+  row: { ticker: string; positionKey?: string | null },
+  ref: string,
+): boolean {
+  return tickerKey(row.positionKey ?? row.ticker) === tickerKey(ref);
+}
+
+/**
  * The NAV address of a Thai share class that gave up its code to a DIFFERENT fund
  * (a matured fixed-term fund's code recycled for the next term, a re-registration
  * under a new proj_id). The code's cache key now belongs to the new fund, so the

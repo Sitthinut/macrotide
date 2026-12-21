@@ -215,6 +215,38 @@ describe("the code log", () => {
       ]);
     });
 
+    it("takes a fund-only anchor's code when the fund has one class it can mean", () => {
+      const anchored = (ticker: string, projId: string) =>
+        ctx()
+          .appDb.insert(holdingsTable)
+          .values({
+            bucketId: "b1",
+            ticker,
+            englishName: "Example",
+            quoteSource: "thai_mutual_fund",
+            catalogProjId: projId,
+          })
+          .run();
+      run(() => {
+        ctx()
+          .marketDb.insert(fundCatalog)
+          .values({ projId: "P-MULTI", abbrName: "EXAMPLE-M", englishName: "Example Multi" })
+          .run();
+        ctx()
+          .marketDb.insert(fundShareClasses)
+          .values([
+            { projId: "P-MULTI", className: "EXAMPLE-M-A", ticker: "EXAMPLE-M-A" },
+            { projId: "P-MULTI", className: "EXAMPLE-M-B", ticker: "EXAMPLE-M-B" },
+          ])
+          .run();
+        anchored("EXAMPLE-BEFORE-RENAME", "P-OTHER");
+        anchored("EXAMPLE-M-OLD", "P-MULTI");
+      });
+      seed();
+      expect(claims()).toContain("EXAMPLE-BEFORE-RENAME P-OTHER/main holding_anchor");
+      expect(claims().filter((c) => c.startsWith("EXAMPLE-M-OLD"))).toEqual([]);
+    });
+
     it("leaves a parent code of a fund sold only as named classes out", () => {
       run(() => {
         ctx()

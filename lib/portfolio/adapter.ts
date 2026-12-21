@@ -123,6 +123,8 @@ function holdingFromDb(h: DbHolding, quotes: Map<string, FundQuote>, fxRates?: F
     catalogProjId: h.catalogProjId ?? null,
     navTicker: h.navTicker,
     ledgerTicker: h.ledgerTicker,
+    positionKey: h.positionKey ?? null,
+    ...(h.fundCheck ? { fundCheck: h.fundCheck } : {}),
     instrumentType: h.instrumentType ?? null,
     exposureRegion: h.exposureRegion ?? null,
     riskSpectrum: h.riskSpectrum ?? null,

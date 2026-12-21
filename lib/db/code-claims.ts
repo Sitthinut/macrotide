@@ -84,6 +84,18 @@ function catalogClaims(market: MarketDb): CodeClaim[] {
   return out;
 }
 
+/** The one class a fund-only anchor can mean: the fund's single class, or "main" for a
+ * fund with none listed. Null when it has several, or no classes are listed yet. */
+function onlyClass(market: MarketDb, projId: string): string | null {
+  const classes = market
+    .select({ className: fundShareClasses.className })
+    .from(fundShareClasses)
+    .where(eq(fundShareClasses.projId, projId))
+    .all();
+  if (classes.length === 0) return hasShareClasses(market) ? "main" : null;
+  return classes.length === 1 ? classes[0].className : null;
+}
+
 /** The class refresh has listed share classes; until then no fund's classes are known. */
 function hasShareClasses(market: MarketDb): boolean {
   return !!market.select({ projId: fundShareClasses.projId }).from(fundShareClasses).limit(1).get();
@@ -95,7 +107,8 @@ function hasShareClasses(market: MarketDb): boolean {
  * it gave the code up, and a fund's own code where it is held as its "main" class)
  * go in once, while the log holds nothing from the catalog yet: after that the
  * class refresh logs them. The pass waits until share classes are listed: before
- * that every fund looks single-class, and a wrong claim could never be removed. Every anchored holding's code goes in on every boot:
+ * that every fund looks single-class, and a wrong claim could never be removed. Every
+ * anchored holding's code goes in on every boot:
  * the holdings are the only record of renames from before the log existed, as a
  * holding keeps the code it was recorded under and the class it is anchored to.
  * Additive and idempotent.
@@ -117,15 +130,13 @@ export function seedCodeClaims(app: AppDb, market: MarketDb): void {
       className: holdings.catalogClassName,
     })
     .from(holdings)
-    .where(
-      and(
-        eq(holdings.quoteSource, "thai_mutual_fund"),
-        isNotNull(holdings.catalogProjId),
-        isNotNull(holdings.catalogClassName),
-      ),
-    )
+    .where(and(eq(holdings.quoteSource, "thai_mutual_fund"), isNotNull(holdings.catalogProjId)))
     .all()
-    .map((h) => ({ code: h.ticker, projId: h.projId ?? "", className: h.className ?? "" }));
+    .map((h) => ({
+      code: h.ticker,
+      projId: h.projId ?? "",
+      className: h.className ?? onlyClass(market, h.projId ?? "") ?? "",
+    }));
   market.transaction((tx) => {
     recordCodeClaims(tx, fromCatalog, "catalog", { seen: false });
     recordCodeClaims(tx, fromHoldings, "holding_anchor", { seen: false });

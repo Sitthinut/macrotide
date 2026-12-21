@@ -108,7 +108,9 @@ export function applyHoldingProposal(input: HoldingProposalInput): HoldingPropos
   // (the holding kept its fund), when the write is undone.
   const today = new Date().toISOString().slice(0, 10);
   try {
-    const bindTo = fundChoices(bucketId, [{ ticker, fundProjId: input.fundProjId }]);
+    const bindTo = fundChoices(bucketId, [
+      { ticker, fundProjId: input.fundProjId, kind: "opening", tradeDate: today },
+    ]);
     const { result: holding, linkedTo } = withFundLinks(
       bucketId,
       [{ ticker, tradeDate: today, kind: "opening" }],

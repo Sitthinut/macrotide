@@ -23,9 +23,9 @@ import {
 import {
   type CodeFund,
   type CodeFunds,
-  datedClosedFund,
   fundChoice,
   previewLink,
+  rowFundChoice,
 } from "@/lib/portfolio/reused-code";
 import { makeTestDbContext } from "@/tests/db-helpers";
 
@@ -36,44 +36,6 @@ import { makeTestDbContext } from "@/tests/db-helpers";
 const CODE = "EXAMPLE-REUSED";
 const day = (daysAgo: number) =>
   new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
-
-describe("the date rule", () => {
-  const windows = (closedUntil: string, liveFrom: string) => [
-    { id: "closed", from: day(400), until: closedUntil, datedAndClosed: true },
-    { id: "live", from: liveFrom, until: "9999-12-31", datedAndClosed: false },
-  ];
-
-  it("is the closed fund before its cancel date and the live fund's start", () => {
-    expect(datedClosedFund(windows(day(45), day(34)), day(60))?.id).toBe("closed");
-  });
-
-  it("is the closed fund on its cancel date, as its last NAV is", () => {
-    expect(datedClosedFund(windows(day(45), day(34)), day(45))?.id).toBe("closed");
-  });
-
-  it("is never the closed fund after its cancel date", () => {
-    expect(datedClosedFund(windows(day(45), day(34)), day(44))).toBeNull();
-    expect(datedClosedFund(windows(day(45), day(34)), day(40))).toBeNull();
-  });
-
-  it("leaves a date both funds cover to the live fund", () => {
-    expect(datedClosedFund(windows(day(30), day(34)), day(32))).toBeNull();
-  });
-
-  it("leaves a fund with unknown dates to the live fund", () => {
-    const funds = [
-      { id: "closed", from: day(400), until: day(45), datedAndClosed: false },
-      { id: "live", from: day(34), until: "9999-12-31", datedAndClosed: false },
-    ];
-    expect(datedClosedFund(funds, day(60))).toBeNull();
-  });
-});
-
-/** A preview the test expects to exist. */
-function must<T>(v: T | null): T {
-  if (v === null) throw new Error("expected a preview");
-  return v;
-}
 
 describe("the preview of which fund an entry links to", () => {
   const closed: CodeFund = {
@@ -108,185 +70,131 @@ describe("the preview of which fund an entry links to", () => {
     ...over,
   });
 
-  const closedOpt = { projId: "P-CLOSED", label: "Closed · until Sep 30, 2024", classes: [] };
+  const closedOpt = {
+    projId: "P-CLOSED",
+    label: "Closed · Jan 15, 2020 – Sep 30, 2024",
+    classes: [],
+  };
   const liveOpt = { projId: "P-ACTIVE", label: "Live · since Nov 1, 2024", classes: [] };
   const title = `Two funds use ${CODE}`;
 
-  it("links history from the closed fund's life to the closed fund, and says why", () => {
-    const p = previewLink(code(), ["2022-03-01"]);
-    expect(p).toMatchObject({ fund: { projId: "P-CLOSED" }, by: "date", mergedFrom: null });
-    // The live fund didn't exist then, so it isn't offered.
-    expect(fundChoice(code(), ["2022-03-01"])).toMatchObject({
-      options: [closedOpt],
-      selected: "P-CLOSED",
-      heldLine: null,
-      callout: {
-        title,
-        body: "Your date is on or before Sep 30, 2024, so this goes to the fund that closed then.",
-      },
-    });
-    // Nor on its cancel date, the day of its last NAV.
-    expect(fundChoice(code(), ["2024-09-30"])?.preview.fund.projId).toBe("P-CLOSED");
-  });
-
-  // The closed fund's last days overlap the live fund's offering period.
-  const overlapping = () =>
-    code({ funds: [{ ...closed, closedOn: "2024-11-01", until: "2024-11-01" }, live] });
-
-  it("says nothing when only the live fund can have been bought on the date", () => {
-    const hidden = {
-      preview: { fund: { projId: "P-ACTIVE" }, by: "date" },
-      shown: false,
-      options: [],
-      heldLine: null,
-      callout: null,
-    };
-    // A Balance as of today, a date after the cancel date (before the live fund's
-    // start), and one after the live fund's start, outside the closed fund's life.
-    for (const d of [day(0), "2024-10-05", "2024-12-01"])
-      expect(fundChoice(code(), [d]), d).toMatchObject(hidden);
-    // Nor for a portfolio already holding the live fund.
-    expect(fundChoice(code({ heldAs: "P-ACTIVE" }), [day(0)])).toMatchObject({
-      shown: false,
-      heldLine: null,
-      callout: null,
-    });
-  });
-
-  it("drops a pick once the date leaves only the live fund possible", () => {
-    expect(fundChoice(code(), [day(0)], "P-CLOSED")).toMatchObject({
-      preview: { fund: { projId: "P-ACTIVE" }, by: "date" },
-      shown: false,
-      selected: "P-ACTIVE",
-    });
-  });
-
-  it("shows the choice in the overlap with the live fund's offering period", () => {
-    expect(fundChoice(overlapping(), ["2024-10-25"])).toMatchObject({
-      preview: { fund: { projId: "P-ACTIVE" }, by: "date" },
-      shown: true,
-      selected: "P-ACTIVE",
-      callout: { title, body: "This goes to the fund that's open now, since Nov 1, 2024." },
-    });
-  });
-
-  it("shows the choice when the catalog has no cancel date to tell by", () => {
-    const undated = code({ funds: [{ ...closed, closedOn: null, until: "9999-12-31" }, live] });
-    expect(fundChoice(undated, [day(0)])).toMatchObject({ shown: true, selected: "P-ACTIVE" });
-  });
-
-  it("goes by every entry's date, not only those that add units", () => {
-    // A sell dated in the closed fund's life makes it possible; one today doesn't.
-    expect(fundChoice(code(), [], null, ["2022-03-01"])?.shown).toBe(true);
-    expect(fundChoice(code(), [], null, [day(0)])?.shown).toBe(false);
-  });
-
-  it("follows the operator's pick over the dates, and says what the date would pick", () => {
-    const p = previewLink(code(), ["2022-03-01"], "P-ACTIVE");
-    expect(p).toMatchObject({ fund: { projId: "P-ACTIVE" }, by: "choice", mergedFrom: null });
-    // A fund not open on the date isn't offered, so its pick doesn't apply.
-    expect(fundChoice(code(), ["2022-03-01"], "P-ACTIVE")).toMatchObject({
-      preview: { fund: { projId: "P-CLOSED" }, by: "date" },
-      options: [closedOpt],
-      selected: "P-CLOSED",
-    });
-    expect(fundChoice(overlapping(), ["2024-10-25"], "P-CLOSED")?.callout?.body).toBe(
-      "You picked the fund that closed on Nov 1, 2024; by its date alone this would go to the fund that's open now.",
-    );
-    // With no dated entry (a sell), the date says nothing.
-    expect(fundChoice(code(), [], "P-CLOSED")?.callout?.body).toBe(
-      "You picked the fund that closed on Sep 30, 2024; otherwise this would go to the fund that's open now.",
-    );
-    // Picking what the dates already say is no override.
-    expect(fundChoice(code(), ["2022-03-01"], "P-CLOSED")?.callout?.body).toBe(
-      "Your date is on or before Sep 30, 2024, so this goes to the fund that closed then.",
-    );
-  });
-
-  it("warns in the same sentence when closed-fund history will be counted under the live fund", () => {
-    const p = previewLink(code(), ["2022-03-01", day(3)]);
-    expect(p).toMatchObject({ fund: { projId: "P-ACTIVE" }, mergedFrom: { projId: "P-CLOSED" } });
-    expect(fundChoice(code(), ["2022-03-01", day(3)])?.callout).toEqual({
-      title,
-      body: "Some of these entries are dated in the time of the fund that closed on Sep 30, 2024, but a portfolio holds one fund per code, so they will all be counted with the fund that's open now; to keep them apart, record the earlier ones in another portfolio.",
-    });
-  });
-
-  it("names the fund the portfolio already holds, with nothing to choose", () => {
-    const held = code({ heldAs: "P-ACTIVE" });
-    const p = previewLink(held, ["2022-03-01"]);
-    expect(p).toMatchObject({ fund: { projId: "P-ACTIVE" }, by: "holding" });
-    expect(fundChoice(held, ["2022-03-01"])).toMatchObject({
-      options: [],
-      heldLine: null,
-      callout: {
-        title,
-        body: `This portfolio holds ${CODE} as the fund that's open now, so entries dated in the time of the fund that closed on Sep 30, 2024 will be counted with it; to keep them apart, record them in another portfolio.`,
-      },
-    });
-    expect(fundChoice(held, [])).toMatchObject({
-      shown: true,
-      options: [],
-      heldLine: `Adds to your ${CODE} holding (live fund, since Nov 1, 2024).`,
-      callout: null,
-    });
-  });
-
-  it("tells two funds with the same name apart by when they closed or opened", () => {
-    const same = code({
+  // Two live funds open together beyond any offering fortnight: nothing decides.
+  const twoLive = () =>
+    code({
       funds: [
-        { ...closed, name: "Example Fund" },
-        { ...live, name: "Example Fund", startedOn: null },
+        { ...closed, closed: false, closedOn: null, until: "9999-12-31", datedAndClosed: false },
+        live,
       ],
     });
-    expect(fundChoice(same, [])).toMatchObject({
-      options: [closedOpt, { ...liveOpt, label: "Live · open now" }],
-      callout: { title, body: "This goes to the fund that's open now." },
+  const closedLive = { ...closedOpt, label: "Live · since Jan 15, 2020" };
+
+  it("reads an entry by its date, with no switch, when the dates decide it", () => {
+    expect(previewLink(code(), ["2022-03-01"])).toMatchObject({
+      fund: { projId: "P-CLOSED" },
+      by: "date",
+      undecidable: false,
+    });
+    // A fund's cancel date is in its window.
+    expect(previewLink(code(), ["2024-09-30"])?.fund.projId).toBe("P-CLOSED");
+    for (const d of ["2022-03-01", "2026-01-10"])
+      expect(fundChoice(code(), [d]), d).toMatchObject({
+        shown: false,
+        options: [],
+        callout: null,
+      });
+    expect(fundChoice(code(), ["2026-01-10"])?.preview.fund.projId).toBe("P-ACTIVE");
+  });
+
+  it("subscribes to the newer fund in its offering fortnight, with no switch", () => {
+    const overlapping = code({
+      funds: [{ ...closed, closedOn: "2024-11-01", until: "2024-11-01" }, live],
+    });
+    expect(fundChoice(overlapping, ["2024-10-25"])).toMatchObject({
+      shown: false,
+      preview: { fund: { projId: "P-ACTIVE" } },
     });
   });
 
-  it("warns of nothing for a payout from a closed-fund holding (no units added)", () => {
-    const held = code({ heldAs: "P-CLOSED" });
-    const p = must(previewLink(held, []));
-    expect(p).toMatchObject({ fund: { projId: "P-CLOSED" }, by: "holding", mergedFrom: null });
-    expect(fundChoice(held, [])).toMatchObject({
-      options: [],
-      heldLine: `Adds to your ${CODE} holding (closed fund, until Sep 30, 2024).`,
-      callout: null,
-    });
-  });
-
-  it("offers a class-only live fund's classes when the code stays with the closed fund", () => {
-    const classOnly = code({
-      funds: [closed, { ...live, holdable: false, classes: [`${CODE}-A`, `${CODE}-D`] }],
-      defaultProjId: "P-CLOSED",
-    });
-    const p = previewLink(classOnly, [day(0)]);
-    expect(p).toMatchObject({ fund: { projId: "P-CLOSED" }, by: "date" });
-    const liveClasses = {
-      ...liveOpt,
-      label: "Live · pick a class",
-      classes: [`${CODE}-A`, `${CODE}-D`],
-    };
-    // Shown even today: the bare code still goes to the closed fund.
-    expect(fundChoice(classOnly, [day(0)])).toMatchObject({
+  it("shows the switch only when nothing in the dates tells the funds apart", () => {
+    expect(fundChoice(twoLive(), ["2025-03-01"])).toMatchObject({
       shown: true,
-      // The bare code still goes to the closed fund, so it stays on offer.
-      options: [closedOpt, liveClasses],
-      selected: "P-CLOSED",
+      preview: { fund: { projId: "P-ACTIVE" }, undecidable: true },
+      options: [closedLive, liveOpt],
+      selected: "P-ACTIVE",
       callout: {
         title,
-        body: "The fund that's open now is held only under its class codes, so this goes to the fund that closed on Sep 30, 2024.",
+        body: "Nothing in your date tells these funds apart, so this goes to the fund marked “Live · since Nov 1, 2024” until you pick one.",
       },
     });
-    // Choosing the live fund asks for its class; the entry still saves nowhere new.
-    expect(fundChoice(classOnly, [day(0)], "P-ACTIVE")).toMatchObject({
-      preview: { fund: { projId: "P-CLOSED" } },
-      // The closed fund stays on offer, so the pick can be taken back.
-      options: [closedOpt, liveClasses],
-      selected: "P-ACTIVE",
-      callout: { title, body: "Pick a class to save this to the fund that's open now." },
+  });
+
+  it("follows the operator's pick on an undecidable entry", () => {
+    expect(fundChoice(twoLive(), ["2025-03-01"], "P-CLOSED")).toMatchObject({
+      preview: { fund: { projId: "P-CLOSED" }, by: "choice" },
+      selected: "P-CLOSED",
+      callout: { body: "You picked the fund marked “Live · since Jan 15, 2020”." },
     });
+    // A pick on an entry the dates decide is not offered, so it is dropped.
+    expect(fundChoice(code(), ["2022-03-01"], "P-ACTIVE")).toMatchObject({
+      shown: false,
+      preview: { fund: { projId: "P-CLOSED" }, by: "date" },
+    });
+  });
+
+  it("labels funds that have both closed by their own windows", () => {
+    const ended = code({
+      funds: [
+        {
+          ...closed,
+          startedOn: "2016-03-02",
+          from: "2016-02-17",
+          closedOn: "2018-05-03",
+          until: "2018-05-03",
+        },
+        {
+          ...live,
+          closed: true,
+          startedOn: "2016-03-09",
+          from: "2016-02-24",
+          datedAndClosed: false,
+        },
+      ],
+      defaultProjId: "P-ACTIVE",
+    });
+    const read = { projId: "P-ACTIVE", flag: "needs_pick" as const };
+    expect(rowFundChoice(ended, { kind: "buy", tradeDate: "2017-03-01" }, read)).toMatchObject({
+      options: [
+        { projId: "P-CLOSED", label: "Mar 2, 2016 – May 3, 2018" },
+        { projId: "P-ACTIVE", label: "Mar 9, 2016 – end unknown" },
+      ],
+      callout: {
+        body: "Nothing in this entry's date tells these funds apart, so it counts toward the fund marked “Mar 9, 2016 – end unknown” until you pick one.",
+      },
+    });
+    // The Record sheet's switch labels them the same way.
+    expect(fundChoice(ended, ["2017-03-01"])?.options.map((o) => o.label)).toEqual([
+      "Mar 2, 2016 – May 3, 2018",
+      "Mar 9, 2016 – end unknown",
+    ]);
+  });
+
+  it("goes by every entry's date when none adds units", () => {
+    expect(fundChoice(twoLive(), [], null, ["2025-03-01"])?.shown).toBe(true);
+    expect(fundChoice(code(), [], null, ["2022-03-01"])?.shown).toBe(false);
+  });
+
+  it("asks for a class when the dates point to a live fund sold only as classes", () => {
+    const classOnly = code({
+      funds: [closed, { ...live, holdable: false, classes: ["EXAMPLE-A", "EXAMPLE-B"] }],
+    });
+    expect(fundChoice(classOnly, ["2026-01-10"])).toMatchObject({
+      shown: true,
+      selected: "P-ACTIVE",
+      options: [{ projId: "P-ACTIVE", classes: ["EXAMPLE-A", "EXAMPLE-B"] }],
+      callout: { body: "Pick a class to save this to the fund that's open now." },
+    });
+    // History from the closed fund's life stays with it.
+    expect(fundChoice(classOnly, ["2022-03-01"])?.shown).toBe(false);
   });
 });
 
@@ -330,6 +238,16 @@ const boundTo = (bucketId = "b1") =>
     () =>
       ctx().appDb.select().from(holdingsTable).where(eq(holdingsTable.bucketId, bucketId)).get()
         ?.catalogProjId,
+  );
+
+/** The closed fund runs on to 25 days ago, into the live fund's offering fortnight. */
+const overlap = () =>
+  run(() =>
+    ctx()
+      .marketDb.update(fundCatalog)
+      .set({ cancelDate: day(25) })
+      .where(eq(fundCatalog.projId, "P-CLOSED"))
+      .run(),
   );
 
 describe("recording under a reused code", () => {
@@ -381,19 +299,21 @@ describe("recording under a reused code", () => {
     expect(boundTo()).toBe("P-ACTIVE");
   });
 
-  it("refuses a pick that can't price an amount-only buy on its date", () => {
+  it("refuses a pick of a fund that wasn't open on the row's date", () => {
     // The live fund's window starts 34 days ago (its start less the offering period).
-    expect(() => record(row(60, { units: undefined, fundProjId: "P-ACTIVE" }))).toThrow(
-      /no price on .* to work out the units/,
+    expect(() => record(row(60, { fundProjId: "P-ACTIVE" }))).toThrow(
+      /Example Live Fund opened on .*, so it can't be the fund of EXAMPLE-REUSED on/,
     );
-    // The closed fund has no price after its cancel date.
     expect(() => record(row(5, { units: undefined, fundProjId: "P-CLOSED" }))).toThrow(
-      FundChoiceError,
+      /Example Closed Fund ran from .* to .*, so it can't be/,
     );
     expect(listHoldingsIn("b1")).toEqual([]);
-    // With the units given there is nothing to price: the pick stands.
-    record(row(60, { fundProjId: "P-ACTIVE" }));
-    expect(boundTo()).toBe("P-ACTIVE");
+  });
+
+  it("takes a sale's pick of a fund the portfolio could still hold after it closed", () => {
+    record(row(60));
+    record(row(5, { kind: "sell", units: 4, fundProjId: "P-CLOSED" }));
+    expect(boundTo()).toBe("P-CLOSED");
   });
 
   it("takes a pick of the live fund once the held closed fund is sold out", () => {
@@ -404,10 +324,11 @@ describe("recording under a reused code", () => {
     expect(boundTo()).toBe("P-ACTIVE");
   });
 
-  it("doesn't let a pick of the sold-out closed fund claim later buys", () => {
+  it("refuses a pick of the closed fund for a buy after it closed", () => {
     record(row(60));
-    record(row(50, { kind: "sell" }), row(5, { fundProjId: "P-CLOSED" }));
-    expect(boundTo()).toBe("P-ACTIVE");
+    expect(() => record(row(50, { kind: "sell" }), row(5, { fundProjId: "P-CLOSED" }))).toThrow(
+      FundChoiceError,
+    );
   });
 
   it("drops a pick on a row moved to a renamed fund's ledger code", () => {
@@ -421,11 +342,12 @@ describe("recording under a reused code", () => {
     expect(run(() => fundChoicesFor("b1", moved)).size).toBe(0);
   });
 
-  it("links to the fund the operator picked, either way", () => {
-    record(row(60, { fundProjId: "P-ACTIVE" }));
+  it("links to the fund the operator picked, either way, when both were open", () => {
+    overlap();
+    record(row(30, { fundProjId: "P-ACTIVE" }));
     expect(boundTo()).toBe("P-ACTIVE");
     run(() => deleteHoldingViaLedger(listHoldings("b1")[0].id));
-    record(row(5, { fundProjId: "P-CLOSED" }));
+    record(row(30, { fundProjId: "P-CLOSED" }));
     expect(boundTo()).toBe("P-CLOSED");
   });
 
@@ -443,12 +365,16 @@ describe("recording under a reused code", () => {
         otherFunds: [{ projId: "P-ACTIVE", fund: "Example Live Fund", status: "active" }],
       },
     ]);
-    expect(record(row(50)).linkedTo).toMatchObject([{ projId: "P-CLOSED", by: "holding" }]);
+    expect(record(row(50)).linkedTo).toMatchObject([{ projId: "P-CLOSED", by: "date" }]);
+    expect(record(row(48, { kind: "sell" })).linkedTo).toMatchObject([
+      { projId: "P-CLOSED", by: "holding" },
+    ]);
   });
 
   it("reports a pick as the operator's", () => {
-    expect(record(row(60, { fundProjId: "P-ACTIVE" })).linkedTo).toMatchObject([
-      { projId: "P-ACTIVE", status: "active", by: "choice" },
+    overlap();
+    expect(record(row(30, { fundProjId: "P-CLOSED" })).linkedTo).toMatchObject([
+      { projId: "P-CLOSED", status: "closed", by: "choice" },
     ]);
   });
 
@@ -461,17 +387,20 @@ describe("recording under a reused code", () => {
     expect(listHoldingsIn("b1")).toEqual([]);
   });
 
-  it("refuses two different funds for one code in one portfolio", () => {
-    expect(() =>
-      record(row(60, { fundProjId: "P-CLOSED" }), row(5, { fundProjId: "P-ACTIVE" })),
-    ).toThrow(FundChoiceError);
+  it("holds two funds under one code in one portfolio apart", () => {
+    const { linkedTo } = record(
+      row(60, { fundProjId: "P-CLOSED" }),
+      row(5, { fundProjId: "P-ACTIVE" }),
+    );
+    expect(linkedTo.map((l) => l.projId).sort()).toEqual(["P-ACTIVE", "P-CLOSED"]);
+    expect(listHoldingsIn("b1")).toHaveLength(2);
   });
 
-  it("refuses a fund other than the one the portfolio holds the code as", () => {
+  it("adds a second fund to a code the portfolio already holds", () => {
+    overlap();
     record(row(5));
-    expect(() => record(row(60, { fundProjId: "P-CLOSED" }))).toThrow(
-      /already holds EXAMPLE-REUSED as Example Live Fund/,
-    );
+    record(row(30, { fundProjId: "P-CLOSED" }));
+    expect(listHoldingsIn("b1")).toHaveLength(2);
   });
 
   it("refuses a pick through the API with a 400 and records nothing", async () => {
@@ -514,15 +443,15 @@ describe("recording under a reused code", () => {
         englishName: "Example",
         units: 5,
         quoteSource: "thai_mutual_fund",
-        fundProjId: "P-CLOSED",
+        fundProjId: "P-ACTIVE",
       }),
     );
     expect(result.ok).toBe(true);
-    expect(result.linkedTo).toMatchObject([{ projId: "P-CLOSED", by: "choice" }]);
-    expect(boundTo()).toBe("P-CLOSED");
+    expect(result.linkedTo).toMatchObject([{ projId: "P-ACTIVE", by: "choice" }]);
+    expect(boundTo()).toBe("P-ACTIVE");
   });
 
-  it("refuses an Advisor holding for a fund the portfolio doesn't hold the code as", async () => {
+  it("refuses an Advisor holding of a fund that closed before today", async () => {
     record(row(5));
     const res = await run(() =>
       postProposal(
@@ -543,9 +472,9 @@ describe("recording under a reused code", () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({
       error: "fund_choice",
-      message: expect.stringContaining("already holds EXAMPLE-REUSED as Example Live Fund"),
+      message: expect.stringContaining("so it can't be the fund of EXAMPLE-REUSED"),
     });
-    // The refused write is undone: only the first buy is left.
+    // Refused before the write: only the first buy is there.
     expect(listHoldingsIn("b1")).toHaveLength(1);
     expect(boundTo()).toBe("P-ACTIVE");
   });
@@ -632,7 +561,7 @@ describe("recording under a reused code", () => {
       expect(body.codes[0].funds.find((f) => f.projId === "P-ACTIVE")?.startedOn).toBe(day(20));
     });
 
-    it("keeps an older live fund's own start, so their overlap goes to it", () => {
+    it("sets aside a live fund's start no later than the closed fund's, as copied", () => {
       run(() =>
         ctx()
           .marketDb.update(fundCatalog)
@@ -641,7 +570,7 @@ describe("recording under a reused code", () => {
           .run(),
       );
       record(row(60));
-      expect(boundTo()).toBe("P-ACTIVE");
+      expect(boundTo()).toBe("P-CLOSED");
     });
   });
 

@@ -4461,6 +4461,29 @@ button.chip {
   line-height: 1.5;
   color: var(--ink-soft);
 }
+/* "Needs your action" beside a row's name. Darkened toward the ink so the filled dot
+   keeps 3:1 against the row in both themes. */
+.status-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--amber) 80%, var(--ink));
+}
+/* A position's entries that need a fund picked: one line above them, with the link. */
+.fund-pick-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.fund-pick-line__action {
+  /* Taller hit area (24px+) without growing the line. */
+  padding: 6px 0;
+  color: var(--accent-ink);
+}
 .status-callout__action {
   /* Taller hit area (24px+) without moving the text off the shared edge. */
   margin-top: 2px;

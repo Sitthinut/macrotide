@@ -37,6 +37,7 @@ const sampleHolding = {
   catalogIsin: null,
   catalogFigi: null,
   currency: null,
+  positionKey: null,
   acquiredOn: null,
   createdAt: "2026-01-01",
   updatedAt: "2026-01-01",

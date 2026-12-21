@@ -10,6 +10,7 @@ import {
   FundChoiceError,
   type FundLink,
   fundChoices,
+  pickKey,
   withFundLinks,
 } from "@/lib/db/queries/fund-links";
 import { type CatalogSymbol, canonicalTickerMap, catalogQuoteSource } from "@/lib/db/queries/funds";
@@ -266,7 +267,7 @@ export function recordTransactions(
   const statedFund = (t: TransactionInput, i: number) => {
     const pick =
       !routed.moved.has(i) && !isCashInput(t) && t.fundProjId
-        ? picks.get(tickerKey(t.ticker))
+        ? picks.get(pickKey(t.ticker, t.fundProjId))
         : undefined;
     return pick && pick.projId === t.fundProjId?.trim()
       ? { fundProjId: pick.projId, fundClassName: pick.className }
@@ -342,7 +343,7 @@ export function recordTransactions(
     bucketId,
     rows.filter((r) => r.quoteSource !== "cash"),
     picks,
-    () => insertTransactions(rows, picks),
+    () => insertTransactions(rows),
   );
   return { inserted, importBatchId, recordedUnder: routed.recordedUnder, linkedTo };
 }

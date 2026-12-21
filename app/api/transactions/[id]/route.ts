@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { withDb } from "@/lib/api/with-db";
 import { listBuckets } from "@/lib/db/queries/buckets";
+import { FundChoiceError, statedFundEdit } from "@/lib/db/queries/fund-links";
 import { canonicalTicker, catalogQuoteSource } from "@/lib/db/queries/funds";
-import { deleteTransaction, updateTransaction } from "@/lib/db/queries/transactions";
+import { deleteTransaction, rowBucket, updateTransaction } from "@/lib/db/queries/transactions";
 import { tickerKey } from "@/lib/market/sources";
 import { nativeInputsSchema } from "@/lib/portfolio/native-inputs";
 import {
@@ -49,6 +50,9 @@ const patchBody = z
     // Verbatim native figures the user typed (non-THB rows) — provenance only,
     // never folded. See POST /api/transactions.
     nativeInputs: nativeInputsSchema.nullish(),
+    // The fund the row means, under a code more than one fund has carried (ADR 0007):
+    // a `proj_id` states it, null clears it back to the date rule, absent keeps it.
+    fundProjId: z.string().trim().min(1).max(64).nullable().optional(),
   })
   // A trade needs the money fact: a positive ฿ amount OR a unit count (units-only
   // trades derive their amount from NAV). Anchors and splits may carry amount 0.
@@ -90,7 +94,21 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     const ticker = canonicalTicker(t.ticker);
     const catalogSource = catalogQuoteSource([ticker]).get(tickerKey(ticker));
     const quoteSource = catalogSource === "thai_mutual_fund" ? catalogSource : t.quoteSource;
+    const bucketId = rowBucket(numId, owned);
+    if (!bucketId) return NextResponse.json({ error: "not_found" }, { status: 404 });
+    let stated: ReturnType<typeof statedFundEdit>;
+    try {
+      stated = statedFundEdit(
+        { bucketId, ticker, kind: t.kind, tradeDate: t.tradeDate, quoteSource },
+        t.fundProjId,
+      );
+    } catch (e) {
+      if (e instanceof FundChoiceError)
+        return NextResponse.json({ error: "fund_choice", message: e.message }, { status: 400 });
+      throw e;
+    }
     const updated = updateTransaction(numId, owned, {
+      ...stated,
       tradeDate: t.tradeDate,
       kind: t.kind,
       ticker,

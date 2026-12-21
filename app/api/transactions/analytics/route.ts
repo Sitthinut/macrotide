@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withDb } from "@/lib/api/with-db";
 import { listBuckets } from "@/lib/db/queries/buckets";
 import { listEarmarks } from "@/lib/db/queries/earmarks";
+import { keyByFund } from "@/lib/db/queries/fund-positions";
 import {
   listTransactionsByBucket,
   listTransactionsForBuckets,
@@ -47,9 +48,12 @@ export async function GET(req: Request) {
       bucketIds.length === 1
         ? listTransactionsByBucket(bucketIds[0])
         : listTransactionsForBuckets(bucketIds);
-    // Optional single-instrument scope for a position page. The math is the same;
-    // it just runs over that fund's events only.
-    const txns = ticker ? all.filter((t) => tickerKey(t.ticker) === tickerKey(ticker)) : all;
+    // Optional single-position scope for a position page: the rows keyed to that
+    // position (a fund's code, or its position key when another fund took its code;
+    // ADR 0007). The math is the same; it just runs over that fund's events only.
+    const txns = ticker
+      ? keyByFund(all).filter((t) => tickerKey(t.ticker) === tickerKey(ticker))
+      : all;
 
     // Reserved cash accounts (#149) are excluded from the return — collect their tickers.
     const reservedTickers = new Set(

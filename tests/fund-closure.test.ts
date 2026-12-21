@@ -48,6 +48,9 @@ describe("fund closure copy", () => {
     expect(closureCallout({ closure: { secStatus: "Expired", closedOn: "2026-03-03" } }).body).toBe(
       "Matured on Mar 3, 2026. Its last published price is final.",
     );
+    expect(closureCallout({ closure: { secStatus: "Expired", closedOn: null } }).body).toBe(
+      "Its fixed term has ended. Its last published price is final.",
+    );
     expect(closureCallout({ closure: { secStatus: "Canceled", closedOn: null } }).body).toBe(
       "Canceled. Its last published price is final.",
     );
@@ -124,7 +127,7 @@ function seedFund(
   upsertShareClasses(classes.map((c) => ({ projId, ...c })));
 }
 
-function hold(ticker: string, avgCost?: number) {
+function hold(ticker: string, avgCost?: number, acquiredOn?: string) {
   createHoldingViaLedger({
     bucketId: "b1",
     ticker,
@@ -132,6 +135,7 @@ function hold(ticker: string, avgCost?: number) {
     quoteSource: "thai_mutual_fund",
     units: 10,
     avgCost,
+    acquiredOn,
   });
 }
 
@@ -303,15 +307,17 @@ describe("closed held funds", () => {
     const read = run(() => {
       seedFund("P-OLD", "SHARED", {
         ...CLOSED,
+        initDate: "2020-01-01",
         englishName: "Old Fund",
         currentTer: 0.4,
         riskSpectrum: "RS4",
       });
-      hold("SHARED");
+      // Held while the old fund was open: its date keeps it there (ADR 0007).
+      hold("SHARED", undefined, "2026-01-15");
       seedFund(
         "P-NEW",
         "SHARED",
-        { englishName: "New Fund", currentTer: 1.5, riskSpectrum: "RS6" },
+        { englishName: "New Fund", currentTer: 1.5, riskSpectrum: "RS6", initDate: "2026-04-01" },
         classes,
       );
       return listHoldings("b1");

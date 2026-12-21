@@ -43,7 +43,7 @@ import {
 import { invalidate } from "@/lib/fetchers/swr";
 import { fmtPct } from "@/lib/format";
 import { BENCHMARK_TR_OPTIONS } from "@/lib/market/benchmark-options";
-import { DEFAULT_QUOTE_SOURCE, isQuoteSource } from "@/lib/market/sources";
+import { DEFAULT_QUOTE_SOURCE, isQuoteSource, positionRef } from "@/lib/market/sources";
 import { DetailStackProvider, useDetailStack } from "@/lib/nav/detail-stack";
 import { feeCreepKey } from "@/lib/portfolio/action-item-key";
 import { REASON_CHIPS, type ReasonChip } from "@/lib/portfolio/action-item-resurface";
@@ -2384,9 +2384,11 @@ function PortfolioScreenInner({
                   FundSelect row pattern. */}
               <button
                 type="button"
-                aria-label={`Open ${h.ticker} position`}
+                aria-label={`Open ${h.ticker} position${h.fundCheck ? ", fund needs picking" : ""}`}
                 aria-describedby={statusId}
-                onClick={() => (onOpenPosition ? onOpenPosition(h.ticker) : openHoldingDetail(h))}
+                onClick={() =>
+                  onOpenPosition ? onOpenPosition(positionRef(h)) : openHoldingDetail(h)
+                }
                 style={{
                   display: "grid",
                   gridTemplateColumns: "32px 1fr auto",
@@ -2435,6 +2437,14 @@ function PortfolioScreenInner({
                         bg="var(--card-soft)"
                         icon={reservedCash ? <Icon name="lock" size={9} /> : undefined}
                         title={reservedCash ? "Reserved" : undefined}
+                      />
+                    )}
+                    {h.fundCheck && (
+                      <span
+                        className="status-dot"
+                        role="img"
+                        aria-label="Fund needs picking"
+                        title="Fund needs picking"
                       />
                     )}
                     {h.syncedBroker && <SyncedIcon broker={h.syncedBroker} />}

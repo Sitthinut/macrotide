@@ -9,7 +9,8 @@ import type { EstimatedPrice } from "./estimated-price";
 export interface FundClosure {
   /** Raw SEC `fund_status`, e.g. "Liquidated" | "Expired" | "Canceled". */
   secStatus: string | null;
-  /** The SEC cancellation date (ISO day), when published. */
+  /** The SEC cancellation date (ISO day), else the end its evidence gives (ADR 0007),
+   * when either is known. */
   closedOn: string | null;
 }
 
@@ -61,9 +62,11 @@ export function closureCallout(input: {
   const verb = (closure.secStatus && CLOSED_VERB[closure.secStatus]) || "Closed";
   const when = closure.closedOn
     ? `${verb} on ${fmtDate(closure.closedOn)}.`
-    : verb === "Closed"
-      ? ""
-      : `${verb}.`;
+    : closure.secStatus === "Expired"
+      ? "Its fixed term has ended."
+      : verb === "Closed"
+        ? ""
+        : `${verb}.`;
   const value = estimate
     ? `Its own prices aren't available, so its value is estimated from ${ESTIMATE_FROM[estimate]}.`
     : unpriced

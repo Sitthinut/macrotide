@@ -7,10 +7,11 @@
 
 import { useState } from "react";
 import { DetailSheetHost } from "@/components/DetailSheetHost";
-import { HistoryList } from "@/components/history/HistoryList";
+import { HistoryList, type OpenRow } from "@/components/history/HistoryList";
 import { Icon } from "@/components/Icon";
 import { NavChart } from "@/components/InteractiveCharts";
 import { PrivateAmount } from "@/components/PrivateAmount";
+import { FundPickLine } from "@/components/portfolio/FundChoice";
 import type { RecordTarget } from "@/components/RecordSheet";
 import { ClosedFundCallout } from "@/components/ui/ClosedFundCallout";
 import { MiniTag } from "@/components/ui/MiniTag";
@@ -63,23 +64,35 @@ export function PositionScreen(props: PositionScreenProps) {
   );
 }
 
-function PositionScreenInner({ ticker, onBack, onRecord, onRecordHolding }: PositionScreenProps) {
+function PositionScreenInner({
+  ticker: position,
+  onBack,
+  onRecord,
+  onRecordHolding,
+}: PositionScreenProps) {
   const { hidden: valuesHidden } = usePrivacy();
   const [range, setRange] = useState<SeriesRange>("6mo");
+  const [openRow, setOpenRow] = useState<OpenRow | null>(null);
   // Detail overlays share one stack (modal-as-page): the US security sheet's
   // cross-links push a Thai fund on top, and one host renders the top with Back/✕.
   const detailStack = useDetailStack();
   const { data: holdings } = useHoldings();
   const { data: a } = useResource<AnalyticsResponse>(
-    `/api/transactions/analytics?ticker=${encodeURIComponent(ticker)}`,
+    `/api/transactions/analytics?ticker=${encodeURIComponent(position)}`,
   );
-  const { data: vs } = useHoldingSeries(ticker, range);
+  const { data: vs } = useHoldingSeries(position, range);
 
-  const holding = (holdings ?? []).find((h) => h.ticker === ticker);
+  // `position` is the holding's code, or its position key when another fund took the
+  // code (positionRef): match the key, so two funds under one code stay apart.
+  const isPosition = (h: { ticker: string; positionKey?: string | null }) =>
+    tickerKey(h.positionKey ?? h.ticker) === tickerKey(position) ||
+    (!h.positionKey && h.ticker === position);
+  const holding = (holdings ?? []).find(isPosition);
+  const ticker = holding?.ticker ?? position;
   // A closed fund keeps its last NAV, and a class whose code a different fund took
   // may be valued at a stand-in price: say so, so the holder reviews it. Two funds
   // can share this code (one closed, one taken over), so word it for that too.
-  const held = (holdings ?? []).filter((h) => h.ticker === ticker);
+  const held = (holdings ?? []).filter(isPosition);
   const closedHolding = held.find((h) => h.fundClosure) ?? null;
   const closure = closedHolding?.fundClosure ?? null;
   const estimate =
@@ -99,6 +112,10 @@ function PositionScreenInner({ ticker, onBack, onRecord, onRecordHolding }: Posi
             bucketId: closedHolding.bucketId,
           })
       : undefined;
+  // Entries whose fund is still to be picked: one line above the entries, whose link
+  // opens the first of them.
+  const checks = held.flatMap((h) => (h.fundCheck ? [h.fundCheck] : []));
+  const toPick = checks.reduce((n, c) => n + c.count, 0);
   // Cash accounts (#149) get a balance-focused view, not the fund metrics (avg
   // cost / NAV / unrealised / cost basis / realized all collapse to noise).
   const isCash = holding?.quoteSource === "cash";
@@ -368,7 +385,13 @@ function PositionScreenInner({ ticker, onBack, onRecord, onRecordHolding }: Posi
         >
           <h3 style={{ fontSize: 13 }}>How you got here</h3>
         </div>
-        <HistoryList ticker={ticker} showRecap={false} onAddEntry={onRecord} />
+        {toPick > 0 && (
+          <FundPickLine
+            count={toPick}
+            onPick={() => setOpenRow({ id: checks[0].firstRowId, nonce: Date.now() })}
+          />
+        )}
+        <HistoryList ticker={position} showRecap={false} onAddEntry={onRecord} openRow={openRow} />
       </div>
 
       {/* One host: US security or Thai fund detail, plus the funds its cross-links

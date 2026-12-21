@@ -11,7 +11,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { type Bucket, getBucket, listBuckets } from "../db/queries/buckets";
-import { codeFunds } from "../db/queries/fund-links";
+import { codeFunds, sharedCodeFunds } from "../db/queries/fund-links";
 import {
   canonicalTicker,
   findFundOptions,
@@ -247,8 +247,10 @@ async function buildReadout(
     }
   }
 
+  const sharedCodes = sharedCodeFunds(allHoldings);
   return {
     ok: true as const,
+    ...(sharedCodes.length > 0 ? { sharedCodes } : {}),
     hasHoldings: allHoldings.length > 0,
     totalValue: round(totalValue),
     baseCurrency: "THB",
@@ -575,8 +577,12 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       );
 
       const fmt = (n: number | null) => (n == null ? "n/a" : `${n >= 0 ? "+" : ""}${n}%`);
+      const sharedCodes = sharedCodeFunds(
+        listHoldings().filter((h) => !scope || h.bucketId === scope.bucketId),
+      );
       return {
         ok: true as const,
+        ...(sharedCodes.length > 0 ? { sharedCodes } : {}),
         hasData: true,
         range: r,
         startDate: first.date,

@@ -7,6 +7,7 @@
 // amount right-aligned, and (on a sell) the realized gain as the colored delta.
 
 import { PrivateAmount } from "@/components/PrivateAmount";
+import type { LedgerRow } from "@/lib/db/queries/fund-links";
 import type { Transaction } from "@/lib/db/queries/transactions";
 import { fmtDate, fmtTHBClean } from "@/lib/format";
 import type { TxnKind } from "@/lib/portfolio/lots";
@@ -69,7 +70,8 @@ const units = (n: number): string => n.toLocaleString("en-US", { maximumFraction
 const price = (n: number): string => n.toLocaleString("en-US", { maximumFractionDigits: 4 });
 
 export interface EventLineProps {
-  txn: Transaction;
+  /** The row, with what the ledger read about its fund when the list carries it. */
+  txn: Transaction & Partial<Pick<LedgerRow, "fund">>;
   /** Realized gain for a sell (THB), keyed by the caller from analytics. */
   realized?: number;
   onOpen: () => void;
@@ -149,9 +151,19 @@ export function EventLine({
       </div>
       <div style={{ minWidth: 0 }}>
         <div className="name">{name}</div>
-        <div className="sub">
-          {sub.join(" · ")}
-          {costUnknown && <span style={{ color: "var(--amber)" }}> · cost not recorded</span>}
+        {/* A row to settle keeps "· ● Pick fund" whole at the end; the rest truncates. */}
+        <div className="sub" style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
+            {sub.join(" · ")}
+            {costUnknown && <span style={{ color: "var(--amber)" }}> · cost not recorded</span>}
+          </span>
+          {txn.fund?.flag && (
+            <span style={{ flex: "none", display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <span aria-hidden="true">·</span>
+              <span className="status-dot" aria-hidden="true" />
+              Pick fund
+            </span>
+          )}
         </div>
       </div>
       <div className="stack-xs" style={{ alignItems: "flex-end" }}>

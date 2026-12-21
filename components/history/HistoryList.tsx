@@ -8,11 +8,12 @@
 // record). Holdings are a projection of this ledger, so every write re-invalidates
 // holdings + portfolio views.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EventLine } from "@/components/history/EventLine";
 import { Icon } from "@/components/Icon";
 import { PrivateAmount } from "@/components/PrivateAmount";
+import { FundChoiceField, useCodeFunds } from "@/components/portfolio/FundChoice";
 import { SymbolCombobox } from "@/components/portfolio/SymbolCombobox";
 import { MoneyInput } from "@/components/ui/MoneyInput";
 import { QtyInput, qtyDefaultMode } from "@/components/ui/QtyInput";
@@ -20,13 +21,15 @@ import { Skeleton, SkeletonRows } from "@/components/ui/Skeleton";
 import { Stat } from "@/components/ui/Stat";
 import { fxCurrency, useFxEntry } from "@/components/ui/useFxEntry";
 import { mergeWithHoldings, type TickerSuggestion } from "@/lib/data/known-holdings";
+import type { LedgerRow } from "@/lib/db/queries/fund-links";
 import type { Transaction } from "@/lib/db/queries/transactions";
 import { useHoldings } from "@/lib/fetchers/portfolio";
 import { cachedQuoteSource, resolveQuoteSources } from "@/lib/fetchers/quote-source";
 import { invalidate, useResource } from "@/lib/fetchers/swr";
 import { fmtRatioPct, fmtTHBClean, fmtTHBSigned } from "@/lib/format";
-import { type QuoteSource, tickerKey } from "@/lib/market/sources";
+import { inPosition, type QuoteSource, tickerKey } from "@/lib/market/sources";
 import type { TxnKind } from "@/lib/portfolio/lots";
+import { rowFundChoice } from "@/lib/portfolio/reused-code";
 import type { TransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
 import { TXN_KIND_HELP, typeSelectOptions } from "@/lib/portfolio/txn-display";
 import {
@@ -35,6 +38,9 @@ import {
   type RowInvalidReason,
   rowValidity,
 } from "@/lib/portfolio/txn-import";
+
+/** A row as listed, with what the ledger read about its fund when the list carries it. */
+type ReadRow = Transaction & Partial<Pick<LedgerRow, "positionKey" | "fund" | "fundCode">>;
 
 type AnalyticsResponse = TransactionAnalytics & { transactionCount: number };
 
@@ -98,6 +104,9 @@ interface Draft {
   /** True once the source was set explicitly (saved value or a badge flip) — keeps
    * a ticker edit from re-inferring over it. */
   quoteSourceLocked?: boolean;
+  /** The fund picked in the switch: a `proj_id`, "" to leave the row to its date, or
+   * undefined for no change (the stored pick stays). */
+  fundPick?: string;
 }
 function blankDraft(): Draft {
   return {
@@ -172,17 +181,31 @@ function draftFromTxn(t: Transaction): Draft {
 }
 
 export interface HistoryListProps {
-  /** Limit to one fund (a position's record); omit for the whole portfolio. */
+  /** Limit to one position (a holding's code, or its position key when another fund
+   * took that code); omit for the whole portfolio. */
   ticker?: string | null;
   /** Show the in-context performance summary above the statement. */
   showRecap?: boolean;
   /** Open the unified Add modal — the single place a new entry is created (it
    * owns the portfolio picker, paste/image intake, and the type per row). */
   onAddEntry?: () => void;
+  /** A row to open in its editor and scroll to; a new `nonce` opens it again. */
+  openRow?: OpenRow | null;
 }
 
-export function HistoryList({ ticker = null, showRecap = true, onAddEntry }: HistoryListProps) {
-  const { data: allTxns, isLoading: txnsLoading } = useResource<Transaction[]>("/api/transactions");
+/** A History row to open by id (an entry whose fund needs picking). */
+export interface OpenRow {
+  id: number;
+  nonce: number;
+}
+
+export function HistoryList({
+  ticker = null,
+  showRecap = true,
+  onAddEntry,
+  openRow = null,
+}: HistoryListProps) {
+  const { data: allTxns, isLoading: txnsLoading } = useResource<LedgerRow[]>("/api/transactions");
   const { data: analytics } = useResource<AnalyticsResponse>(
     `/api/transactions/analytics${ticker ? `?ticker=${encodeURIComponent(ticker)}` : ""}`,
   );
@@ -195,10 +218,7 @@ export function HistoryList({ ticker = null, showRecap = true, onAddEntry }: His
   const [deleting, setDeleting] = useState(false);
 
   const txns = useMemo(
-    () =>
-      ticker
-        ? (allTxns ?? []).filter((t) => tickerKey(t.ticker) === tickerKey(ticker))
-        : (allTxns ?? []),
+    () => (ticker ? (allTxns ?? []).filter((t) => inPosition(t, ticker)) : (allTxns ?? [])),
     [allTxns, ticker],
   );
 
@@ -241,6 +261,23 @@ export function HistoryList({ ticker = null, showRecap = true, onAddEntry }: His
     setDraft(draftFromTxn(t));
     setEditing(t.id);
   };
+
+  // Open the asked-for row once its rows are loaded, then bring its editor into view.
+  const opened = useRef<number | null>(null);
+  useEffect(() => {
+    if (!openRow || opened.current === openRow.nonce) return;
+    const t = txns.find((x) => x.id === openRow.id);
+    if (!t) return;
+    opened.current = openRow.nonce;
+    setRowError(null);
+    setDraft(draftFromTxn(t));
+    setEditing(t.id);
+    requestAnimationFrame(() =>
+      document
+        .getElementById(`txn-edit-${t.id}`)
+        ?.scrollIntoView({ block: "center", behavior: "smooth" }),
+    );
+  }, [openRow, txns]);
   const cancel = () => {
     setEditing(null);
     setRowError(null);
@@ -362,12 +399,24 @@ export function HistoryList({ ticker = null, showRecap = true, onAddEntry }: His
         };
       }
 
+      // A fund picked in the switch: "" sends null, back to the date rule.
+      if (draft.fundPick !== undefined) payload.fundProjId = draft.fundPick || null;
       const res = await fetch(`/api/transactions/${editing}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
       });
-      if (!res.ok) throw new Error(String(res.status));
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as {
+          error?: string;
+          message?: string;
+        } | null;
+        if (body?.error === "fund_choice" && body.message) {
+          setRowError(body.message);
+          return;
+        }
+        throw new Error(String(res.status));
+      }
       refresh();
       setEditing(null);
     } catch {
@@ -400,7 +449,7 @@ export function HistoryList({ ticker = null, showRecap = true, onAddEntry }: His
     (allTxns ?? []).filter(
       (t) =>
         t.bucketId === a.bucketId &&
-        tickerKey(t.ticker) === tickerKey(a.ticker) &&
+        inPosition(t, (a as Partial<LedgerRow>).positionKey ?? a.ticker) &&
         t.id !== a.id &&
         t.tradeDate >= a.tradeDate,
     ).length;
@@ -509,6 +558,7 @@ export function HistoryList({ ticker = null, showRecap = true, onAddEntry }: His
               editing === t.id ? (
                 <TxnEditor
                   key={t.id}
+                  row={t}
                   draft={draft}
                   onChange={setDraft}
                   onSave={save}
@@ -567,6 +617,7 @@ export function HistoryList({ ticker = null, showRecap = true, onAddEntry }: His
 // trade → 7). New entries are created in the modal, not here, so there's no
 // portfolio picker — an existing row's portfolio is fixed.
 function TxnEditor({
+  row,
   draft,
   onChange,
   onSave,
@@ -574,6 +625,8 @@ function TxnEditor({
   onDelete,
   busy,
 }: {
+  /** The saved row being edited, with what the ledger read about its fund. */
+  row?: ReadRow;
   draft: Draft;
   // Accepts an updater so multiple patches in one handler compose (the QtyInput sets
   // amount AND units back-to-back; a value-spread `set` would clobber the first).
@@ -651,7 +704,7 @@ function TxnEditor({
   const primaryCycle = draft.quoteSource === "manual" ? cycleCurrency : undefined;
 
   return (
-    <div className="ledger-edit-card">
+    <div className="ledger-edit-card" id={row ? `txn-edit-${row.id}` : undefined}>
       <div className={`rec-edit${anchor ? " is-anchor" : amountOnly || isCash ? " is-flow" : ""}`}>
         <select
           value={draft.kind}
@@ -793,6 +846,15 @@ function TxnEditor({
           </>
         )}
       </div>
+      {row?.fund?.flag && tickerKey(draft.ticker) === tickerKey(row.ticker) ? (
+        <RowFundSwitch
+          row={row}
+          kind={draft.kind}
+          tradeDate={draft.tradeDate}
+          pick={draft.fundPick}
+          onPick={(fundPick) => set({ fundPick })}
+        />
+      ) : null}
       <div className="ledger-edit-actions">
         <span className="rec-type-help">
           <Icon name="info" size={12} />
@@ -817,5 +879,30 @@ function TxnEditor({
         </button>
       </div>
     </div>
+  );
+}
+
+/** The compact fund switch for a saved row under a shared code that the dates can't
+ * decide, or whose pick the data contradicts (ADR 0007). */
+function RowFundSwitch({
+  row,
+  kind,
+  tradeDate,
+  pick,
+  onPick,
+}: {
+  row: ReadRow;
+  kind: string;
+  tradeDate: string;
+  pick: string | undefined;
+  onPick: (projId: string) => void;
+}) {
+  // The history load carries a flagged row's funds; ask only for a row that lacks them.
+  const { codes } = useCodeFunds(row.bucketId, row.fundCode ? [] : [row.ticker]);
+  const code = row.fundCode ?? codes.get(tickerKey(row.ticker));
+  const choice = code && row.fund ? rowFundChoice(code, { kind, tradeDate }, row.fund, pick) : null;
+  if (!choice) return null;
+  return (
+    <FundChoiceField ticker={row.ticker} choice={choice} onPick={onPick} onPickClass={() => {}} />
   );
 }

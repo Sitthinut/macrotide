@@ -238,6 +238,7 @@ A holding's or row's state is a [`MiniTag`](../../components/ui/MiniTag.tsx) bes
 - Grey, `color="var(--muted)" bg="var(--card-soft)"`, as with "Estimated", "Closed" and the type tags. Green (`--accent-ink` on `--accent-soft`) is for fund attributes in Explore (ACC, DIV, INDEX, tax).
 - The label is one word in sentence case that names the state ("Closed", "Estimated"); don't repeat what the row already shows, like "fund".
 - Amber is for callouts (`StatusCallout` / `.status-callout`), never a tag: at tag size it fails contrast.
+- Something that needs your action (an entry whose fund needs picking) is a `.status-dot`: beside a holding's name (in the row's accessible name too), and as "· ● Pick fund" kept whole at the end of a History row's sub line. Where the rows live, one line above them (`FundPickLine`) counts them and links to the first; the full reason stays in the row's own callout.
 
 ## Buttons
 

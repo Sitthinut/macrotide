@@ -513,30 +513,39 @@ describe("transaction writes", () => {
     await client.close();
   });
 
-  it("says why a pick the held fund can't take was refused, recording nothing", async () => {
-    const { code, closed } = reusedCode();
+  it("says why a pick the data rules out was refused, recording nothing", async () => {
+    const { code, closed, live } = reusedCode();
     const client = await connect(await accessToken(alice, READ_WRITE));
     const first = await client.callTool({
       name: "record_transactions",
       arguments: { portfolio: "Alice", transactions: [{ ...buy, ticker: code }] },
     });
     expect(first.isError, text(first)).toBeFalsy();
-    // Held as the live fund now; a pick of the closed fund is refused after the write.
+    // The live fund opened after this date.
     const res = await client.callTool({
+      name: "record_transactions",
+      arguments: {
+        portfolio: "Alice",
+        transactions: [{ ...buy, ticker: code, tradeDate: "2022-03-01", fundProjId: live }],
+      },
+    });
+    expect(res.isError).toBe(true);
+    expect(text(res)).toContain(`so it can't be the fund of ${code}`);
+    expect(text(res)).toContain("Nothing was recorded.");
+    // The closed fund was open then: its own position beside the live one.
+    const second = await client.callTool({
       name: "record_transactions",
       arguments: {
         portfolio: "Alice",
         transactions: [{ ...buy, ticker: code, tradeDate: "2022-03-01", fundProjId: closed }],
       },
     });
-    expect(res.isError).toBe(true);
-    expect(text(res)).toContain(`already holds ${code} as Example Live Fund`);
-    expect(text(res)).toContain("Nothing was recorded.");
+    expect(second.isError, text(second)).toBeFalsy();
     expect(
       asUser(alice, () => listTransactionsByBucket(`bucket-${alice}`)).filter(
         (t) => t.ticker === code,
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     await client.close();
   });
 

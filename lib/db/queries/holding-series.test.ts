@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { seedCodeClaims } from "@/lib/db/code-claims";
 import { freshAppDb, freshMarketDb } from "@/tests/db-helpers";
 import { getMarketDb, runWithDbContext } from "../context";
 import {
@@ -170,6 +171,8 @@ describe("getHoldingValueSeries", () => {
       .insert(fundShareClasses)
       .values({ projId: "P", className: "main", ticker: "NEW-B" })
       .run();
+    // The boot pass logs the anchored holding's old code under its fund.
+    seedCodeClaims(appDb, marketDb);
     // NAV lives under the CURRENT code (re-pointed on rename).
     seedNav(marketDb, "thai_mutual_fund:NEW-B", [10, 11, 12]);
 

@@ -3,7 +3,6 @@ import { and, eq, inArray } from "drizzle-orm";
 import { tickerKey } from "@/lib/market/sources";
 import { getDb } from "../context";
 import { buckets, transactions } from "../schema";
-import type { CatalogSymbol } from "./funds";
 import {
   brokerAccountRows,
   rebuildHoldingsForBucket,
@@ -49,21 +48,14 @@ export function listTransactionsForBuckets(bucketIds: string[]): Transaction[] {
 
 /**
  * Insert a batch of rows atomically, then rebuild the affected buckets' holdings.
- * `bindTo` carries the operator's pick of fund for a shared code to that rebuild.
  */
-export function insertTransactions(
-  rows: TransactionInsert[],
-  bindTo?: ReadonlyMap<string, CatalogSymbol>,
-): Transaction[] {
+export function insertTransactions(rows: TransactionInsert[]): Transaction[] {
   if (rows.length === 0) return [];
   const db = getDb();
   const inserted = db.transaction((tx) =>
     rows.map((r) => tx.insert(transactions).values(r).returning().get()),
   );
-  rebuildHoldingsForBuckets(
-    rows.map((r) => r.bucketId),
-    bindTo,
-  );
+  rebuildHoldingsForBuckets(rows.map((r) => r.bucketId));
   return inserted;
 }
 
@@ -138,6 +130,16 @@ export function keepStatedFund(
   const moved = patch.ticker !== undefined && tickerKey(patch.ticker) !== tickerKey(prev.ticker);
   const offFunds = patch.quoteSource !== undefined && patch.quoteSource !== "thai_mutual_fund";
   return moved || offFunds ? { ...patch, fundProjId: null, fundClassName: null } : patch;
+}
+
+/** The portfolio of row `id`, if it's in one of `ownedBucketIds`. */
+export function rowBucket(id: number, ownedBucketIds: string[]): string | undefined {
+  if (ownedBucketIds.length === 0) return undefined;
+  return getDb()
+    .select({ bucketId: transactions.bucketId })
+    .from(transactions)
+    .where(and(eq(transactions.id, id), inArray(transactions.bucketId, ownedBucketIds)))
+    .get()?.bucketId;
 }
 
 /**

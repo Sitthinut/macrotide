@@ -7,10 +7,11 @@
 // server applies when it saves.
 
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { Icon } from "@/components/Icon";
 import { StatusCallout } from "@/components/ui/StatusCallout";
 import { useResource } from "@/lib/fetchers/swr";
 import { tickerKey } from "@/lib/market/sources";
-import type { CodeFunds, FundChoice } from "@/lib/portfolio/reused-code";
+import { type CodeFunds, type FundChoice, fundPickLine } from "@/lib/portfolio/reused-code";
 
 /**
  * The funds under each of `tickers` that more than one fund has used, keyed by
@@ -110,13 +111,30 @@ export function FundChoiceField({
   /** The operator chose this class code of a fund held only under its classes. */
   onPickClass: (ticker: string) => void;
 }) {
-  const { options, selected, heldLine, callout } = choice;
+  const { options, selected, callout, action } = choice;
   const classes = options.find((o) => o.projId === selected)?.classes ?? [];
-  if (!callout && !heldLine) return null;
+  if (!callout) return null;
   return (
     <div className="fund-choice">
       {callout ? (
         <StatusCallout title={callout.title} body={callout.body} live>
+          {action ? (
+            // biome-ignore lint/a11y/useSemanticElements: a <fieldset> brings its own border, padding and min-content width, which break the compact .rec-segment row.
+            <div
+              className="rec-segment rec-segment--compact"
+              role="group"
+              aria-label={`Fund for ${ticker}`}
+            >
+              <button
+                type="button"
+                aria-pressed={action.done}
+                data-active={action.done}
+                onClick={() => onPick(action.value)}
+              >
+                {action.label}
+              </button>
+            </div>
+          ) : null}
           {options.some((o) => o.projId !== selected) ? (
             <SegmentRadios
               label={`Fund for ${ticker}`}
@@ -156,9 +174,25 @@ export function FundChoiceField({
             </div>
           ) : null}
         </StatusCallout>
-      ) : heldLine ? (
-        <p className="rec-hint">{heldLine}</p>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * "● 1 entry needs its fund picked · Pick fund ›": one line above a position's
+ * entries; the link opens the first entry to settle.
+ */
+export function FundPickLine({ count, onPick }: { count: number; onPick: () => void }) {
+  return (
+    <div className="fund-pick-line">
+      <span className="status-dot" aria-hidden="true" />
+      <span>{fundPickLine(count)}</span>
+      <span aria-hidden="true">·</span>
+      <button type="button" className="link-btn fund-pick-line__action" onClick={onPick}>
+        Pick fund
+        <Icon name="chevron-right" size={12} />
+      </button>
     </div>
   );
 }

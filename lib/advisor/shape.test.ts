@@ -255,6 +255,21 @@ describe("performanceModelText", () => {
     message: "raw message",
   };
 
+  it("names each fund under a shared code and says which needs a pick", () => {
+    const t = performanceModelText({
+      ...perf,
+      sharedCodes: [
+        { ticker: "EXAMPLE-FUND-A", fund: "Example Closed Fund", status: "closed", check: false },
+        { ticker: "EXAMPLE-FUND-A", fund: "Example Live Fund", status: "live", check: true },
+      ],
+    });
+    expect(t).toContain("EXAMPLE-FUND-A is Closed (Example Closed Fund)");
+    expect(t).toContain(
+      "EXAMPLE-FUND-A is Live (Example Live Fund, a row needs its fund picked in History)",
+    );
+    expect(portfolioModelText({ ...PORTFOLIO, sharedCodes: [] })).not.toContain("Codes more");
+  });
+
   it("reports return, range, and per-benchmark beating/trailing", () => {
     const t = performanceModelText(perf);
     expect(t).toContain("+7.1%");

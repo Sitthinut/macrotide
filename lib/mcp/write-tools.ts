@@ -348,10 +348,11 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
         "tradeCurrency (e.g. USD) and units = the amount in that currency, with amount 0 (and no " +
         "value): Macrotide fills in fxToThb (the rate on that date, 1 unit in baht) and the baht " +
         "amount, and says which rate it used. Pass fxToThb only when the user states the rate. " +
-        "When more than one fund has used a code (a closed fund's code taken by a live one), a " +
-        "row is linked by its date: the closed fund for a date in its life, else the live fund; " +
-        "the result's linkedTo says which. To pick the other, pass its fundProjId (from " +
-        "linkedTo.otherFunds or find_funds). A portfolio holds one fund per code. " +
+        "When more than one fund has used a code (a closed fund's code taken by a live one), each " +
+        "row is linked by its date and kind, and each fund is its own position; the result's " +
+        "linkedTo says which fund and whether the dates couldn't decide (needsPick). Pass " +
+        "fundProjId (from linkedTo.otherFunds or find_funds) only when the user says which fund; " +
+        "a fund that wasn't open on the row's date is refused. " +
         "Read the portfolio first " +
         "(read_portfolio) to avoid recording something twice. Applies immediately as one batch; " +
         "the user can undo the whole batch.",
