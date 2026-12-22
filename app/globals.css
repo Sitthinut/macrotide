@@ -783,6 +783,23 @@ body[data-topbar-hidden="true"] .portfolio-switch {
   margin-bottom: 4px;
 }
 
+/* Every <select> draws the same arrow, whatever class styles the field. The two-part
+   selector outranks those classes, whose `background` and `padding` would drop it. The
+   stroke sits between the light and dark --muted, since an SVG url can't read a token. */
+:root select:not([multiple]) {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237c8088' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 14px;
+  padding-right: 30px;
+  text-overflow: ellipsis;
+}
+:root select:disabled:not([multiple]) {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237c8088' stroke-opacity='0.45' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+}
+
 /* Unified sheet input styling so <input> and <textarea> match. Radius matches
    the add-holdings symbol field (.manual-row input) for one input look app-wide. */
 .sheet-input {
@@ -4811,7 +4828,7 @@ button.chip {
 }
 
 /* Compact white-background select matching the Add sheet's Type field
-   (.rec-edit select) — keeps the native dropdown arrow, sized like a `.btn.sm`. */
+   (.rec-edit select) — sized like a `.btn.sm`; the arrow comes from the shared select rule. */
 .mt-select {
   background: var(--paper);
   border: 1px solid var(--line-soft);
