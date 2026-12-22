@@ -55,10 +55,10 @@ export function registerCashTools(server: McpServer, w: WriteContext): void {
         "and in the hints to put cash to work. reserved is cash set aside: it is left out of all " +
         "three. Both always stay in net worth. Only on the user's word: call this when the user says " +
         "what the money is for, never because of an account's name or size. The role covers the " +
-        "whole account. To reserve part of one, first record the split with record_transactions, as " +
-        "two cash_balance rows on the same date (the existing account down to what stays, a new " +
-        "account up to the rest), then set the new account's role. read_portfolio lists each cash " +
-        "account's role and label. Applies immediately; the user can undo it.",
+        "whole account. To reserve part of one, first move that part to a new account with " +
+        "record_transactions (a withdraw and a deposit on one date, as its description says), then " +
+        "set the new account's role. read_portfolio lists each cash account's role and label. " +
+        "Applies immediately; the user can undo it.",
       inputSchema: z.object({
         account: z
           .string()

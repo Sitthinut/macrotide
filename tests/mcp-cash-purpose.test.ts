@@ -492,21 +492,28 @@ describe("splitting a cash account over MCP", () => {
     });
   }
 
-  const splitDate = daysAgo(10);
-  const split = () =>
+  const record = (date: string, rows: { ticker: string; kind: string; units: number }[]) =>
     call(alice, "record_transactions", {
       portfolio: "Alice-Portfolio",
-      transactions: [
-        { ticker: "Main", units: 3000 },
-        { ticker: "Emergency", units: 2000 },
-      ].map((t) => ({
-        ...t,
-        kind: "cash_balance",
-        tradeDate: splitDate,
-        amount: 0,
+      transactions: rows.map((r) => ({
+        ...r,
+        tradeDate: date,
+        amount: r.kind === "cash_balance" ? 0 : r.units,
         quoteSource: "cash",
       })),
     });
+  const splitDate = daysAgo(10);
+  /** The advised way: 2,000 leaves the account and lands in a new one, the same day. */
+  const split = (date = splitDate) =>
+    record(date, [
+      { ticker: "Main", kind: "withdraw", units: 2000 },
+      { ticker: "Emergency", kind: "deposit", units: 2000 },
+    ]);
+  const splitByBalances = (date = splitDate) =>
+    record(date, [
+      { ticker: "Main", kind: "cash_balance", units: 3000 },
+      { ticker: "Emergency", kind: "cash_balance", units: 2000 },
+    ]);
   const reserve = () => purpose({ account: "Emergency", role: "reserved" });
 
   /** What the readout and the value chart say now. */
@@ -549,8 +556,11 @@ describe("splitting a cash account over MCP", () => {
   });
   type Figures = Awaited<ReturnType<typeof figures>>;
 
-  it("moves no money, scores only what stays, and undoes step by step", async () => {
-    seedLedger();
+  it.each([
+    ["without a recent sale", undefined, 3],
+    ["with a fund sold in the 30 days before", 20, 4],
+  ])("moves no money, scores only what stays, and undoes step by step, %s", async (_, sale, rows) => {
+    seedLedger(sale);
     const before = await figures();
     expect(before.irr).toBeGreaterThan(0);
 
@@ -579,7 +589,7 @@ describe("splitting a cash account over MCP", () => {
     expect(undoLatest()).toEqual({ ok: true });
     expect(await figures()).toEqual(before);
     expect(marksOf(alice)).toEqual([]);
-    expect(asUser(alice, () => listTransactionsByBucket(bucketOf(alice)))).toHaveLength(3);
+    expect(asUser(alice, () => listTransactionsByBucket(bucketOf(alice)))).toHaveLength(rows);
   });
 
   it("says read_performance still counts the reserve, and only when there is one", async () => {
@@ -618,28 +628,69 @@ describe("splitting a cash account over MCP", () => {
     ]);
   });
 
-  it("with a recent sale, ends on the right return and roles, and still undoes", async () => {
-    seedLedger(20);
+  it("moves no money by two balances on a day that already has one", async () => {
+    seedLedger();
+    await record(splitDate, [{ ticker: "Main", kind: "cash_balance", units: 5000 }]);
     const before = await figures();
-    await split();
+    await splitByBalances();
+    expect(money(await figures())).toEqual(money(before));
     await reserve();
     const done = await figures();
-    expect([done.total, done.irr, done.returnGain]).toEqual([
+    expect(money(done)).toEqual(money(before));
+    expect(done.reserved).toBe(2000);
+  });
+
+  it("moves the money when a baht move gives only its amount", async () => {
+    seedLedger(20);
+    const before = await figures();
+    const res = await call(alice, "record_transactions", {
+      portfolio: "Alice-Portfolio",
+      transactions: [
+        { ticker: "Main", kind: "withdraw", tradeDate: splitDate, amount: 2000 },
+        { ticker: "Emergency", kind: "deposit", tradeDate: splitDate, amount: 2000 },
+      ],
+    });
+    expect(isError(res)).toBe(false);
+    const after = await figures();
+    expect(money(after)).toEqual(money(before));
+    expect(after.accounts).toEqual([
+      ["Emergency", 2000, "investable"],
+      ["Main", 3000, "investable"],
+    ]);
+  });
+
+  it("takes a move on its own date when a later balance already includes it", async () => {
+    seedLedger();
+    const before = await figures();
+    await record(daysAgo(5), [{ ticker: "Main", kind: "cash_balance", units: 3000 }]);
+    await split();
+    const after = await figures();
+    expect([after.total, after.irr, after.returnGain]).toEqual([
       before.total,
       before.irr,
       before.returnGain,
     ]);
-    expect(done.reserved).toBe(2000);
-    expect(done.idle).toBeCloseTo((3000 / (before.total - 2000)) * 100, 1);
-    expect(undoLatest()).toEqual({ ok: true });
-    expect(undoLatest()).toEqual({ ok: true });
-    expect(await figures()).toEqual(before);
+    expect(after.netInvested.at(-1)).toBe(before.netInvested.at(-1));
+    expect(after.accounts).toEqual([
+      ["Emergency", 2000, "investable"],
+      ["Main", 3000, "investable"],
+    ]);
   });
 
-  // The new account's raise absorbs the sale's proceeds as if they had landed there, while
-  // the old account's drop reads as money out (docs/explanation/cash.md, the seam).
-  it.fails("with a recent sale, the split alone moves no money", async () => {
+  // Known limits, both in docs/explanation/cash.md ("Moving money between accounts").
+  // The new account's raise absorbs the sale's proceeds as if they had landed there,
+  // while the old account's drop reads as money out.
+  it.fails("with a recent sale, two balances move no money", async () => {
     seedLedger(20);
+    const before = await figures();
+    await splitByBalances();
+    expect(money(await figures())).toEqual(money(before));
+  });
+
+  // The day's balance is counted after the withdrawal, so it reads as money put back in.
+  it.fails("a withdraw on the date of a balance moves no money", async () => {
+    seedLedger();
+    await record(splitDate, [{ ticker: "Main", kind: "cash_balance", units: 5000 }]);
     const before = await figures();
     await split();
     expect(money(await figures())).toEqual(money(before));

@@ -64,11 +64,21 @@ facts-only model — store the fact, derive at the fold):
 A cash account is **not a first-class entity** — it's emergent from the ledger, a
 ticker whose `quote_source` is `cash`. The **ticker is the account's identity**;
 there's no separate id, so a rename cascades through the ledger (and its Purpose)
-in one write, the same way `editHoldingViaLedger` re-tickers every row. Moving a
-balance between accounts is two Set balances (old → ฿0, new → amount); net worth
-nets on the date, no "transfer" row (facts-only). One limit: with a fund sale still in
-transit, the new account's raise absorbs those proceeds (the seam below), so the move
-reads as that much money out. A withdraw and a deposit don't absorb.
+in one write, the same way `editHoldingViaLedger` re-tickers every row.
+
+### Moving money between accounts
+
+There is no "transfer" row (facts-only). A move, or splitting one account into two, is a
+**withdraw and a deposit** of the same amount on the date it moved: they cancel out, so
+net worth, money in and the return don't change. A Set balance overrides the moves before
+it, so a later one that already includes the move stays right, and a move it doesn't
+include yet is dated after it. On the same date a balance counts after the day's other
+moves, so the withdraw would read as new money.
+
+Two **Set balances** on one date (old account down, new one up) also cancel out, and are
+the way to do it when either account already has a balance that day. Their limit: with a
+fund sale still in transit, the raise absorbs those proceeds (the seam below), so the
+move reads as that much money out.
 
 ### Valuation: 1.0 × FX
 
@@ -180,7 +190,7 @@ the target, the cash check and the allocation use the effective reserve, while t
 return leaves the whole account out. A connected app sets the role and label with
 `set_cash_purpose` ([MCP](../reference/mcp.md#edit-and-delete-tools)), if it was allowed to
 edit, for a whole account: to reserve part of one, it
-records the split as two balances, then reserves the new account.
+[moves that part](#moving-money-between-accounts) to a new account, then reserves that one.
 
 Cash never needs the "No target" setting that funds and portfolios have
 ([portfolio health](./portfolio-health.md#money-outside-the-target)): it uses its

@@ -348,6 +348,11 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
         "tradeCurrency (e.g. USD) and units = the amount in that currency, with amount 0 (and no " +
         "value): Macrotide fills in fxToThb (the rate on that date, 1 unit in baht) and the baht " +
         "amount, and says which rate it used. Pass fxToThb only when the user states the rate. " +
+        "To move money between two cash accounts, record a withdraw and a deposit of the same amount, " +
+        "both on the date it moved. Check both accounts' cash_balance rows first (read_transactions): " +
+        "a balance overrides the moves before it. If a later one doesn't include the move yet, date " +
+        "the move after it. If one is on that very date, record both new balances as cash_balance " +
+        "rows on it instead, since the withdraw would read as new money. " +
         "When more than one fund has used a code (a closed fund's code taken by a live one), each " +
         "row is linked by its date and kind, and each fund is its own position; the result's " +
         "linkedTo says which fund and whether the dates couldn't decide (needsPick). Pass " +
