@@ -235,7 +235,10 @@ the caller's is reported as not found.
   themselves, cash deposit and withdraw); a non-THB row's amounts are edited in
   History, where the exchange rate lives. An `amount` on a kind that moves no
   cash (a restatement, a cash balance, a split) is refused rather than dropped.
-  A cash event keeps its account. Moving a trade to another ticker clears its
+  A cash event keeps its account, and giving only the `amount` or only the `units`
+  of a baht deposit or withdrawal changes both, so the balance and the money put
+  in stay equal (a 0 beside the other figure counts as not given, as when
+  recording). Moving a trade to another ticker clears its
   stored fund name and routes its prices by the new ticker (a catalogued Thai
   fund, else market).
 - **Balance rows.** A fund's first balance is its starting balance (`opening`,

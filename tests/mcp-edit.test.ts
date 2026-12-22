@@ -445,6 +445,47 @@ describe("edit_transactions", () => {
     });
   });
 
+  it("reads a 0 beside a cash row's other figure as not given, as recording does", async () => {
+    const cash = { ticker: "Savings", quoteSource: "cash", kind: "deposit" };
+    const [row] = seedRows(alice, [{ ...cash, units: 1000, amount: 1000 }]);
+    const client = await connect(await accessToken(alice, READ_EDIT));
+    const edit = (fields: Record<string, unknown>) =>
+      client.callTool({
+        name: "edit_transactions",
+        arguments: { edits: [{ id: row.id, ...fields }] },
+      });
+    const figures = () => {
+      const { units, amount } = ledger(alice)[0];
+      return { units, amount: Math.abs(amount) };
+    };
+    await edit({ units: 0, amount: 1500 });
+    expect(figures()).toEqual({ units: 1500, amount: 1500 });
+    await edit({ units: 700, amount: 0 });
+    expect(figures()).toEqual({ units: 700, amount: 700 });
+    for (const nothing of [{ units: 0 }, { amount: 0 }, { units: 0, amount: 0 }]) {
+      expect(isError(await edit(nothing)), JSON.stringify(nothing)).toBe(true);
+    }
+    await edit({ units: null, amount: 900 });
+    expect(figures()).toEqual({ units: 900, amount: 900 });
+    await edit({ units: null });
+    expect(figures()).toEqual({ units: 900, amount: 900 });
+    await client.close();
+
+    // The same call shape through record_transactions lands on the same figures.
+    const adding = await connect(await accessToken(alice, READ_WRITE));
+    await adding.callTool({
+      name: "record_transactions",
+      arguments: {
+        portfolio: "Alice-Portfolio",
+        transactions: [
+          { ticker: "Savings", kind: "deposit", tradeDate: "2026-02-01", units: 0, amount: 1500 },
+        ],
+      },
+    });
+    await adding.close();
+    expect(ledger(alice).at(-1)).toMatchObject({ units: 1500, amount: -1500 });
+  });
+
   it("refuses a fund on a row that isn't a Thai fund, and changes nothing", async () => {
     const [row] = seedRows(alice, [{ quoteSource: "market" }]);
     const client = await connect(await accessToken(alice, READ_EDIT));
@@ -600,6 +641,58 @@ describe("delete_transactions", () => {
     expect(isError(res)).toBe(true);
     expect(ledger(alice)).toHaveLength(rows.length);
     await client.close();
+  });
+});
+
+describe("editing a baht deposit or withdrawal", () => {
+  const cashRow = (kind: "deposit" | "withdraw") => ({
+    kind,
+    amount: kind === "deposit" ? -500 : 500,
+    units: 500,
+    ticker: "Cash",
+    quoteSource: "cash",
+  });
+  const edit = async (edits: Record<string, unknown>[]) => {
+    const client = await connect(await accessToken(alice, READ_EDIT));
+    const res = await client.callTool({ name: "edit_transactions", arguments: { edits } });
+    expect(isError(res), text(res)).toBe(false);
+    await client.close();
+  };
+
+  it("moves the balance when only the amount is given", async () => {
+    const [dep, out] = seedRows(alice, [
+      { ...cashRow("deposit"), units: 900, amount: -900 },
+      cashRow("withdraw"),
+    ]);
+    await edit([
+      { id: dep.id, amount: 1000 },
+      { id: out.id, amount: 300 },
+    ]);
+    const rows = new Map(ledger(alice).map((t) => [t.id, t]));
+    expect(rows.get(dep.id)).toMatchObject({ amount: -1000, units: 1000 });
+    expect(rows.get(out.id)).toMatchObject({ amount: 300, units: 300 });
+    const [account] = asUser(alice, () => listHoldings(bucketOf(alice)));
+    expect(account.units).toBe(700);
+  });
+
+  it("moves the money put in when only the units are given", async () => {
+    const [dep] = seedRows(alice, [cashRow("deposit")]);
+    await edit([{ id: dep.id, units: 800 }]);
+    expect(ledger(alice)[0]).toMatchObject({ amount: -800, units: 800 });
+  });
+
+  it("keeps both figures when both are given, or neither", async () => {
+    const [dep] = seedRows(alice, [cashRow("deposit")]);
+    await edit([{ id: dep.id, note: "Moved" }]);
+    expect(ledger(alice)[0]).toMatchObject({ amount: -500, units: 500 });
+    await edit([{ id: dep.id, units: 800, amount: 805 }]);
+    expect(ledger(alice)[0]).toMatchObject({ amount: -805, units: 800 });
+  });
+
+  it("leaves a fund trade's units alone when its amount changes", async () => {
+    const [buy] = seedRows(alice, [{ kind: "buy", amount: -1000, units: 10 }]);
+    await edit([{ id: buy.id, amount: 1200 }]);
+    expect(ledger(alice)[0]).toMatchObject({ amount: -1200, units: 10 });
   });
 });
 

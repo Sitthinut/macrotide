@@ -225,8 +225,19 @@ function patchFor(row: Transaction, edit: TxnEdit): TxnPatch {
     );
   }
 
-  const units = edit.units !== undefined ? edit.units : row.units;
-  const magnitude = edit.amount ?? Math.abs(row.amount);
+  let units = edit.units !== undefined ? edit.units : row.units;
+  let magnitude = edit.amount ?? Math.abs(row.amount);
+  // A baht deposit or withdrawal holds one figure twice: `units` moves the balance and
+  // `amount` the money put in. Giving one gives both, or the gap reads as a gain or loss.
+  // As when recording, a 0 beside the other figure is one not given.
+  if (isCashKind(row.kind) && !anchor) {
+    if (edit.amount !== undefined || edit.units != null) {
+      units = edit.units || edit.amount || 0;
+      magnitude = edit.amount || edit.units || 0;
+    } else if (edit.units === null) {
+      units = magnitude;
+    }
+  }
   if (kind !== "split" && !anchor && !(magnitude > 0) && !(units != null && units > 0)) {
     throw new ToolInputError(`Transaction ${row.id} would need a baht amount or a unit count.`);
   }
