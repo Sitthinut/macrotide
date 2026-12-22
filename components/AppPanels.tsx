@@ -268,7 +268,10 @@ function SortableBucketRow({
         </span>
         <div style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
           <div className="ra-bucket-name">{p.name}</div>
-          <div className="ra-bucket-sub">{p.holdings.length} holdings</div>
+          <div className="ra-bucket-sub">
+            {p.holdings.length} {p.holdings.length === 1 ? "holding" : "holdings"}
+            {p.noTarget && " · No target"}
+          </div>
         </div>
         <div style={{ textAlign: "right" }}>
           <div className="num" style={{ fontSize: 12.5 }}>
@@ -426,14 +429,22 @@ export function PlanPanel({
   const headline = summarizeHealth(health, targetModel?.name ?? null);
   const metrics: { label: string; value: string }[] = [
     ...(targetModel
-      ? [{ label: "Off target", value: `${health.trackingGapPp.toFixed(1)}pp` }]
+      ? [
+          {
+            label: "Off target",
+            value: health.trackingGapPp == null ? "—" : `${health.trackingGapPp.toFixed(1)}pp`,
+          },
+        ]
       : []),
     { label: "Blended fee", value: `${health.blendedTer.toFixed(2)}%` },
     {
       label: "Top holding",
       value: health.concentration.top ? `${health.concentration.top.pct.toFixed(0)}%` : "—",
     },
-    { label: "Cash", value: `${health.cashPct.toFixed(0)}%` },
+    {
+      label: health.cashSetAside ? "Investable cash" : "Cash",
+      value: `${health.cashPct.toFixed(0)}%`,
+    },
   ];
 
   return (

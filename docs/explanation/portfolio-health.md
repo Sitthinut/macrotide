@@ -84,12 +84,60 @@ short reason string. Two correctness invariants hold across all of them:
 | **Drift** | pp off your target mix | tracking gap vs the target model: under 5pp good, 5 to under 10pp watch (a small rebalance), 10pp and up act (a significant gap to review before trading); no target → a "set a target" prompt, not a grade |
 | **Fees** | blended TER % | weighted expense ratio vs index-grade bands; unknown-fee holdings flagged, not scored |
 | **Diversification** | top fund % · top 3 % | single-fund size + underlying look-through (below) |
-| **Cash** | cash % | uninvested cash as a drag on long-term returns |
+| **Cash** | cash % | investable cash as a drag on long-term returns, over everything that isn't reserved |
 
 Drift matches exact fund codes, so a near-identical fund under another code counts
 as off target and can overstate the gap. That is why a large gap asks for a review
 instead of presenting trades to place. The headline and the drift check read the
 same bands (`driftTone` in `lib/portfolio/health.ts`), so they can't disagree.
+
+### Money outside the target
+
+Some money isn't meant to follow a target: a managed portfolio
+someone else runs, a legacy fund that can't be sold, an emergency fund. The user marks
+it, and drift, the tracking gap and the suggested rebalance measure the rest as if it
+were the whole portfolio:
+
+- **No target** — a whole portfolio or a single holding, set in its edit form. The
+  portfolio's own target is kept for later but ignored.
+- **Reserved cash** — an account whose Purpose is Reserved
+  ([cash](./cash.md#purpose-role--label)).
+
+Both stay in net worth, the mix, look-through, fees and diversification: they are
+still part of what the user owns. The return tells them apart: no-target money counts in
+it, reserved cash doesn't. Each baht is counted once: reserved cash inside a no-target
+portfolio is no-target money.
+One helper, `lib/portfolio/target-scope.ts`, answers "what counts" for the screens,
+the Advisor and connected apps.
+
+- **Nothing asks to trade it.** Prompts to trim a large holding look at counted
+  money only, and a no-target holding the target also names is never suggested as a buy.
+  The diversification check still reports it, as a fact.
+- **The cash check's base is everything except reserved cash.** No-target money stays in
+  it because it is invested; over the drift base, a little cash beside a large no-target
+  portfolio would read as "100% cash".
+- **Nothing left to score** (all of it no-target money or reserved cash) reads "Nothing to score",
+  not a perfect zero.
+- **The drift card says what it measured.** Under the gap, one list adds up to the
+  total: what counts toward the target, then each no-target portfolio or holding and each
+  reserve by name (`lib/portfolio/target-split.ts`). With nothing left out, there is
+  no list.
+- **A no-target portfolio has no drift card.** Its Drift check still says why there is
+  nothing to score. Its share of all portfolios is in the Concentration card, as on any
+  portfolio's page.
+- **"No target" is a choice, not a gap.** A plan or portfolio that simply has no target
+  yet reads "Target not set yet" or offers "Set a target", so the two can't be mixed up
+  where both show.
+- **The mark is a setting, not a kind of asset,** so it isn't a tag in the holdings
+  list. A holding marked by itself says "No target" beside its weight and on its own
+  page; a no-target portfolio says it once, on its card and in its Health header.
+
+A holding's mark lives with its row, so it ends when the holding is fully sold. When a
+code is corrected or a broker account is sent to another portfolio, the mark follows the
+money once the marked holding is gone. While part of it is still held, the mark stays
+there and the holding the rest went to isn't marked. Two holdings that become one are
+marked if either was: a mark too many shows on the holding and clears in one tap, while
+one lost unseen would have the app suggest trading money the user said to leave alone.
 
 Drift, fees, and cash are direct reads of signals macrotide already computed.
 Diversification is the one that needed a rethink.

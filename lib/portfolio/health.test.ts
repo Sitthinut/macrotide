@@ -73,8 +73,9 @@ describe("allocationByClass", () => {
     expect(keys.indexOf("mixed")).toBeGreaterThan(keys.indexOf("bond"));
   });
 
-  it("pulls a RESERVED cash account into its own slice, out of Cash (#149)", () => {
-    const slices = allocationByClass(holdings, TOTAL, new Set(["KFCASH-A"]));
+  it("pulls a reserved cash account into its own slice, out of Cash", () => {
+    const withReserve = holdings.map((h) => (h.class === "cash" ? { ...h, reservedValue: 50 } : h));
+    const slices = allocationByClass(withReserve, TOTAL);
     const map = Object.fromEntries(slices.map((s) => [s.key, s.pct]));
     expect(map.cash).toBeUndefined(); // the only cash account is reserved
     expect(map.reserved).toBeCloseTo(5);

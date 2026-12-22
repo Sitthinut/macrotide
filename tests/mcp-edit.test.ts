@@ -12,6 +12,7 @@ import { mcpResource } from "@/lib/auth/base-url";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import { type DbContext, runWithDbContext } from "@/lib/db/context";
 import { createBucket } from "@/lib/db/queries/buckets";
+import { listHoldings } from "@/lib/db/queries/holdings";
 import { createJournalEntry, getJournalEntry, updateJournalEntry } from "@/lib/db/queries/journal";
 import { getPlan, upsertPlan } from "@/lib/db/queries/plan";
 import {
@@ -37,6 +38,7 @@ const EDIT_TOOLS = [
   "remove_from_plan",
   "edit_target_model",
   "set_target",
+  "set_no_target",
 ];
 const ADD_TOOLS = [
   "add_journal_entry",
@@ -197,6 +199,34 @@ describe("who gets the edit tools", () => {
     await client.close();
   });
 
+  // What an app is told must match what it was granted: consent to add never covered
+  // a setting that changes drift.
+  it("only an edit connection is told of set_no_target", async () => {
+    const told = async (scope: string) => {
+      const client = await connect(await accessToken(alice, scope));
+      const all = JSON.stringify([client.getInstructions(), (await client.listTools()).tools]);
+      await client.close();
+      return all.includes("set_no_target");
+    };
+    expect(await told(`offline_access ${MCP_READ_SCOPE}`)).toBe(false);
+    expect(await told(READ_WRITE)).toBe(false);
+    expect(await told(READ_EDIT)).toBe(true);
+  });
+
+  it("an add-only connection can't call it", async () => {
+    seedRows(alice, [{ quoteSource: "market" }]);
+    const client = await connect(await accessToken(alice, READ_WRITE));
+    const refused = await client
+      .callTool({
+        name: "set_no_target",
+        arguments: { portfolio: "Alice-Portfolio", noTarget: true },
+      })
+      .then(isError, () => true);
+    expect(refused).toBe(true);
+    await client.close();
+    expect(asUser(alice, () => listChanges(alice).changes)).toEqual([]);
+  });
+
   it("an edit token is cut to add when the user granted add only", async () => {
     const carol = seedUser("Carol");
     grant(carol, ["offline_access", MCP_READ_SCOPE, MCP_WRITE_SCOPE]);
@@ -350,6 +380,68 @@ describe("edit_transactions", () => {
     });
     expect(ledger(alice)[0]).toEqual(before);
     await client.close();
+  });
+
+  it('moves the "No target" mark with a corrected ticker, and undo puts both back', async () => {
+    const [x] = seedRows(alice, [
+      { quoteSource: "market" },
+      { ticker: "EXAMPLE-FUND-B", quoteSource: "market" },
+    ]);
+    const marks = () =>
+      asUser(alice, () =>
+        Object.fromEntries(listHoldings(bucketOf(alice)).map((h) => [h.ticker, h.noTarget])),
+      );
+    const client = await connect(await accessToken(alice, READ_EDIT));
+    const mark = (holding: string, noTarget: boolean) =>
+      client.callTool({
+        name: "set_no_target",
+        arguments: { portfolio: "Alice-Portfolio", holding, noTarget },
+      });
+    const recode = async () => {
+      const res = await client.callTool({
+        name: "edit_transactions",
+        arguments: { edits: [{ id: x.id, ticker: "EXAMPLE-FUND-B" }] },
+      });
+      expect(isError(res), text(res)).toBe(false);
+      expect(marks()).toEqual({ "EXAMPLE-FUND-B": true });
+      return data(res).changeId as string;
+    };
+    const undo = (id: string) => asUser(alice, () => undoChange(alice, id));
+
+    await mark("EXAMPLE-FUND-A", true);
+    expect(undo(await recode())).toEqual({ ok: true });
+    expect(marks()).toEqual({ "EXAMPLE-FUND-A": true, "EXAMPLE-FUND-B": false });
+
+    // Marked in its own right since: undoing the merge leaves that mark alone.
+    const again = await recode();
+    await mark("EXAMPLE-FUND-B", false);
+    await mark("EXAMPLE-FUND-B", true);
+    expect(undo(again)).toEqual({ ok: true });
+    expect(marks()).toEqual({ "EXAMPLE-FUND-A": true, "EXAMPLE-FUND-B": true });
+    await client.close();
+  });
+
+  it("undo takes the mark off a holding the edit started, when the user has added to it", async () => {
+    const [x] = seedRows(alice, [{ quoteSource: "market" }]);
+    const client = await connect(await accessToken(alice, READ_EDIT));
+    await client.callTool({
+      name: "set_no_target",
+      arguments: { portfolio: "Alice-Portfolio", holding: "EXAMPLE-FUND-A", noTarget: true },
+    });
+    const res = await client.callTool({
+      name: "edit_transactions",
+      arguments: { edits: [{ id: x.id, ticker: "EXAMPLE-FUND-B" }] },
+    });
+    await client.close();
+    seedRows(alice, [{ ticker: "EXAMPLE-FUND-B", quoteSource: "market" }]);
+    expect(asUser(alice, () => undoChange(alice, data(res).changeId as string))).toEqual({
+      ok: true,
+    });
+    const held = asUser(alice, () => listHoldings(bucketOf(alice)));
+    expect(Object.fromEntries(held.map((h) => [h.ticker, h.noTarget]))).toEqual({
+      "EXAMPLE-FUND-A": true,
+      "EXAMPLE-FUND-B": false,
+    });
   });
 
   it("refuses a fund on a row that isn't a Thai fund, and changes nothing", async () => {

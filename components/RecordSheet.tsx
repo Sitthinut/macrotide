@@ -22,6 +22,7 @@ import { Combobox } from "@/components/ui/Combobox";
 import { MiniTag } from "@/components/ui/MiniTag";
 import { MoneyInput } from "@/components/ui/MoneyInput";
 import { QtyInput, qtyDefaultMode } from "@/components/ui/QtyInput";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { fxCurrency, useFxEntry } from "@/components/ui/useFxEntry";
 import { mergeCashPurposes } from "@/lib/data/cash-purposes";
 import { mergeWithHoldings, type TickerSuggestion } from "@/lib/data/known-holdings";
@@ -1593,10 +1594,10 @@ function RowEditor({
   const secCurrencyEditable = row.quoteSource === "manual";
   const primaryCycle = secCurrencyEditable ? cycleCurrency : undefined;
 
-  // A Set balance carries 6 fields (Type·Date·Account·Total·Purpose·Label) → reuse the
-  // 6-column investment grid (one line on desktop). Deposit/withdraw + dividend/fee have
+  // A Set balance carries 6 fields (Type·Date·Account·Total·Purpose·Label) → `is-balance`,
+  // one line on desktop with room for the Purpose buttons. Deposit/withdraw + dividend/fee have
   // 4, so they keep the wider `is-flow` grid.
-  const cls = `rec-edit${anchor ? " is-anchor" : amountOnly || (isCash && !cashBalance) ? " is-flow" : ""}`;
+  const cls = `rec-edit${anchor ? " is-anchor" : cashBalance ? " is-balance" : amountOnly || isCash ? " is-flow" : ""}`;
   return (
     <div className="ledger-edit-card">
       <div className={cls}>
@@ -1730,19 +1731,18 @@ function RowEditor({
             </label>
             {cashBalance ? (
               <>
-                <label className="rec-field">
+                <div className="rec-field">
                   <span className="rec-label">Purpose</span>
-                  <select
-                    value={row.cashRole ?? "investable"}
-                    onChange={(e) =>
-                      onChange({ cashRole: e.target.value as "investable" | "reserved" })
-                    }
-                    aria-label="Cash purpose"
-                  >
-                    <option value="investable">Investable</option>
-                    <option value="reserved">Reserved</option>
-                  </select>
-                </label>
+                  <SegmentedControl<"investable" | "reserved">
+                    label="Cash purpose"
+                    options={[
+                      { value: "investable", label: "Investable" },
+                      { value: "reserved", label: "Reserved" },
+                    ]}
+                    selected={row.cashRole ?? "investable"}
+                    onSelect={(cashRole) => onChange({ cashRole })}
+                  />
+                </div>
                 <label className="rec-field">
                   <span className="rec-label">Label</span>
                   <Combobox<string>

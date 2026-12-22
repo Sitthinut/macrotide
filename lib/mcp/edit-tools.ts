@@ -18,7 +18,6 @@ import { z } from "zod";
 import { type Bucket, listBuckets } from "@/lib/db/queries/buckets";
 import { FundChoiceError, statedFundEdit } from "@/lib/db/queries/fund-links";
 import { canonicalTicker, catalogQuoteSource } from "@/lib/db/queries/funds";
-import type { HoldingRow } from "@/lib/db/queries/holdings";
 import {
   deleteJournalEntry,
   getJournalEntry,
@@ -54,7 +53,7 @@ import {
   signedAmount,
   signFor,
 } from "@/lib/portfolio/txn-import";
-import { txnLabel } from "./changes";
+import { holdingMarkKey, txnLabel } from "./changes";
 import { MCP_LIMITS } from "./limits";
 import {
   makeWriter,
@@ -288,16 +287,24 @@ function patchFor(row: Transaction, edit: TxnEdit): TxnPatch {
 }
 
 /**
- * Holdings metadata rows (asset class, fee, names, catalog link) of `bucketIds`
- * that `change` makes disappear: a rebuild drops a ticker's row once it has no
- * position, and undo needs them back as they were.
+ * What `change` does in `bucketIds` beyond the ledger rows, which undo has to reverse:
+ *   - `holdings`: metadata rows (asset class, fee, names, catalog link) it makes
+ *     disappear, since a rebuild drops a ticker's row once it has no position;
+ *   - `marked`: holdings it marks "No target", because a marked one's rows moved to them.
  */
-function droppedHoldings(bucketIds: string[], change: () => void): HoldingRow[] {
+function sideEffects(bucketIds: string[], change: () => void) {
   const ids = [...new Set(bucketIds)];
   const before = holdingRowsForBuckets(ids);
   change();
-  const after = new Set(holdingRowsForBuckets(ids).map((h) => h.id));
-  return before.filter((h) => !after.has(h.id));
+  const after = holdingRowsForBuckets(ids);
+  const kept = new Set(after.map((h) => h.id));
+  const markedBefore = new Set(before.filter((h) => h.noTarget).map((h) => h.id));
+  return {
+    holdings: before.filter((h) => !kept.has(h.id)),
+    marked: after
+      .filter((h) => h.noTarget && !markedBefore.has(h.id))
+      .map((h) => ({ bucketId: h.bucketId, holdingKey: holdingMarkKey(h) })),
+  };
 }
 
 /** Register the edit and delete tools on `server` for one request's caller. */
@@ -349,7 +356,7 @@ export function registerEditTools(server: McpServer, w: WriteContext): void {
           );
           step.editing(patches.length);
           let updated: Transaction[] = [];
-          const holdings = droppedHoldings(
+          const { holdings, marked } = sideEffects(
             [...rows.values()].map((r) => r.bucketId),
             () => {
               updated = updateTransactions(
@@ -368,7 +375,12 @@ export function registerEditTools(server: McpServer, w: WriteContext): void {
             buckets,
             pairs.map((p) => p.before.bucketId),
           )}: ${listLabels(pairs.map((p) => txnLabel(p.before)))}`;
-          const changeId = step.log(summary, { kind: "transactions_edit", rows: pairs, holdings });
+          const changeId = step.log(summary, {
+            kind: "transactions_edit",
+            rows: pairs,
+            holdings,
+            marked,
+          });
           return ok(`${summary}.`, { count: n, ids: pairs.map((p) => p.after.id), changeId });
         },
         IDEMPOTENT,
@@ -401,7 +413,7 @@ export function registerEditTools(server: McpServer, w: WriteContext): void {
           (ledger) => ledger.filter((t) => !gone.has(t.id)),
         );
         step.deleting(rows.length);
-        const holdings = droppedHoldings(
+        const { holdings } = sideEffects(
           rows.map((r) => r.bucketId),
           () =>
             deleteTransactionsByIds(

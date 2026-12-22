@@ -19,7 +19,8 @@ Connected apps** shows it with a Copy button, plus steps for each app under
 2. Click **Connect**. Macrotide opens: sign in if asked, check that the consent
    screen names the app you just connected, tick **Also let it add** if you want
    it to add to your data (and then **Also let it edit and delete** if it may
-   also fix or remove what's there), and click **Allow**. An app connected
+   also fix or remove what's there, and set your targets and which money counts
+   toward them and your return), and click **Allow**. An app connected
    before edit and delete existed can only add: disconnect it and connect again
    to tick the second box.
 
@@ -47,7 +48,8 @@ For a server-side agent or a scheduled job:
 
 1. In **Account → Connected apps → API keys**, click **Create API key**, name it after the
    app, and pick what it can do (read; read and add; or read, add, edit and
-   delete) and when it expires. A key's access can't be changed later: create a
+   delete, which also covers your targets and which money counts toward them and your
+   return) and when it expires. A key's access can't be changed later: create a
    new one and revoke the old.
 2. Copy the key (it starts with `mtk_`). It's shown once, together with how to
    use it in your app.

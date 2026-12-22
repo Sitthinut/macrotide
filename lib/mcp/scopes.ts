@@ -10,9 +10,10 @@ export const MCP_WRITE_SCOPE = "macrotide:write";
 
 /**
  * Edit and delete the user's existing journal entries, plan and transactions,
- * including ones they entered themselves; each change can be undone. Only
- * counts together with `macrotide:write`. A separate scope so connections and
- * keys granted before edit and delete existed never gain them unasked.
+ * including ones they entered themselves, and set their targets and which money
+ * counts toward them and the return; each change can be undone. Only counts
+ * together with `macrotide:write`. A separate scope so connections and keys
+ * granted before edit and delete existed never gain them unasked.
  */
 export const MCP_EDIT_SCOPE = "macrotide:edit";
 
@@ -45,7 +46,7 @@ export const SCOPE_LABELS: Record<string, string> = {
   [MCP_READ_SCOPE]: "Read your portfolios, plan, journal and fund data",
   [MCP_WRITE_SCOPE]: "Add journal entries, plan lines and transactions (each can be undone)",
   [MCP_EDIT_SCOPE]:
-    "Edit and delete your journal entries, plan and transactions, including ones you entered (each can be undone)",
+    "Edit and delete your journal entries, plan and transactions, including ones you entered, and set your targets and which money counts toward them and your return (each can be undone)",
   offline_access: "Stay connected until you disconnect it",
 };
 

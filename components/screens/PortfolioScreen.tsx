@@ -17,6 +17,7 @@ import {
 import { Modal } from "@/components/Modal";
 import { PrivateAmount } from "@/components/PrivateAmount";
 import { BenchmarkPicker } from "@/components/portfolio/BenchmarkPicker";
+import { TargetSplit } from "@/components/portfolio/TargetSplit";
 import type { RecordTarget } from "@/components/RecordSheet";
 import { ReturnsBreakdownSheet } from "@/components/ReturnsBreakdownSheet";
 import { SyncedIcon } from "@/components/SyncedBadge";
@@ -56,6 +57,7 @@ import {
 } from "@/lib/portfolio/cash-mode";
 import { canLogScale } from "@/lib/portfolio/chart-scale";
 import { buildNamedChecks, type NamedCheck } from "@/lib/portfolio/checks";
+import { cashAccountKey } from "@/lib/portfolio/earmarks";
 import {
   feeCheckInlineIntro,
   feeChecksButtonLabel,
@@ -73,6 +75,7 @@ import {
 import { performanceDisclaimer } from "@/lib/portfolio/performance-disclaimer";
 import { heroReturn } from "@/lib/portfolio/returns-breakdown";
 import { holdingColor } from "@/lib/portfolio/risk-palette";
+import { targetSplit } from "@/lib/portfolio/target-split";
 import { periodTwr, twrSeries } from "@/lib/portfolio/twr";
 import type { AssetClass, Holding, Portfolio } from "@/lib/static/types";
 import { usePortfolioUi } from "@/lib/stores/portfolio-ui";
@@ -96,6 +99,7 @@ function holdingToFormValues(h: Holding, fallbackBucketId: string): HoldingFormV
     ter: h.ter ?? 0,
     source: h.source,
     quoteSource: isQuoteSource(h.quoteSource) ? h.quoteSource : DEFAULT_QUOTE_SOURCE,
+    noTarget: h.noTargetBy === "holding",
   };
 }
 
@@ -492,6 +496,7 @@ function NamedCheckRow({ check, last }: { check: NamedCheck; last: boolean }) {
               textAlign: "center",
               flexShrink: 0,
               whiteSpace: "nowrap",
+              display: check.unrated ? "none" : undefined,
             }}
           >
             {pill.label}
@@ -862,7 +867,11 @@ function PortfolioScreenInner({
     // Position (units/avgCost) is derived from the ledger and edited in History, not
     // here (ADR 0004) — the edit form is metadata-only, so we don't send it and never
     // write a snapshot that would override the transaction history.
+    // A no-target portfolio covers its holdings, so the holding's own mark isn't edited there.
+    const ownMark =
+      values.quoteSource !== "cash" && !portfolios?.find((p) => p.id === values.bucketId)?.noTarget;
     const payload = {
+      ...(ownMark ? { noTarget: values.noTarget } : {}),
       bucketId: values.bucketId,
       ticker: values.ticker,
       thaiName: values.thaiName || null,
@@ -988,12 +997,13 @@ function PortfolioScreenInner({
   }, [view, filter]);
 
   // Cash earmarks (#149) → per-account designation (Investable | Reserved + label),
-  // keyed by ticker for the holding-row tag.
+  // keyed by portfolio and account for the holding-row tag.
   const { data: earmarks } = useEarmarks();
-  const markByTicker = useMemo(() => {
+  const markByAccount = useMemo(() => {
     const m = new Map<string, { role: string; purpose: string | null }>();
     for (const e of earmarks ?? []) {
-      if (e.ticker) m.set(e.ticker.toUpperCase(), { role: e.role, purpose: e.purpose });
+      if (e.ticker)
+        m.set(cashAccountKey(e.bucketId, e.ticker), { role: e.role, purpose: e.purpose });
     }
     return m;
   }, [earmarks]);
@@ -1020,7 +1030,8 @@ function PortfolioScreenInner({
   // Target model for plan/health drift — resolve before the early returns so
   // the health memo below can depend on it (hooks must run unconditionally).
   const targetModel = useMemo(() => {
-    if (!models) return null;
+    // A no-target portfolio has no target, whatever template it keeps for later.
+    if (!models || activePf?.noTarget) return null;
     if (activePf?.targetModelId) return models.find((m) => m.id === activePf.targetModelId) ?? null;
     return models.find((m) => m.id === planSelectedModelId) ?? null;
   }, [models, activePf, planSelectedModelId]);
@@ -1338,7 +1349,7 @@ function PortfolioScreenInner({
   const scoreH = (rows: number) => 18 * rows + 3 * Math.max(0, rows - 1);
   const chartHeight = NAV_CHART_HEIGHT + (scoreH(3) - scoreH(scorecardRows));
 
-  const showAnalysis = activePfId === "all" || activePf?.targetModelId;
+  const showAnalysis = activePfId === "all" || activePf?.targetModelId || activePf?.noTarget;
 
   // `health` is derived from `view`, which is guaranteed non-null past the
   // early returns above — this guard just narrows the type for TS.
@@ -1347,7 +1358,19 @@ function PortfolioScreenInner({
   const hasHoldings = view.holdings.length > 0;
   const headline = summarizeHealth(health, targetModel?.name ?? null);
   const { trim, add } = rebalanceHint(health.drift);
-  const driftLevel = driftTone(health.trackingGapPp);
+  const gapPp = health.trackingGapPp;
+  const driftLevel = driftTone(gapPp ?? 0);
+  const { scope } = health;
+  const portfolioNoTarget = !!activePf?.noTarget;
+  // Null where it says nothing: every portfolio at once, the only portfolio, a book worth 0.
+  const bookSharePct =
+    activePf && portfolios.length > 1 && aggregate && aggregate.totalValue > 0
+      ? (view.totalValue / aggregate.totalValue) * 100
+      : null;
+  const split = targetSplit(view.holdings, view.totalValue, {
+    portfolio: (id) => portfolios.find((p) => p.id === id)?.name ?? "Portfolio",
+    reserved: (h) => markByAccount.get(cashAccountKey(h.bucketId, h.ticker))?.purpose,
+  });
   const HEADLINE_TONE: Record<string, string> = {
     good: "var(--gain)",
     watch: "var(--amber)",
@@ -1783,9 +1806,13 @@ function PortfolioScreenInner({
         <div className="section" style={{ marginTop: 8 }}>
           <div className="section-header" style={{ padding: "0 4px" }}>
             <h3>Health</h3>
-            <button type="button" className="link" onClick={onOpenModels}>
-              {targetModel ? `Target: ${targetModel.name} →` : "Set a target →"}
-            </button>
+            {portfolioNoTarget ? (
+              <span style={{ fontSize: 12, color: "var(--muted)" }}>No target</span>
+            ) : (
+              <button type="button" className="link" onClick={onOpenModels}>
+                {targetModel ? `Target: ${targetModel.name} →` : "Set a target →"}
+              </button>
+            )}
           </div>
 
           {/* Level 0 — the one thing that matters now. */}
@@ -1893,43 +1920,53 @@ function PortfolioScreenInner({
               </div>
             </div>
 
-            <div className="chart-card">
-              <div className="h">
-                DRIFT FROM TARGET{targetModel ? ` · ${targetModel.name}` : ""}
-              </div>
-              {targetModel ? (
-                <>
+            {!portfolioNoTarget && (
+              <div className="chart-card">
+                <div className="h">
+                  DRIFT FROM TARGET{targetModel ? ` · ${targetModel.name}` : ""}
+                </div>
+                {scope.nothingCounts ? (
+                  <div style={{ fontSize: 12, color: "var(--muted)", padding: "8px 0" }}>
+                    Everything here is marked No target or is reserved cash, so there is no drift to
+                    measure.
+                  </div>
+                ) : targetModel && gapPp != null ? (
+                  <>
+                    <div
+                      className="v"
+                      style={{
+                        color: driftLevel === "good" ? "var(--gain)" : "var(--amber)",
+                      }}
+                    >
+                      {gapPp.toFixed(1)}pp
+                    </div>
+                    <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 8 }}>
+                      {driftLevel === "good"
+                        ? "Closely tracking your target"
+                        : driftLevel === "watch"
+                          ? "Off target — consider a rebalance"
+                          : "Significant gap — review before trading"}
+                    </div>
+                    <DriftBars data={health.drift} height={150} />
+                  </>
+                ) : (
                   <div
-                    className="v"
                     style={{
-                      color: driftLevel === "good" ? "var(--gain)" : "var(--amber)",
+                      fontSize: 12,
+                      color: "var(--muted)",
+                      lineHeight: 1.5,
+                      padding: "16px 0",
                     }}
                   >
-                    {health.trackingGapPp.toFixed(1)}pp
+                    Pick a target model to track how far each holding has drifted from its intended
+                    weight.
                   </div>
-                  <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 8 }}>
-                    {driftLevel === "good"
-                      ? "Closely tracking your target"
-                      : driftLevel === "watch"
-                        ? "Off target — consider a rebalance"
-                        : "Significant gap — review before trading"}
-                  </div>
-                  <DriftBars data={health.drift} height={150} />
-                </>
-              ) : (
-                <div
-                  style={{
-                    fontSize: 12,
-                    color: "var(--muted)",
-                    lineHeight: 1.5,
-                    padding: "16px 0",
-                  }}
-                >
-                  Pick a target model to track how far each holding has drifted from its intended
-                  weight.
-                </div>
-              )}
-            </div>
+                )}
+                {split && (targetModel || scope.nothingCounts) && (
+                  <TargetSplit key={activePfId} split={split} />
+                )}
+              </div>
+            )}
 
             <div className="chart-card">
               <div className="h">GEOGRAPHY · BY FUND DOMICILE</div>
@@ -1979,7 +2016,7 @@ function PortfolioScreenInner({
                   </span>
                 </div>
                 <div className="row between" style={{ padding: "2px 0" }}>
-                  <span>Cash drag</span>
+                  <span>{health.cashSetAside ? "Investable cash" : "Cash drag"}</span>
                   <span
                     className="num"
                     style={{ color: health.cashPct >= 10 ? "var(--amber)" : "var(--muted)" }}
@@ -1987,13 +2024,21 @@ function PortfolioScreenInner({
                     {health.cashPct.toFixed(1)}%
                   </span>
                 </div>
+                {bookSharePct != null && (
+                  <div className="row between" style={{ padding: "2px 0" }}>
+                    <span>Share of all portfolios</span>
+                    <span className="num" style={{ color: "var(--muted)" }}>
+                      {bookSharePct.toFixed(1)}%
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           </div>
         </div>
       )}
 
-      {showAnalysis && targetModel && (trim || add) && (
+      {showAnalysis && targetModel && gapPp != null && (trim || add) && (
         <div className="section" style={{ marginTop: 8 }}>
           <div className="section-header" style={{ padding: "0 4px" }}>
             <h3>Suggested rebalance</h3>
@@ -2047,7 +2092,7 @@ function PortfolioScreenInner({
               <button
                 className="btn sm primary"
                 onClick={() => {
-                  const prompt = `My portfolio has drifted ${health.trackingGapPp.toFixed(1)}pp from my ${targetModel.name} target. Give me a step-by-step rebalance plan with specific amounts.`;
+                  const prompt = `My portfolio has drifted ${gapPp.toFixed(1)}pp from my ${targetModel.name} target. Give me a step-by-step rebalance plan with specific amounts.`;
                   window.dispatchEvent(
                     new CustomEvent("ai-prompt", {
                       // Carry the gap + target the screen already computed so the
@@ -2059,7 +2104,7 @@ function PortfolioScreenInner({
                           screen: "portfolio",
                           intent: "rebalance",
                           subject: targetModel.name,
-                          signals: { trackingGapPp: Number(health.trackingGapPp.toFixed(1)) },
+                          signals: { trackingGapPp: Number(gapPp.toFixed(1)) },
                         },
                       },
                     }),
@@ -2361,7 +2406,7 @@ function PortfolioScreenInner({
           const editable = h.id !== undefined;
           // Cash earmark (#149): a set-aside account shows a lock marker next to the
           // Cash chip, plus its purpose on line 2. Resolve it once for the row.
-          const mark = markByTicker.get(h.ticker.toUpperCase());
+          const mark = markByAccount.get(cashAccountKey(h.bucketId, h.ticker));
           const kind = holdingKind(h);
           const reservedCash = h.quoteSource === "cash" && mark?.role === "reserved";
           return (
@@ -2450,7 +2495,7 @@ function PortfolioScreenInner({
                     {h.syncedBroker && <SyncedIcon broker={h.syncedBroker} />}
                   </div>
                   <div className="sub">
-                    Weight {pct.toFixed(1)}%
+                    Weight {pct.toFixed(1)}%{h.noTargetBy === "holding" && " · No target"}
                     {h.ter != null && (
                       <>
                         {" · "}
@@ -2638,9 +2683,15 @@ function PortfolioScreenInner({
                 ter: 0,
                 source: "",
                 quoteSource: DEFAULT_QUOTE_SOURCE,
+                noTarget: false,
               }
         }
-        bucketOptions={portfolios.map((p) => ({ id: p.id, name: p.name }))}
+        bucketOptions={portfolios.map((p) => ({
+          id: p.id,
+          name: p.name,
+          noTarget: p.noTarget,
+          targetName: models?.find((m) => m.id === (p.targetModelId || planSelectedModelId))?.name,
+        }))}
         onClose={() => setHoldingSheet(null)}
         onSave={saveHolding}
         onDelete={

@@ -5,6 +5,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Icon } from "@/components/Icon";
 import { Modal } from "@/components/Modal";
 import { Combobox } from "@/components/ui/Combobox";
+import { ChoiceField } from "@/components/ui/SegmentedControl";
 import { mergeCashPurposes } from "@/lib/data/cash-purposes";
 import { mergeSourceSuggestions } from "@/lib/data/sources";
 import type { ShareClassListItem } from "@/lib/db/queries/funds";
@@ -30,6 +31,8 @@ export interface HoldingFormValues {
   source: string;
   /** Which provider serves this holding's NAV/price. */
   quoteSource: QuoteSource;
+  /** "No target" for this holding. Not for cash, which has its Purpose. */
+  noTarget: boolean;
 }
 
 export interface HoldingSheetProps {
@@ -43,7 +46,13 @@ export interface HoldingSheetProps {
    * label (the connection owns it) and explains why. */
   syncedBroker?: string | null;
   /** Optional list of buckets so the user can move a holding between them. */
-  bucketOptions?: { id: string; name: string }[];
+  bucketOptions?: {
+    id: string;
+    name: string;
+    noTarget?: boolean;
+    /** The target the portfolio is measured against: its own, or the plan's. */
+    targetName?: string;
+  }[];
   onClose: () => void;
   onSave: (values: HoldingFormValues) => void | Promise<void>;
   onDelete?: () => void | Promise<void>;
@@ -134,6 +143,10 @@ export function HoldingSheet({
   }, [open]);
 
   const update = (patch: Partial<HoldingFormValues>) => setValues((v) => ({ ...v, ...patch }));
+
+  // A no-target portfolio covers everything in it, so its holdings have no choice to make.
+  const bucket = bucketOptions?.find((b) => b.id === values.bucketId);
+  const portfolioNoTarget = !!bucket?.noTarget;
 
   // ── Cash Purpose (#149): per-account Role + optional Label, stored as an earmark.
   const isCash = values.quoteSource === "cash";
@@ -458,19 +471,27 @@ export function HoldingSheet({
             ))}
 
           {isCash ? (
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-              <FormRow
-                label="Purpose"
-                hint="Investable counts toward your return %. Reserved sits out."
-              >
-                <select
-                  className="sheet-input"
+            <>
+              <FormRow label="Purpose">
+                <ChoiceField<"investable" | "reserved">
+                  label="Purpose"
                   value={cashRole}
-                  onChange={(e) => setCashRole(e.target.value as "investable" | "reserved")}
-                >
-                  <option value="investable">Investable</option>
-                  <option value="reserved">Reserved</option>
-                </select>
+                  onChange={setCashRole}
+                  choices={[
+                    {
+                      value: "investable",
+                      label: "Investable",
+                      hint: portfolioNoTarget
+                        ? "Counts in your return."
+                        : "Counts in your return and toward the target.",
+                    },
+                    {
+                      value: "reserved",
+                      label: "Reserved",
+                      hint: "Set aside: left out of drift and your return. Still counts in your totals.",
+                    },
+                  ]}
+                />
               </FormRow>
               <FormRow label="Label" hint="Optional objective">
                 <Combobox<string>
@@ -485,8 +506,35 @@ export function HoldingSheet({
                   inputClassName="sheet-input"
                 />
               </FormRow>
-            </div>
+            </>
           ) : null}
+
+          {!isCash && (
+            <FormRow label="Target" locked={portfolioNoTarget}>
+              <ChoiceField<"portfolio" | "none">
+                label="Target"
+                value={portfolioNoTarget || values.noTarget ? "none" : "portfolio"}
+                onChange={(v) => update({ noTarget: v === "none" })}
+                disabled={portfolioNoTarget}
+                choices={[
+                  {
+                    value: "portfolio",
+                    label: "Same as portfolio",
+                    hint: bucket?.targetName
+                      ? `Measured against ${bucket.targetName}, like the rest of ${bucket.name}.`
+                      : "Measured with the rest of its portfolio.",
+                  },
+                  {
+                    value: "none",
+                    label: "No target",
+                    hint: portfolioNoTarget
+                      ? "Set by its portfolio, which has no target."
+                      : "Left out of drift and rebalancing. Still counts in your return and totals.",
+                  },
+                ]}
+              />
+            </FormRow>
+          )}
 
           {!isCash && (
             <>

@@ -15,7 +15,8 @@
 // With a target: total is the simple sum of all four — nothing more.
 // Without a target: drift is undefined, so it is EXCLUDED rather than awarded
 // full marks (which would inflate the headline by rewarding the absence of a
-// plan). The remaining 70 points (fees 25 + concentration 25 + cash 20) are
+// plan). The same applies when everything is no-target money or reserved cash, so nothing counts
+// toward the target. The remaining 70 points (fees 25 + concentration 25 + cash 20) are
 // renormalised onto a 0–100 scale so the headline stays comparable.
 //
 // NOTE: this composite is no longer the user's headline (the Portfolio screen
@@ -42,7 +43,8 @@ export interface PortfolioScore {
   /** Individual component breakdown — ordered drift, fees, concentration, cash. */
   components: ScoreComponent[];
   /**
-   * Whether a target mix was present. When false, the drift component is
+   * Whether drift was scored: a target was present and something counts toward it.
+   * When false, the drift component is
    * excluded from `total` and the remaining components are renormalised onto
    * 0–100 (the drift component is still listed, scored 0, as a CTA).
    */
@@ -69,7 +71,16 @@ const CASH_MAX = 20;
  *   trackingGapPp = 10  → 10 pts
  *   trackingGapPp ≥ 15  →  0 pts
  */
-function driftScore(trackingGapPp: number, hasTarget: boolean): ScoreComponent {
+function driftScore(trackingGapPp: number | null, hasTarget: boolean): ScoreComponent {
+  if (trackingGapPp == null) {
+    return {
+      key: "drift",
+      label: "Drift from target",
+      score: 0,
+      max: DRIFT_MAX,
+      detail: "Not scored — everything here is marked No target or is reserved cash.",
+    };
+  }
   if (!hasTarget) {
     // Not scored at all — excluded from the composite (see scorePortfolio) so
     // the absence of a plan neither helps nor hurts the headline. The UI shows
@@ -176,7 +187,7 @@ function cashScore(cashPct: number): ScoreComponent {
  * Compute a transparent 0-100 composite portfolio-health score.
  *
  * The four components (drift, fees, concentration, cash) each contribute a
- * clearly-documented sub-score. Pass `hasTarget = false` when no model-portfolio
+ * clearly-documented sub-score. Pass `targetSet = false` when no model-portfolio
  * target has been selected.
  *
  * With a target: `total` is the simple sum of all four components (0–100).
@@ -192,7 +203,8 @@ function cashScore(cashPct: number): ScoreComponent {
  * // score.total → e.g. 74
  * // score.components[0] → { key: "drift", score: 20, max: 30, detail: "…" }
  */
-export function scorePortfolio(health: HealthSignals, hasTarget: boolean): PortfolioScore {
+export function scorePortfolio(health: HealthSignals, targetSet: boolean): PortfolioScore {
+  const hasTarget = targetSet && health.trackingGapPp != null;
   const components: ScoreComponent[] = [
     driftScore(health.trackingGapPp, hasTarget),
     feeScore(health.blendedTer, health.unknownTerCount),

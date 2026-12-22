@@ -73,18 +73,19 @@ function portfolioPrompts(
 ): string[] {
   if (!health) return [];
   const out: string[] = [];
-  const { concentration: c, cashPct, trackingGapPp, blendedTer } = health;
+  const { topCounted: top, cashPct, trackingGapPp, blendedTer } = health;
 
-  if (targetName && trackingGapPp >= DRIFT_PP) {
+  if (targetName && trackingGapPp != null && trackingGapPp >= DRIFT_PP) {
     out.push(
       `My mix is ${trackingGapPp.toFixed(1)}pp off my ${targetName} target — walk me through a rebalance`,
     );
   }
-  if (c.top && c.top.pct >= CONCENTRATION_PCT) {
-    out.push(`Is ${c.top.ticker} at ${c.top.pct.toFixed(0)}% of my book too concentrated?`);
+  if (top && top.pct >= CONCENTRATION_PCT) {
+    out.push(`Is ${top.ticker} at ${top.pct.toFixed(0)}% of my book too concentrated?`);
   }
   if (cashPct >= CASH_PCT) {
-    out.push(`I'm holding ${cashPct.toFixed(0)}% cash — should I put it to work?`);
+    const what = health.cashSetAside ? "investable cash" : "cash";
+    out.push(`I'm holding ${cashPct.toFixed(0)}% ${what} — should I put it to work?`);
   }
   if (blendedTer > HIGH_FEE_PCT) {
     out.push(`My blended fee is ${blendedTer.toFixed(2)}% — where could I cut costs?`);

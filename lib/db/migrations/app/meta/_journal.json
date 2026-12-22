@@ -232,6 +232,13 @@
       "when": 1797870131202,
       "tag": "0032_ambiguous_hex",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1797956664361,
+      "tag": "0033_empty_silver_surfer",
+      "breakpoints": true
     }
   ]
 }

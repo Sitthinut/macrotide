@@ -20,19 +20,32 @@ export interface NamedCheck {
   value: string;
   status: CheckStatus;
   reason: string;
+  /** Show no status pill: there is nothing to grade and nothing to set up. */
+  unrated?: true;
 }
 
 function driftCheck(health: HealthSignals, targetName: string | null): NamedCheck {
+  const gap = health.trackingGapPp;
+  if (gap == null) {
+    return {
+      key: "drift",
+      label: "Drift",
+      value: "Nothing to score",
+      status: "none",
+      unrated: true,
+      reason:
+        "Everything here is marked No target or is reserved cash, so there is no drift to measure.",
+    };
+  }
   if (!targetName) {
     return {
       key: "drift",
       label: "Drift",
-      value: "No target set",
+      value: "Target not set yet",
       status: "none",
       reason: "Set a target model to track how closely you follow your plan.",
     };
   }
-  const gap = health.trackingGapPp;
   const status = driftTone(gap);
   const reason =
     gap < 1
@@ -97,16 +110,25 @@ function diversificationCheck(health: HealthSignals): NamedCheck {
 
 function cashCheck(health: HealthSignals): NamedCheck {
   const cash = health.cashPct;
+  const { reservedValue } = health.scope;
   const status: HealthTone = cash <= 2 ? "good" : cash <= 10 ? "watch" : "action";
+  // With cash set aside, name what is measured: the cash left to invest.
+  const what = health.cashSetAside ? "investable cash" : "cash";
   const reason =
     cash <= 2
-      ? `${cash.toFixed(1)}% in cash — minimal drag.`
+      ? `${cash.toFixed(1)}% in ${what} — minimal drag.`
       : cash <= 10
-        ? `${cash.toFixed(1)}% in cash — a small drag on returns.`
-        : `${cash.toFixed(1)}% in cash — a notable drag; if it isn't earmarked, putting it to work compounds.`;
+        ? `${cash.toFixed(1)}% in ${what} — a small drag on returns.`
+        : `${cash.toFixed(1)}% in ${what} — a notable drag; if it isn't earmarked, putting it to work compounds.`;
+  const note =
+    reservedValue > 0
+      ? " Your reserved cash is left out."
+      : health.cashSetAside
+        ? " Cash inside a no-target portfolio is left out."
+        : "";
   // One decimal under 10% so the value matches its reason ("3.6% cash", not "4%").
   const value = `${cash.toFixed(cash < 10 ? 1 : 0)}% cash`;
-  return { key: "cash", label: "Cash", value, status, reason };
+  return { key: "cash", label: "Cash", value, status, reason: reason + note };
 }
 
 /**

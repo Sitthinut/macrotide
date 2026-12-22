@@ -1,6 +1,6 @@
 # Cash
 
-*Last updated: 2026-12-11*
+*Last updated: 2026-12-22*
 
 How Macrotide tracks real cash — bank balances, parked sale proceeds, dry
 powder — as a first-class part of the portfolio, and how it keeps cash from
@@ -8,7 +8,7 @@ quietly distorting your return. This is the *why and how*; for the one-ledger
 model cash extends see [Balances and History](./balances-and-history.md), and for
 the settled calls see the [decisions Picks table](./decisions/README.md#ledger--portfolio-math).
 
-## The one idea: cash plays three roles, and "separate from invested?" is answered per role
+## The one idea: cash plays four roles, and "separate from invested?" is answered per role
 
 Cash is wealth, but idle cash is also an *allocation decision*. Those two truths
 pull in opposite directions, and the trick is to answer "does cash count?"
@@ -18,11 +18,12 @@ separately for each thing the app shows:
 |---|---|---|
 | **Net worth** | Always *in* — cash is money you have. | No. |
 | **Allocation** | Always its own class (a `cash` slice in the donut). | No. |
-| **Return / contribution** | Governed by the **boundary** (below) — and by the account's **Purpose**. | **Yes** — the only role where it's a real choice. |
+| **Return / contribution** | Governed by the **boundary** (below) — and by the account's **Purpose**. | **Yes.** |
+| **Target** (drift, rebalancing, the cash check) | Governed by the account's **Purpose**: investable cash counts, reserved cash is left out. | **Yes.** |
 
 This split is the spine of the whole feature: net worth and allocation always
-sum the *full* balance, and only the return treatment ever excludes a slice. That
-invariant is what stops any of the controls below from double-counting.
+sum the *full* balance, and only the return and target treatments ever exclude a
+slice. That invariant is what stops any of the controls below from double-counting.
 
 ## The boundary model
 
@@ -150,19 +151,35 @@ for?" — expressed as a per-account designation, never as new money. It has two
 levels:
 
 - **Role** (drives the math, a fixed pair): **Investable** (the default —
-  dry powder, counts toward your return) or **Reserved** (an emergency fund or
-  goal savings — excluded from your return, shown as its own allocation slice,
-  full balance still in net worth).
+  dry powder, counts toward your return and your target) or **Reserved** (an
+  emergency fund or goal savings — excluded from both, shown as its own allocation
+  slice, full balance still in net worth).
 - **Label** (the objective, optional free text with autocomplete): "Emergency",
   "House", "Retirement". Decoupled from Role, so investable cash can carry an
   objective too.
 
 This is the **one earmark system**. A Purpose is *a designation of existing
 money*, so the invariant holds: **net worth and allocation always sum the full
-balance**, and only the return boundary splits **investable** (dry powder, inside
-the return) from **reserved** (set aside, outside it). Where a fixed amount is
-reserved, the effective reserve is `min(amount, balance)` (or the whole balance
-for "All"), and a shortfall is surfaced rather than silently capped.
+balance**, and only the return boundary and the target split **investable** (dry
+powder, inside both) from **reserved** (set aside, outside both). Where a fixed
+amount is reserved, the effective reserve is `min(amount, balance)` (or the whole
+balance for "All"), and a shortfall is surfaced rather than silently capped.
+
+| What the app shows | Investable | Reserved |
+|---|---|---|
+| Net worth, fees, look-through | In | In |
+| Allocation | The Cash slice | Its own Reserved slice |
+| Drift, tracking gap, suggested rebalance | In, as money off target | Out of both the rows and the total they divide by |
+| Cash check and "put it to work" prompts | Counted | Out |
+| Return | In (unless Funds only) | Out |
+
+The app's forms reserve a whole account. The API also takes a partial `amount`:
+the target, the cash check and the allocation use the effective reserve, while the
+return leaves the whole account out.
+
+Cash never needs the "No target" setting that funds and portfolios have
+([portfolio health](./portfolio-health.md#money-outside-the-target)): it uses its
+Purpose, and a cash account inside a no-target portfolio is covered by the portfolio.
 
 ### Keyed on `(bucketId, ticker)`, not the holding id
 
@@ -174,6 +191,9 @@ identity) is why a rename has to cascade the earmark, and it's why the same tabl
 is **scope-aware** (`scope: account | portfolio | goal`): the account scope ships
 now; a portfolio default and a goal link are schema-ready future scopes, resolved
 most-specific-wins by one pure resolver returning `{requested, effective}`.
+
+The account name alone is never the key: two portfolios can each have a "Savings",
+and reserving one leaves the other investable (`cashAccountKey`).
 
 ### Why reserved cash is carved out *symmetrically*
 
@@ -242,6 +262,8 @@ one account, and reserving *funds* (not just cash).
 - The earmark resolver (`{requested, effective}`, scope precedence):
   `lib/portfolio/earmarks.ts`; the designation store + route:
   `lib/db/queries/earmarks.ts`, `app/api/earmarks/route.ts`.
+- What counts toward the target, shared by every drift, cash-check and Advisor
+  surface: `lib/portfolio/target-scope.ts`.
 - The return-basis parameter on the analytics path:
   `app/api/transactions/analytics/route.ts` (`?cash=funds`).
 - The one-ledger model cash extends:

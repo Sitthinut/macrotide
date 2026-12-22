@@ -11,6 +11,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { type Bucket, getBucket, listBuckets } from "../db/queries/buckets";
+import { listEarmarks } from "../db/queries/earmarks";
 import { codeFunds, sharedCodeFunds } from "../db/queries/fund-links";
 import {
   canonicalTicker,
@@ -47,14 +48,16 @@ import { QUOTE_SOURCES } from "../market/sources";
 import { cleanUsSecurityName } from "../market/us-security-name";
 import { adaptModelPortfolio, adaptPortfolios } from "../portfolio/adapter";
 import { deriveRowsWithNav } from "../portfolio/derive-rows";
+import { reservedAccountKeys } from "../portfolio/earmarks";
 import { assessConcentration, computeHealth, summarizeHealth } from "../portfolio/health";
 import { computeLookThrough } from "../portfolio/look-through";
 import { isMixComplete, mixTotal } from "../portfolio/model-figures";
 import type { ExtractedRow } from "../portfolio/ocr";
 import { parsePlan } from "../portfolio/plan-parser";
 import { fundStatusLabel, previewLink } from "../portfolio/reused-code";
+import type { TargetScope } from "../portfolio/target-scope";
 import { computeTransactionAnalytics } from "../portfolio/transaction-analytics";
-import type { Holding as AdapterHolding, ModelPortfolio } from "../static/types";
+import type { Holding as AdapterHolding, ModelPortfolio, Portfolio } from "../static/types";
 import {
   type BucketSummary,
   type CheaperOutput,
@@ -160,15 +163,44 @@ function resolveBucket(buckets: Bucket[], ref: string): Bucket | null {
   );
 }
 
-/** A bucket's OWN target model (per-bucket honesty — no fallback to a global). */
+/**
+ * A bucket's OWN target model (per-bucket honesty — no fallback to a global). None
+ * while the bucket is "No target", whatever target it keeps for later.
+ */
 function bucketTarget(b: Bucket): ModelPortfolio | null {
-  if (!b.targetModelId) return null;
+  if (b.noTarget || !b.targetModelId) return null;
   const m = getModelPortfolio(b.targetModelId);
   return m ? adaptModelPortfolio(m) : null;
 }
 
+/** The money outside the target as two figures, each left out when there is none. */
+function setAside(s: TargetScope) {
+  return {
+    ...(s.noTargetValue > 0
+      ? { withoutTarget: { value: round(s.noTargetValue), pct: round(s.noTargetPct, 1) } }
+      : {}),
+    ...(s.reservedValue > 0
+      ? { reservedCash: { value: round(s.reservedValue), pct: round(s.reservedPct, 1) } }
+      : {}),
+  };
+}
+
+/** What is marked "No target", by name: whole portfolios, then single holdings. */
+function noTargetItems(portfolios: Portfolio[]): string[] {
+  return [
+    ...portfolios.filter((p) => p.noTarget).map((p) => `the "${p.name}" portfolio`),
+    ...portfolios.flatMap((p) =>
+      p.holdings.filter((h) => h.noTargetBy === "holding").map((h) => `${h.ticker} in "${p.name}"`),
+    ),
+  ];
+}
+
 interface ReadoutArgs {
   holdings: AdapterHolding[];
+  /** What is marked "No target" in this scope, for the readout's `withoutTarget.items`. */
+  noTargetItems?: string[];
+  /** Reserved cash accounts, out of the return (`reservedAccountKeys`). */
+  reservedAccounts?: ReadonlySet<string>;
   target: ModelPortfolio | null;
   txns: Transaction[];
   asOf: string;
@@ -189,7 +221,15 @@ interface ReadoutArgs {
 async function buildReadout(
   args: ReadoutArgs,
 ): Promise<Omit<PortfolioOutput, "byBucket" | "scope"> & { ok: true }> {
-  const { holdings: allHoldings, target, txns: allTxns, asOf, scopeLabel, ticker } = args;
+  const {
+    holdings: allHoldings,
+    target,
+    txns: allTxns,
+    asOf,
+    scopeLabel,
+    ticker,
+    reservedAccounts,
+  } = args;
   const totalValue = allHoldings.reduce((s, h) => s + h.value, 0);
 
   const lookThrough = computeLookThrough(allHoldings);
@@ -213,7 +253,9 @@ async function buildReadout(
 
   const ledger =
     allHoldings.length > 0
-      ? toLedger(await computeTransactionAnalytics(allTxns, { method: "average", asOf }))
+      ? toLedger(
+          await computeTransactionAnalytics(allTxns, { method: "average", asOf, reservedAccounts }),
+        )
       : null;
 
   const customHoldings =
@@ -248,6 +290,7 @@ async function buildReadout(
   }
 
   const sharedCodes = sharedCodeFunds(allHoldings);
+  const { withoutTarget, reservedCash } = setAside(health.scope);
   return {
     ok: true as const,
     ...(sharedCodes.length > 0 ? { sharedCodes } : {}),
@@ -263,8 +306,14 @@ async function buildReadout(
       current: round(d.current, 1),
       target: round(d.target, 1),
       drift: round(d.drift, 1),
+      ...(d.noTarget ? { noTarget: true as const } : {}),
     })),
     trackingGapPp: target ? health.trackingGapPp : null,
+    ...(withoutTarget
+      ? { withoutTarget: { ...withoutTarget, items: args.noTargetItems ?? [] } }
+      : {}),
+    ...(reservedCash ? { reservedCash } : {}),
+    ...(health.scope.nothingCounts ? { nothingToScore: true as const } : {}),
     blendedTer: round(health.blendedTer, 3),
     targetTer: health.targetTer,
     concentration: {
@@ -317,6 +366,7 @@ async function buildBucketSummary(
   txns: Transaction[],
   grandTotal: number,
   asOf: string,
+  reservedAccounts: ReadonlySet<string>,
 ): Promise<BucketSummary> {
   const totalValue = holdings.reduce((s, h) => s + h.value, 0);
   const target = bucketTarget(bucket);
@@ -329,7 +379,7 @@ async function buildBucketSummary(
   );
   const a =
     holdings.length > 0
-      ? await computeTransactionAnalytics(txns, { method: "average", asOf })
+      ? await computeTransactionAnalytics(txns, { method: "average", asOf, reservedAccounts })
       : null;
   return {
     bucketId: bucket.id,
@@ -347,6 +397,8 @@ async function buildBucketSummary(
       ? { ticker: health.concentration.top.ticker, pct: round(health.concentration.top.pct, 1) }
       : null,
     cashPct: round(health.cashPct, 1),
+    ...(bucket.noTarget ? { noTarget: true as const } : {}),
+    ...setAside(health.scope),
     realized: a ? round(a.realizedTotal) : null,
     irrPct: a?.irr == null ? null : round(a.irr * 100, 1),
     irrUnavailable: a?.irrUnavailable ?? null,
@@ -368,6 +420,11 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       "they're doing, their mix, fees, concentration, realized/unrealized " +
       "gains, or rebalancing. Numbers are computed deterministically from the " +
       "ledger — never invent figures.\n" +
+      "Two kinds of money sit outside the target, reported as separate figures: " +
+      '`withoutTarget` (a portfolio or holding the user marked "No target": they keep ' +
+      "it as it is) and `reservedCash` (cash set aside for a purpose). Drift is measured " +
+      "on the rest, and `cashPct` leaves reserved cash out. Never suggest buying or " +
+      "selling what is marked No target, or investing reserved cash.\n" +
       "The user keeps SEPARATE portfolios (e.g. 'Tax', 'Retirement'). By default " +
       "this returns the WHOLE-BOOK aggregate PLUS a per-portfolio breakdown " +
       "(`byBucket`: each portfolio's value, mix, drift, fee, and money-weighted " +
@@ -421,6 +478,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       const asOf = new Date().toISOString().slice(0, 10);
       const bucketIds = buckets.map((b) => b.id);
       const allTxns = bucketIds.length > 0 ? listTransactionsForBuckets(bucketIds) : [];
+      const reservedAccounts = reservedAccountKeys(listEarmarks());
 
       // ── Single-portfolio scope ──────────────────────────────────────────
       if (portfolio) {
@@ -444,6 +502,8 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         const scopedTxns = allTxns.filter((t) => t.bucketId === bucket.id);
         const readout = await buildReadout({
           holdings: scopedHoldings,
+          noTargetItems: scoped ? noTargetItems([scoped]) : [],
+          reservedAccounts,
           target: bucketTarget(bucket),
           txns: scopedTxns,
           asOf,
@@ -466,6 +526,8 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
 
       const readout = await buildReadout({
         holdings: allHoldings,
+        noTargetItems: noTargetItems(portfolios),
+        reservedAccounts,
         target,
         txns: allTxns,
         asOf,
@@ -481,7 +543,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
               portfolios.map((p) => {
                 const b = buckets.find((x) => x.id === p.id) as Bucket;
                 const txns = allTxns.filter((t) => t.bucketId === p.id);
-                return buildBucketSummary(b, p.holdings, txns, grandTotal, asOf);
+                return buildBucketSummary(b, p.holdings, txns, grandTotal, asOf, reservedAccounts);
               }),
             )
           : undefined;
@@ -828,6 +890,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       }
       const base = basedOn ? getModelPortfolio(basedOn) : undefined;
       let resolvedTarget: "plan" | { portfolioId: string; portfolioName: string } | null = null;
+      let ignoredFor: string | null = null;
       if (target) {
         if (target.trim().toLowerCase() === "plan") resolvedTarget = "plan";
         else {
@@ -841,6 +904,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
             };
           }
           resolvedTarget = { portfolioId: b.id, portfolioName: b.name };
+          if (b.noTarget) ignoredFor = b.name;
         }
       }
       const allocation = normalizeMix(mix);
@@ -858,7 +922,11 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       return {
         ok: true as const,
         targetProposal,
-        message: `Drafted the template "${name}" — confirm on the card to save it.`,
+        message: `Drafted the template "${name}" — confirm on the card to save it.${
+          ignoredFor
+            ? ` "${ignoredFor}" is marked "no target", so this target is ignored until the user clears that mark. Tell them.`
+            : ""
+        }`,
       };
     },
   });

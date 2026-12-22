@@ -59,6 +59,7 @@ export const MCP_INSTRUCTIONS = [
   "Amounts are in Thai baht unless a field names another currency. Dates are ISO (YYYY-MM-DD).",
   "Start with read_portfolio and no arguments: it returns the whole book plus a per-portfolio breakdown. Pass `portfolio` (a name such as 'Tax') to focus one.",
   "A target is the template (model portfolio) drift is measured against: the plan's target for the whole book, or a portfolio's own. read_target_models lists them.",
+  'Money the user marked "no target" and cash they reserved are outside the target: drift is measured on the rest. Never suggest buying or selling what is marked "no target", or investing reserved cash.',
   "Figures are computed from the user's own ledger. Quote them; never estimate a number a tool did not return.",
   "Every tool takes detail='summary' (the default, compact text) or detail='full' (every field and id, as structured data).",
   "Lists say how many items exist and return a `cursor` for the next page.",
@@ -74,12 +75,13 @@ const WRITE_NOTE = [
 
 const EDIT_NOTE = [
   "It can also edit and delete existing data by id: edit_transactions and delete_transactions (ids from read_transactions), edit_journal_entry and delete_journal_entries (ids from read_journal), edit_plan and remove_from_plan (text as read_plan shows it), and set targets: edit_target_model and set_target (ids from read_target_models).",
+  'It can also change what counts toward the target, only when the user says so: mark a portfolio or holding "no target", or clear that (set_no_target).',
   `Edit or delete only what the user asked to change. Deletes name specific rows, at most ${MCP_LIMITS.maxDeleteRowsPerCall} per call; there is no delete-all.`,
   `Each app may make ${MCP_LIMITS.changesPerHour} changes an hour and ${MCP_LIMITS.changesPerDay} a day, and delete ${MCP_LIMITS.deletedRowsPerDay} rows and edit ${MCP_LIMITS.editedRowsPerDay} rows a day; a refusal says when the limit frees up.`,
 ].join("\n");
 
 const ADD_ONLY_NOTE =
-  "It can't edit or delete existing data; if the user asks for that, tell them to reconnect this app with editing allowed, or to make the change in macrotide.";
+  "It can't edit or delete existing data, or change what counts toward the target; if the user asks for that, tell them to reconnect this app with editing allowed, or to make the change in macrotide.";
 
 const detailSchema = z
   .enum(["summary", "full"])

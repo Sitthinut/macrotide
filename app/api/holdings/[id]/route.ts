@@ -48,6 +48,10 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         );
       }
     }
+    // Cash has its own way out of the target: the Reserved purpose (an earmark).
+    if (body.noTarget === true && (body.quoteSource ?? existing?.quoteSource) === "cash") {
+      return NextResponse.json({ error: "cash_uses_reserved" }, { status: 400 });
+    }
     const rawPatch = {
       ticker: body.ticker,
       englishName: body.englishName,
@@ -61,6 +65,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       assetClass: body.assetClass,
       region: body.region,
       ter: body.ter === undefined ? undefined : body.ter == null ? null : Number(body.ter),
+      noTarget: typeof body.noTarget === "boolean" ? body.noTarget : undefined,
     };
     const nextTicker =
       typeof body.ticker === "string" && body.ticker.trim() ? body.ticker.trim() : existing?.ticker;

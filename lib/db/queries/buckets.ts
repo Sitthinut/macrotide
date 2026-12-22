@@ -20,6 +20,7 @@ export const BUCKET_EDITABLE_FIELDS = [
   "notes",
   "goalText",
   "targetModelId",
+  "noTarget",
   "targetAllocation",
 ] as const;
 export type BucketUpdate = Partial<Pick<BucketInsert, (typeof BUCKET_EDITABLE_FIELDS)[number]>>;

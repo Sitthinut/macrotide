@@ -1,11 +1,14 @@
 import "server-only";
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { inferHoldingCurrency } from "@/lib/market/currency";
 import { quoteCacheKey, tickerKey } from "@/lib/market/sources";
+import { cashAccountKey, type EarmarkInput, resolveEarmarks } from "@/lib/portfolio/earmarks";
 import type { FundClosure } from "@/lib/portfolio/fund-closure";
 import type { ProjectedPosition } from "@/lib/portfolio/project-positions";
 import { getDb } from "../context";
 import { buckets, holdings, transactions } from "../schema";
 import { listBrokerConnections } from "./broker-connections";
+import { listEarmarks } from "./earmarks";
 import { navTickerFor } from "./funds";
 import { enrichHoldingsWithCatalog } from "./holding-enrichment";
 import { projectBucket, rebuildHoldingsForBucket } from "./project-holdings";
@@ -77,6 +80,12 @@ export type Holding = HoldingRow & {
    * NAV); the holding surfaces flag it for review.
    */
   fundClosure?: FundClosure | null;
+  /**
+   * The reserved part of a cash account's balance, in its own currency: what its
+   * earmark sets aside, capped at the balance (`resolveEarmarks`). Absent when nothing
+   * is reserved. Derived on read, like the position.
+   */
+  reservedUnits?: number;
 };
 
 /** Rows of a position that need a pick of fund: how many, and the first in the ledger. */
@@ -127,6 +136,38 @@ function overlayLive(rows: HoldingRow[], stale?: Set<string>): Holding[] {
   // no position may only be waiting for a price, so it alone never triggers one.)
   if (stale) for (const k of live.keys()) if (!matched.has(k)) stale.add(k.split(" ")[0]);
   return out;
+}
+
+/** Mark one holding "No target", or clear it. The user's own rows only. */
+export function setHoldingNoTarget(id: number, noTarget: boolean): void {
+  getDb()
+    .update(holdings)
+    .set({ noTarget, updatedAt: new Date().toISOString() })
+    .where(and(eq(holdings.id, id), inArray(holdings.bucketId, ownedBucketIds())))
+    .run();
+}
+
+/** Overlay each cash account's reserved part, resolved against the user's earmarks. */
+function withReserves(list: Holding[]): Holding[] {
+  if (!list.some((h) => h.quoteSource === "cash")) return list;
+  const reserved = new Map(
+    resolveEarmarks(
+      list
+        .filter((h) => h.quoteSource === "cash")
+        .map((h) => ({
+          bucketId: h.bucketId,
+          ticker: h.ticker,
+          balance: h.units,
+          currency: inferHoldingCurrency(h.quoteSource, h.ticker, h.currency),
+        })),
+      listEarmarks() as EarmarkInput[],
+    ).map((r) => [cashAccountKey(r.bucketId, r.ticker), r.effective]),
+  );
+  return list.map((h) => {
+    const units =
+      h.quoteSource === "cash" ? reserved.get(cashAccountKey(h.bucketId, h.ticker)) : undefined;
+    return units ? { ...h, reservedUnits: units } : h;
+  });
 }
 
 /**
@@ -206,14 +247,14 @@ export function listHoldings(bucketId?: string): Holding[] {
   // their rows follow before the nightly reconcile does it.
   const stale = new Set<string>();
   const first = overlayLive(rows, stale);
-  if (stale.size === 0) return enrichHoldingsWithCatalog(first);
+  if (stale.size === 0) return withReserves(enrichHoldingsWithCatalog(first));
   for (const b of stale) rebuildHoldingsForBucket(b);
   const again = getDb()
     .select()
     .from(holdings)
     .where(bucketId ? and(eq(holdings.bucketId, bucketId), scope) : scope)
     .all();
-  return enrichHoldingsWithCatalog(overlayLive(again));
+  return withReserves(enrichHoldingsWithCatalog(overlayLive(again)));
 }
 
 /** The code a held position's ledger rows carry, and how that position is priced. */
@@ -268,9 +309,11 @@ export function getHolding(id: number): Holding | undefined {
   const syncedBroker =
     synced.get(p ? tickerKey(p.ticker) : (row.positionKey ?? tickerKey(row.ticker))) ?? null;
   const fundCheck = p ? fundCheckOf(toCheck.get(tickerKey(p.ticker))) : {};
-  return enrichHoldingsWithCatalog([
-    { ...row, ...fundCheck, units: p?.units ?? 0, avgCost: p?.avgCost ?? null, syncedBroker },
-  ])[0];
+  return withReserves(
+    enrichHoldingsWithCatalog([
+      { ...row, ...fundCheck, units: p?.units ?? 0, avgCost: p?.avgCost ?? null, syncedBroker },
+    ]),
+  )[0];
 }
 
 /**

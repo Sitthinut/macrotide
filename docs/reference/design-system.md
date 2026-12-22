@@ -221,14 +221,23 @@ change line. Layout is composed inline per usage rather than via dedicated class
 | Class | Key CSS |
 |---|---|
 | `.filter-chips` / `.chip` | Scrolling toggle row: `display: flex; gap: 6px; padding: 4px 16px 8px; overflow-x: auto; scrollbar-width: none`. Chip: `padding: 4px 11px; border-radius: 999px; background: var(--chip-bg); color: var(--ink-soft); 11.5px/500; border: 1px solid var(--line-soft)`; active `[data-active="true"]` → `background: var(--ink); color: var(--bg); border-color: transparent`. |
-| `.method-tabs` | Segmented control (2–3 options): `display: flex; gap: 4px; padding: 2px; background: var(--chip-bg); border-radius: 9px; margin-bottom: 14px`. Buttons `flex: 1; transparent; color: var(--muted); 12.5px/500; padding: 7px; border-radius: 7px`; active → `background: var(--chip-active-bg); color: var(--ink); box-shadow: var(--chip-shadow)`. |
+| `.method-tabs` | Segmented control for an either-or setting with 2 or 3 short options, drawn by [`SegmentedControl`](../../components/ui/SegmentedControl.tsx) (a radio group: arrow keys move the choice). `display: flex; gap: 4px; padding: 2px; background: var(--chip-bg); border-radius: 9px`. Buttons `flex: 1; transparent; color: var(--muted); 12.5px/500; padding: 7px 4px; border-radius: 7px; white-space: nowrap`; active → `background: var(--chip-active-bg); color: var(--ink); box-shadow: var(--chip-shadow)`. |
 | `.portfolio-switch` | See [Screen shell](#screen-shell). |
 
+In a form, use `ChoiceField` (same file): the buttons with the chosen option's one-sentence
+hint, or the control that option needs, under them. All the notes share one cell, so the
+buttons never move when the choice changes. More options, or long ones, take a `select`.
+
 ```jsx
-<div className="method-tabs">
-  <button data-active={method === "paste"} onClick={() => setMethod("paste")}>Paste</button>
-  <button data-active={method === "image"} onClick={() => setMethod("image")}>Image</button>
-</div>
+<ChoiceField
+  label="Target"
+  value={kind}
+  onChange={setKind}
+  choices={[
+    { value: "plan", label: "Your plan", hint: "Measured against the target in your plan." },
+    { value: "own", label: "Its own", control: <select className="sheet-input">…</select> },
+  ]}
+/>
 ```
 
 ### Status tags
@@ -237,6 +246,7 @@ A holding's or row's state is a [`MiniTag`](../../components/ui/MiniTag.tsx) bes
 
 - Grey, `color="var(--muted)" bg="var(--card-soft)"`, as with "Estimated", "Closed" and the type tags. Green (`--accent-ink` on `--accent-soft`) is for fund attributes in Explore (ACC, DIV, INDEX, tax).
 - The label is one word in sentence case that names the state ("Closed", "Estimated"); don't repeat what the row already shows, like "fund".
+- A setting the user chose isn't a state of the asset, so it gets no tag. If a row needs it, say it in the `.sub` line ("Weight 4.6% · No target").
 - Amber is for callouts (`StatusCallout` / `.status-callout`), never a tag: at tag size it fails contrast.
 - Something that needs your action (an entry whose fund needs picking) is a `.status-dot`: beside a holding's name (in the row's accessible name too), and as "· ● Pick fund" kept whole at the end of a History row's sub line. Where the rows live, one line above them (`FundPickLine`) counts them and links to the first; the full reason stays in the row's own callout.
 

@@ -51,7 +51,12 @@ function quotesByTicker(quotes: FundQuote[]): Map<string, FundQuote> {
  */
 export type FxRates = Readonly<Record<string, number>>;
 
-function holdingFromDb(h: DbHolding, quotes: Map<string, FundQuote>, fxRates?: FxRates): Holding {
+function holdingFromDb(
+  h: DbHolding,
+  quotes: Map<string, FundQuote>,
+  fxRates?: FxRates,
+  portfolioNoTarget = false,
+): Holding {
   // Prefer the source-namespaced lookup. Falls back to the bare ticker for
   // backward compatibility with cache entries written before quoteSource
   // existed.
@@ -110,6 +115,13 @@ function holdingFromDb(h: DbHolding, quotes: Map<string, FundQuote>, fxRates?: F
     class: assetClass,
     region: h.region ?? "",
     value,
+    noTargetBy: portfolioNoTarget
+      ? "portfolio"
+      : h.noTarget && h.quoteSource !== "cash"
+        ? "holding"
+        : null,
+    // Reserves are in the account's own currency; the value already carries the rate.
+    reservedValue: h.reservedUnits && h.units > 0 ? value * (h.reservedUnits / h.units) : 0,
     cost,
     costKnown,
     units: h.units,
@@ -288,7 +300,7 @@ export function adaptBucket(
   rawNetInvestedForReturn?: { date: string; value: number }[],
   fxRates?: FxRates,
 ): Portfolio {
-  const holdings = bucketHoldings.map((h) => holdingFromDb(h, quotes, fxRates));
+  const holdings = bucketHoldings.map((h) => holdingFromDb(h, quotes, fxRates, bucket.noTarget));
   const totalValue = holdings.reduce((s, h) => s + h.value, 0);
   const initialInvestment = holdings.reduce((s, h) => s + h.cost, 0);
 
@@ -301,6 +313,7 @@ export function adaptBucket(
     color: bucket.color ?? "var(--accent)",
     notes: bucket.notes ?? "",
     targetModelId: bucket.targetModelId ?? null,
+    noTarget: bucket.noTarget,
     initialInvestment,
     totalValue,
     asOf: formatAsOf(rawSeries),

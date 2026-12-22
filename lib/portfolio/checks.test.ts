@@ -40,7 +40,7 @@ describe("buildNamedChecks", () => {
     const health = computeHealth([holding({ ticker: "A", value: 1000 })], 1000, null);
     const drift = find(buildNamedChecks(health, null), "drift");
     expect(drift?.status).toBe("none");
-    expect(drift?.value).toMatch(/no target/i);
+    expect(drift?.value).toMatch(/target not set yet/i);
   });
 
   it("fees: all-unknown reads 'Not published', never 0% index-grade", () => {

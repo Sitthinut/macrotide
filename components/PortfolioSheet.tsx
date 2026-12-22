@@ -6,7 +6,8 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Icon } from "@/components/Icon";
 import { Modal } from "@/components/Modal";
 import { FormRow } from "@/components/ui/FormRow";
-import { useModelPortfoliosView } from "@/lib/fetchers/legacy";
+import { ChoiceField } from "@/components/ui/SegmentedControl";
+import { useModelPortfoliosView, useSelectedModelId } from "@/lib/fetchers/legacy";
 
 export interface PortfolioFormValues {
   id: string;
@@ -16,7 +17,14 @@ export interface PortfolioFormValues {
   notes: string;
   /** This portfolio's own target template; "" = measured against the plan's target. */
   targetModelId: string;
+  /** "No target": drift leaves the portfolio out. `targetModelId` is kept for later. */
+  noTarget: boolean;
 }
+
+/** How a portfolio relates to a target: the plan's, one of its own, or none. */
+type TargetKind = "plan" | "own" | "none";
+const kindOf = (p?: PortfolioFormValues | null): TargetKind =>
+  p?.noTarget ? "none" : p?.targetModelId ? "own" : "plan";
 
 export interface PortfolioSheetProps {
   open: boolean;
@@ -55,6 +63,7 @@ const DEFAULT_VALUES: PortfolioFormValues = {
   color: "var(--accent)",
   notes: "",
   targetModelId: "",
+  noTarget: false,
 };
 
 function newId(): string {
@@ -73,11 +82,15 @@ export function PortfolioSheet({ open, initial, onClose, onSave, onDelete }: Por
   const { models } = useModelPortfoliosView();
   const builtIns = (models ?? []).filter((m) => !m.isCustom);
   const own = (models ?? []).filter((m) => m.isCustom);
+  const planTargetId = useSelectedModelId();
+  const planTarget = models?.find((m) => m.id === planTargetId) ?? null;
+  const [targetKind, setTargetKind] = useState<TargetKind>(() => kindOf(initial));
 
   // Re-sync form when opening for a different portfolio.
   useEffect(() => {
     if (open) {
       setValues(initial ?? { ...DEFAULT_VALUES, id: newId() });
+      setTargetKind(kindOf(initial));
       setError(null);
       setIconQuery("");
       setSubmitting(false);
@@ -100,10 +113,19 @@ export function PortfolioSheet({ open, initial, onClose, onSave, onDelete }: Por
       setError("Name is required");
       return;
     }
+    if (targetKind === "own" && !values.targetModelId) {
+      setError("Choose a target for this portfolio, or use your plan's.");
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
-      await onSave(values);
+      await onSave({
+        ...values,
+        noTarget: targetKind === "none",
+        // A no-target portfolio keeps the target it had, for when it counts again.
+        targetModelId: targetKind === "plan" ? "" : values.targetModelId,
+      });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save");
@@ -126,6 +148,39 @@ export function PortfolioSheet({ open, initial, onClose, onSave, onDelete }: Por
       setConfirmDelete(false);
     }
   };
+
+  const ownTarget = (
+    <select
+      className="sheet-input"
+      value={values.targetModelId}
+      onChange={(e) => update({ targetModelId: e.target.value })}
+      aria-label="Which target"
+    >
+      <option value="" disabled>
+        Choose a target
+      </option>
+      {own.length > 0 && (
+        <optgroup label="Yours">
+          {own.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+            </option>
+          ))}
+        </optgroup>
+      )}
+      <optgroup label="Ready-made">
+        {builtIns.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.name}
+          </option>
+        ))}
+      </optgroup>
+      {/* A target that was deleted keeps showing until changed. */}
+      {values.targetModelId && models && !models.some((m) => m.id === values.targetModelId) && (
+        <option value={values.targetModelId}>Deleted target</option>
+      )}
+    </select>
+  );
 
   return (
     <>
@@ -182,40 +237,27 @@ export function PortfolioSheet({ open, initial, onClose, onSave, onDelete }: Por
             )}
           </FormRow>
 
-          <FormRow
-            label="Target"
-            hint="The template this portfolio's drift and health are measured against."
-          >
-            <select
-              className="sheet-input"
-              value={values.targetModelId}
-              onChange={(e) => update({ targetModelId: e.target.value })}
-              aria-label="Target template"
-            >
-              <option value="">Same as your plan</option>
-              {own.length > 0 && (
-                <optgroup label="Your templates">
-                  {own.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              <optgroup label="Curated">
-                {builtIns.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </optgroup>
-              {/* A target whose template was deleted keeps showing until changed. */}
-              {values.targetModelId &&
-                models &&
-                !models.some((m) => m.id === values.targetModelId) && (
-                  <option value={values.targetModelId}>Deleted template</option>
-                )}
-            </select>
+          <FormRow label="Target">
+            <ChoiceField<TargetKind>
+              label="Target"
+              value={targetKind}
+              onChange={setTargetKind}
+              choices={[
+                {
+                  value: "plan",
+                  label: "Your plan",
+                  hint: planTarget
+                    ? `Measured against ${planTarget.name}, the target in your plan.`
+                    : "Your plan has no target yet. Once you set one, this portfolio follows it.",
+                },
+                { value: "own", label: "Its own", control: ownTarget },
+                {
+                  value: "none",
+                  label: "No target",
+                  hint: "Left out of drift and rebalancing. Still counts in your return and totals.",
+                },
+              ]}
+            />
           </FormRow>
 
           <FormRow label="Notes" hint="Optional one-liner; shown on the portfolio card.">

@@ -4,7 +4,7 @@
 //   • drift from target allocation (per-sleeve + a single "tracking gap" pp)
 //   • blended fee (weighted TER) vs the target model's fee
 //   • concentration (largest holding, top-3, HHI)
-//   • cash drag (% sitting in cash)
+//   • cash drag (% of the money meant to be invested that sits in cash)
 //   • allocation by asset class + by region (fund-level, not look-through)
 //
 // Subjective 0–100 "quality" scores (diversification/risk-fit) are deliberately
@@ -12,17 +12,23 @@
 
 import { tickerKey } from "@/lib/market/sources";
 import type { AssetClass, Holding, MixSlice } from "@/lib/static/types";
+import { DUST, holdingParts, type TargetScope, targetScope } from "./target-scope";
 
 export interface SleeveDrift {
   ticker: string;
   label: string;
   color: string;
-  /** Current weight as a % of the portfolio. */
+  /** Current weight as a % of what counts toward the target (see target-scope.ts). */
   current: number;
   /** Target weight as a % from the model mix. */
   target: number;
   /** current − target, in percentage points (positive = overweight). */
   drift: number;
+  /**
+   * Held only as a no-target holding, so the rest has none of it. The gap is real, but
+   * buying it is not a suggestion to make: the user set its amount.
+   */
+  noTarget?: true;
 }
 
 export interface AllocationSlice {
@@ -91,13 +97,26 @@ export interface HealthSignals {
   byClass: AllocationSlice[];
   byRegion: AllocationSlice[];
   drift: SleeveDrift[];
-  /** Sum of overweights = half the total absolute deviation. "How far off target." */
-  trackingGapPp: number;
+  /**
+   * Sum of overweights = half the total absolute deviation. "How far off target."
+   * Null when everything in scope is no-target money or reserved cash, so nothing can be scored.
+   */
+  trackingGapPp: number | null;
+  /** How the scope splits into counted, no-target and reserved money. */
+  scope: TargetScope;
   blendedTer: number;
   /** Number of holdings whose TER is unknown (null). Fee scoring ignores them. */
   unknownTerCount: number;
   targetTer: number | null;
   concentration: ConcentrationSignal;
+  /**
+   * The largest holding a hint may suggest trimming, by its counted value as a % of
+   * the whole book. Same as `concentration.top` unless money is out of the target.
+   */
+  topCounted: { ticker: string; label: string; pct: number } | null;
+  /** Some cash is reserved or in a no-target portfolio, so `cashPct` is less than all the cash held. */
+  cashSetAside: boolean;
+  /** Investable cash as a % of everything not reserved (see {@link cashWeight}). */
   cashPct: number;
 }
 
@@ -132,22 +151,18 @@ function safePct(part: number, whole: number): number {
 }
 
 /**
- * Allocation by asset class as ordered slices (only non-zero sleeves). Reserved cash
- * (#149 — accounts in `reservedTickers`) is pulled out of the Cash sleeve into its own
- * "Reserved" slice, so set-aside cash doesn't read as investable allocation.
+ * Allocation by asset class as ordered slices (only non-zero sleeves). The reserved
+ * part of a cash account is pulled out of the Cash sleeve into its own "Reserved"
+ * slice, so set-aside cash doesn't read as investable allocation. A role, not a target
+ * question: a reserve inside a no-target portfolio still shows as Reserved here.
  */
-export function allocationByClass(
-  holdings: Holding[],
-  totalValue: number,
-  reservedTickers?: ReadonlySet<string>,
-): AllocationSlice[] {
+export function allocationByClass(holdings: Holding[], totalValue: number): AllocationSlice[] {
   const groups = new Map<string, number>();
+  const add = (key: string, value: number) => groups.set(key, (groups.get(key) ?? 0) + value);
   for (const h of holdings) {
-    const key =
-      h.class === "cash" && reservedTickers?.has(h.ticker.trim().toUpperCase())
-        ? "reserved"
-        : h.class;
-    groups.set(key, (groups.get(key) ?? 0) + h.value);
+    const { reserved } = holdingParts({ ...h, noTargetBy: null });
+    if (reserved > 0) add("reserved", reserved);
+    if (h.value - reserved > 0) add(h.class, h.value - reserved);
   }
   const order = ["equity", "bond", "mixed", "alternative", "cash", "reserved", "unknown"] as const;
   return order
@@ -182,18 +197,26 @@ export function allocationByRegion(holdings: Holding[], totalValue: number): All
  * Mix slices that share a ticker (e.g. a bond fund split across maturities) are
  * summed. Tickers present in only one side are still surfaced (target 0 or
  * current 0). Sorted by magnitude of drift, largest first.
+ *
+ * No-target holdings and reserved cash are out of both the rows and the denominator, so
+ * the rest is measured as if it were the whole portfolio. Empty when nothing counts.
  */
 export function computeDrift(
   holdings: Holding[],
   totalValue: number,
   targetMix: MixSlice[],
 ): SleeveDrift[] {
+  const { countedValue, nothingCounts } = targetScope(holdings, totalValue);
+  if (nothingCounts) return [];
   // Matched case-insensitively; a row shows the holding's spelling when there is one.
   const current = new Map<string, { value: number; ticker: string }>();
   for (const h of holdings) {
+    const { counted, reserved } = holdingParts(h);
+    // By the mark, not the value: a no-target holding with no price yet is still marked.
+    if (h.noTargetBy || (counted <= 0 && reserved > 0)) continue;
     const key = tickerKey(h.ticker);
     const prev = current.get(key);
-    current.set(key, { value: (prev?.value ?? 0) + h.value, ticker: prev?.ticker ?? h.ticker });
+    current.set(key, { value: (prev?.value ?? 0) + counted, ticker: prev?.ticker ?? h.ticker });
   }
 
   const target = new Map<string, { pct: number; label: string; color: string; ticker: string }>();
@@ -209,13 +232,16 @@ export function computeDrift(
     });
   }
 
+  const noTargetKeys = new Set(
+    holdings.filter((h) => h.noTargetBy === "holding").map((h) => tickerKey(h.ticker)),
+  );
   const keys = new Set<string>([...current.keys(), ...target.keys()]);
   const rows: SleeveDrift[] = [];
   for (const key of keys) {
     const c = current.get(key);
     const t = target.get(key);
     const ticker = c?.ticker ?? t?.ticker ?? key;
-    const currentPct = safePct(c?.value ?? 0, totalValue);
+    const currentPct = safePct(c?.value ?? 0, countedValue);
     const targetPct = t?.pct ?? 0;
     rows.push({
       ticker,
@@ -224,6 +250,7 @@ export function computeDrift(
       current: currentPct,
       target: targetPct,
       drift: currentPct - targetPct,
+      ...(!c && noTargetKeys.has(key) ? { noTarget: true as const } : {}),
     });
   }
   return rows.sort((a, b) => Math.abs(b.drift) - Math.abs(a.drift));
@@ -410,9 +437,39 @@ function goodConcentrationReason(c: ConcentrationSignal): string {
   return `${spread}. Based on your fund mix — the funds underneath don't all publish their holdings.`;
 }
 
+/**
+ * Cash drag: the cash that could be put to work, as a % of everything not reserved.
+ *
+ * The numerator is counted cash only: a reserve is set aside on purpose, and cash in a
+ * no-target portfolio isn't to be deployed. The denominator leaves out reserved cash, which
+ * is outside the return boundary, but keeps no-target money, which is invested: over the
+ * drift base instead, a small balance beside a large no-target portfolio would read as
+ * "100% cash".
+ */
 export function cashWeight(holdings: Holding[], totalValue: number): number {
-  const cash = holdings.filter((h) => h.class === "cash").reduce((s, h) => s + h.value, 0);
-  return safePct(cash, totalValue);
+  const cash = holdings
+    .filter((h) => h.class === "cash")
+    .reduce((s, h) => s + holdingParts(h).counted, 0);
+  const { reservedValue } = targetScope(holdings, totalValue);
+  const base = totalValue - reservedValue;
+  // All of it reserved: only float residue is left, not a balance to measure.
+  return reservedValue > 0 && base < DUST ? 0 : safePct(cash, base);
+}
+
+/** The largest holding by counted value, as a % of the whole book. */
+function topCounted(holdings: Holding[], totalValue: number): HealthSignals["topCounted"] {
+  let top: { h: Holding; value: number } | null = null;
+  for (const h of holdings) {
+    const { counted } = holdingParts(h);
+    if (counted > 0 && counted > (top?.value ?? 0)) top = { h, value: counted };
+  }
+  return top
+    ? {
+        ticker: top.h.ticker,
+        label: top.h.name || top.h.ticker,
+        pct: safePct(top.value, totalValue),
+      }
+    : null;
 }
 
 export type HealthTone = "good" | "watch" | "action";
@@ -448,7 +505,7 @@ export interface RebalanceHint {
 
 /** Largest overweight + underweight sleeve, ignoring drift within tolerance. */
 export function rebalanceHint(drift: SleeveDrift[], tolerancePp = 1.5): RebalanceHint {
-  const bySign = [...drift].sort((a, b) => b.drift - a.drift);
+  const bySign = drift.filter((d) => !d.noTarget).sort((a, b) => b.drift - a.drift);
   const top = bySign[0];
   const bottom = bySign[bySign.length - 1];
   return {
@@ -462,10 +519,11 @@ export function rebalanceHint(drift: SleeveDrift[], tolerancePp = 1.5): Rebalanc
  * Priority: large drift → concentration → cash drag → fees → on-track.
  */
 export function summarizeHealth(health: HealthSignals, targetName: string | null): HealthHeadline {
-  const { trackingGapPp, concentration: c, cashPct, blendedTer: ter, drift } = health;
+  const { trackingGapPp, topCounted: top, concentration: c, cashPct, drift } = health;
+  const ter = health.blendedTer;
 
-  const driftLevel = driftTone(trackingGapPp);
-  if (targetName && driftLevel !== "good") {
+  const driftLevel = trackingGapPp == null ? "good" : driftTone(trackingGapPp);
+  if (targetName && trackingGapPp != null && driftLevel !== "good") {
     const gap = `${trackingGapPp.toFixed(1)}pp`;
     const { trim, add } = rebalanceHint(drift);
     const moves: string[] = [];
@@ -493,21 +551,29 @@ export function summarizeHealth(health: HealthSignals, targetName: string | null
     };
   }
 
-  if (c.top && c.top.pct >= 35) {
+  // Only money that counts toward the target: this headline asks about trimming it.
+  if (top && top.pct >= 35) {
     return {
       tone: "action",
-      title: `${c.top.ticker} is ${c.top.pct.toFixed(0)}% of your book`,
+      title: `${top.ticker} is ${top.pct.toFixed(0)}% of your book`,
       body: `A single fund driving this much of your portfolio concentrates risk. Your top 3 holdings are ${c.top3Pct.toFixed(0)}% combined.`,
-      prompt: `${c.top.ticker} is ${c.top.pct.toFixed(0)}% of my portfolio. Is that too concentrated, and what would diversifying look like?`,
+      prompt: `${top.ticker} is ${top.pct.toFixed(0)}% of my portfolio. Is that too concentrated, and what would diversifying look like?`,
     };
   }
 
   if (cashPct >= 10) {
+    const reserved = health.scope.reservedValue > 0;
+    // The share is over everything not reserved, so with a reserve say so.
+    const share = `${cashPct.toFixed(0)}% of ${reserved ? "your money outside reserves" : "your portfolio"}`;
     return {
       tone: "watch",
-      title: `${cashPct.toFixed(0)}% of your portfolio is in cash`,
-      body: "Cash is a drag on long-term returns. If this isn't an earmarked reserve, putting it to work compounds over time.",
-      prompt: `${cashPct.toFixed(0)}% of my portfolio is sitting in cash. Should I deploy it, and how?`,
+      title: `${share} is in cash`,
+      body: reserved
+        ? "Cash is a drag on long-term returns. Your reserved cash is already left out; putting the rest to work compounds over time."
+        : "Cash is a drag on long-term returns. If this isn't an earmarked reserve, putting it to work compounds over time.",
+      prompt: reserved
+        ? `Leaving out my reserved cash, ${cashPct.toFixed(0)}% of my money is sitting in cash. Should I deploy it, and how?`
+        : `${cashPct.toFixed(0)}% of my portfolio is sitting in cash. Should I deploy it, and how?`,
     };
   }
 
@@ -525,9 +591,10 @@ export function summarizeHealth(health: HealthSignals, targetName: string | null
 
   return {
     tone: "good",
-    title: targetName
-      ? `Closely tracking your ${targetName} target`
-      : "Your allocation looks balanced",
+    title:
+      targetName && trackingGapPp != null
+        ? `Closely tracking your ${targetName} target`
+        : "Your allocation looks balanced",
     body: "Nothing needs attention right now. Keep contributing and revisit on your rebalance cadence.",
     prompt: "Give me a quick health check on my portfolio.",
   };
@@ -540,19 +607,22 @@ export function computeHealth(
   targetMix: MixSlice[] | null,
   targetTer: number | null = null,
   lookThrough: LookThrough | null = null,
-  reservedTickers?: ReadonlySet<string>,
 ): HealthSignals {
+  const scope = targetScope(holdings, totalValue);
   const drift = targetMix ? computeDrift(holdings, totalValue, targetMix) : [];
   return {
     totalValue,
-    byClass: allocationByClass(holdings, totalValue, reservedTickers),
+    byClass: allocationByClass(holdings, totalValue),
     byRegion: allocationByRegion(holdings, totalValue),
     drift,
-    trackingGapPp: trackingGap(drift),
+    trackingGapPp: scope.nothingCounts ? null : trackingGap(drift),
+    scope,
     blendedTer: blendedTer(holdings, totalValue),
     unknownTerCount: unknownTerCount(holdings),
     targetTer,
     concentration: concentration(holdings, totalValue, lookThrough),
+    topCounted: topCounted(holdings, totalValue),
+    cashSetAside: holdings.some((h) => h.class === "cash" && holdingParts(h).counted < h.value),
     cashPct: cashWeight(holdings, totalValue),
   };
 }

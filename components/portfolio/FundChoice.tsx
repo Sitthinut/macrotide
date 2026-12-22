@@ -6,8 +6,9 @@
 // holding card show it; the rule is lib/portfolio/reused-code.ts, the same one the
 // server applies when it saves.
 
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/Icon";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { StatusCallout } from "@/components/ui/StatusCallout";
 import { useResource } from "@/lib/fetchers/swr";
 import { tickerKey } from "@/lib/market/sources";
@@ -45,57 +46,6 @@ export function useCodeFunds(
     [data],
   );
   return { codes, pending: wanted !== settled || isLoading };
-}
-
-/** A `.rec-segment` radio group: arrow keys move the choice, Tab enters at the chosen. */
-function SegmentRadios({
-  label,
-  options,
-  selected,
-  onSelect,
-}: {
-  label: string;
-  options: { value: string; label: string }[];
-  selected: string | null;
-  onSelect: (value: string) => void;
-}) {
-  const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const at = options.findIndex((o) => o.value === selected);
-  const move = (e: KeyboardEvent, i: number) => {
-    const step =
-      e.key === "ArrowRight" || e.key === "ArrowDown"
-        ? 1
-        : e.key === "ArrowLeft" || e.key === "ArrowUp"
-          ? -1
-          : 0;
-    if (!step) return;
-    e.preventDefault();
-    const next = (i + step + options.length) % options.length;
-    onSelect(options[next].value);
-    refs.current[next]?.focus();
-  };
-  return (
-    <div className="rec-segment rec-segment--compact" role="radiogroup" aria-label={label}>
-      {options.map((o, i) => (
-        // biome-ignore lint/a11y/useSemanticElements: the .rec-segment pill is a styled button; a native radio input can't carry the pill's look and states (the WAI-ARIA radio group pattern).
-        <button
-          key={o.value}
-          ref={(el) => {
-            refs.current[i] = el;
-          }}
-          type="button"
-          role="radio"
-          aria-checked={o.value === selected}
-          data-active={o.value === selected}
-          tabIndex={i === (at < 0 ? 0 : at) ? 0 : -1}
-          onClick={() => onSelect(o.value)}
-          onKeyDown={(e) => move(e, i)}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
 }
 
 export function FundChoiceField({
@@ -136,7 +86,8 @@ export function FundChoiceField({
             </div>
           ) : null}
           {options.some((o) => o.projId !== selected) ? (
-            <SegmentRadios
+            <SegmentedControl
+              className="rec-segment rec-segment--compact"
               label={`Fund for ${ticker}`}
               options={options.map((o) => ({ value: o.projId, label: o.label }))}
               selected={selected}

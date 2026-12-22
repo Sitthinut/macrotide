@@ -55,8 +55,9 @@ Macrotide is its own OAuth 2.1 authorization server (better-auth's `jwt` and
 - **Grants:** authorization code with PKCE (S256), and refresh token. No
   client-credentials grant: every token acts for a user who signed in.
 - **Scopes:** `macrotide:read` (the read tools), `macrotide:write` (the add
-  tools), `macrotide:edit` (the edit and delete tools; counts only together with
-  write) and `offline_access` (a refresh token). No `openid`: macrotide is not an
+  tools), `macrotide:edit` (the edit and delete tools, and those that set targets
+  or what counts toward them and the return; counts only together with write) and
+  `offline_access` (a refresh token). No `openid`: macrotide is not an
   identity provider. The 401 challenge names read, write and edit, so clients ask
   for all three; the consent screen grants write only if the user ticks "Also let
   it add", and edit only if they also tick "Also let it edit and delete". Edit is
@@ -132,7 +133,7 @@ All tools run on the caller's data only. The read tools are marked
 
 | Tool | Returns |
 |---|---|
-| `read_portfolio` | Whole-book readout (value, allocation, drift from target, blended fee, concentration, cash drag, realized gains, income, money-weighted return) plus a per-portfolio breakdown; `portfolio` focuses one, `ticker` adds one fund's figures. The whole-book `trackingGapPp` is against the plan's target, each portfolio's against its own; `null` means no target is set |
+| `read_portfolio` | Whole-book readout (value, allocation, drift from target, blended fee, concentration, cash drag, realized gains, income, money-weighted return) plus a per-portfolio breakdown; `portfolio` focuses one, `ticker` adds one fund's figures. The whole-book `trackingGapPp` is against the plan's target, each portfolio's against its own; `null` means no target is set, or everything there is no-target money or reserved cash (`nothingToScore`). `withoutTarget` (value, share and what is marked) and `reservedCash` are two separate figures, each absent when there is none: drift is measured without both, and `cashPct` is investable cash over everything not reserved |
 | `read_performance` | Value at the start and end of a `range`, total return, and the same-period SET and S&P 500 returns |
 | `read_plan` | The written plan (markdown) and its parsed sections |
 | `read_journal` | Journal entries with their ids, newest first (pinned lead), filtered by `kind`, `tag`, `since`; paged |
@@ -140,7 +141,7 @@ All tools run on the caller's data only. The read tools are marked
 | `find_funds` | Thai funds by tracked index, asset class, region, sector or free text, cheapest first (by relevance for free text). One row per fund, under the share class that fits best, with its other classes listed below it; every code can be held, and carries that class's own fee, tax wrapper and dividend policy. `limit` counts funds |
 | `find_cheaper_alternatives` | Share classes with a lower fee than the one held, with comparable exposure and the same tax wrapper, including a cheaper class of the same fund. Takes a class code, a fund's own code or an SEC project id |
 | `find_us_securities` | US stocks and ETFs by symbol or name |
-| `read_target_models` | The caller's templates and the curated ones: id, name, mix, figures (marked when estimated from the mix) and which plan or portfolio each is the target of |
+| `read_target_models` | The caller's templates and the curated ones: id, name, mix, figures (marked when estimated from the mix) and which plan or portfolio each is the target of; plus `withoutTarget`, the portfolios and holdings marked "No target" |
 
 These are the in-app Advisor's tools ([`lib/advisor/tools.ts`](../../lib/advisor/tools.ts)),
 adapted in [`lib/mcp/server.ts`](../../lib/mcp/server.ts), so an agent sees the
@@ -152,8 +153,8 @@ How the fund tools treat unpublished fees and classes not sold to the public:
 ### Write tools
 
 Listed only for a connection granted `macrotide:write`. Changes apply at once,
-with no approval step. These tools only add; editing and deleting need
-`macrotide:edit` (below).
+with no approval step. These tools only add; editing, deleting, and setting targets or what
+counts toward them need `macrotide:edit` (below).
 
 | Tool | Does |
 |---|---|
@@ -199,7 +200,9 @@ generic "nothing was saved" message and is logged server-side.
 ### Edit and delete tools
 
 Listed only for a connection granted both `macrotide:write` and `macrotide:edit`
-([`lib/mcp/edit-tools.ts`](../../lib/mcp/edit-tools.ts)). They act on any of the
+([`lib/mcp/edit-tools.ts`](../../lib/mcp/edit-tools.ts)). `set_no_target` is
+here because it changes the user's drift and can clear a setting the user made; an
+add-only connection neither sees it nor is told of it. The edit and delete tools act on any of the
 caller's own rows, including ones the user entered by hand, and never on another
 user's: rows are looked up through the user-scoped queries, and an id that isn't
 the caller's is reported as not found.
@@ -214,6 +217,7 @@ the caller's is reported as not found.
 | `remove_from_plan` | Removes one line, or a whole section of at most 10 lines |
 | `edit_target_model` | Changes one of the caller's templates (name, tagline, mix); a curated template is refused, so copy it with `create_target_model` first |
 | `set_target` | Sets a template as the plan's target, or with `portfolio` that portfolio's own; `null` clears it (a portfolio then follows the plan) |
+| `set_no_target` | Marks a portfolio, or one `holding` in it, "No target", or clears the mark (`noTarget: false`). For use only when the user says so. Refuses a cash account, which is set aside with its Reserved purpose in the app |
 
 - **No bulk deletes.** Every delete names its rows; there is no delete-all and no
   delete by filter. A call over its row cap is refused whole.
@@ -284,9 +288,14 @@ broker connection now syncs, undo answers 409 `changed_since` with the reason
 and changes nothing; plan changes therefore undo newest first. A template the
 app created can't be undone while it is a plan's or portfolio's target (set
 another target first), and a target change can't be undone once the target has
-changed again or the earlier template is gone. A holding's
+changed again or the earlier template is gone. A "No target" mark undoes
+only while no later change to the same item stands, from any app, so these undo newest
+first too. A mark keeps no time: one the user cleared and then set again in the app
+can't be told from the first, so undoing the first clears it.
+A holding's
 details come back only where the fund had no row left; if the user added the
-fund again and set its details since, theirs stay.
+fund again and set its details since, theirs stay. Undoing an edit that moved a
+marked holding's rows to another also takes the mark back off the other.
 
 ### Result conventions
 

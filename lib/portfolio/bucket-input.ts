@@ -21,6 +21,8 @@ export const bucketCreateSchema = z.object({
   notes: longText.nullish(),
   goalText: longText.nullish(),
   targetModelId: shortText(100).nullish(),
+  /** "No target": left out of drift. The stored target stays for later. */
+  noTarget: z.boolean().optional(),
   targetAllocation: z
     .object({ equity: share, bond: share, alternative: share, cash: share })
     .nullish(),

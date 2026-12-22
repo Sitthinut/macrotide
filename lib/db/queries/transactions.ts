@@ -5,6 +5,7 @@ import { getDb } from "../context";
 import { buckets, transactions } from "../schema";
 import {
   brokerAccountRows,
+  carryNoTarget,
   rebuildHoldingsForBucket,
   rebuildHoldingsForBuckets,
 } from "./project-holdings";
@@ -161,14 +162,16 @@ export function updateTransaction(
     .where(and(eq(transactions.id, id), inArray(transactions.bucketId, ownedBucketIds)))
     .get();
   if (!existing) return undefined;
-  const updated = db
-    .update(transactions)
-    .set({ ...keepStatedFund(existing, patch), updatedAt: new Date().toISOString() })
-    .where(eq(transactions.id, id))
-    .returning()
-    .get();
-  rebuildHoldingsForBucket(existing.bucketId);
-  return updated;
+  return carryNoTarget([existing.bucketId], () => {
+    const updated = db
+      .update(transactions)
+      .set({ ...keepStatedFund(existing, patch), updatedAt: new Date().toISOString() })
+      .where(eq(transactions.id, id))
+      .returning()
+      .get();
+    rebuildHoldingsForBucket(existing.bucketId);
+    return updated;
+  });
 }
 
 /**
@@ -217,19 +220,22 @@ export function remapExternalAccountToBucket(
       ),
     )
     .all();
-  const res = db
-    .update(transactions)
-    .set({ bucketId: newBucketId, updatedAt: new Date().toISOString() })
-    .where(
-      and(
-        brokerAccountRows(source, externalAccount),
-        inArray(transactions.bucketId, ownedBucketIds),
-      ),
-    )
-    .run();
   const affected = Array.from(new Set([newBucketId, ...olds.map((o) => o.bucketId)]));
-  rebuildHoldingsForBuckets(affected);
-  return { moved: res.changes, affectedBuckets: affected };
+  const moved = carryNoTarget(affected, () => {
+    const res = db
+      .update(transactions)
+      .set({ bucketId: newBucketId, updatedAt: new Date().toISOString() })
+      .where(
+        and(
+          brokerAccountRows(source, externalAccount),
+          inArray(transactions.bucketId, ownedBucketIds),
+        ),
+      )
+      .run();
+    rebuildHoldingsForBuckets(affected);
+    return res.changes;
+  });
+  return { moved, affectedBuckets: affected };
 }
 
 /** Delete every transaction from one broker account (unlink → remove all history). */
@@ -314,24 +320,28 @@ export function updateTransactions(
   ownedBucketIds: string[],
 ): Transaction[] {
   if (patches.length === 0 || ownedBucketIds.length === 0) return [];
-  const db = getDb();
   const now = new Date().toISOString();
-  const updated = db.transaction((tx) =>
-    patches.flatMap(({ id, patch }) => {
+  const bucketIds = getOwnedTransactions(
+    patches.map((p) => p.id),
+    ownedBucketIds,
+  ).map((r) => r.bucketId);
+  return carryNoTarget(bucketIds, () => {
+    const db = getDb();
+    const updated = patches.flatMap(({ id, patch }) => {
       const owned = and(eq(transactions.id, id), inArray(transactions.bucketId, ownedBucketIds));
-      const prev = tx.select({ ticker: transactions.ticker }).from(transactions).where(owned).get();
+      const prev = db.select({ ticker: transactions.ticker }).from(transactions).where(owned).get();
       if (!prev) return [];
-      const row = tx
+      const row = db
         .update(transactions)
         .set({ ...keepStatedFund(prev, patch), updatedAt: now })
         .where(owned)
         .returning()
         .get();
       return row ? [row] : [];
-    }),
-  );
-  rebuildHoldingsForBuckets(updated.map((r) => r.bucketId));
-  return updated;
+    });
+    rebuildHoldingsForBuckets(updated.map((r) => r.bucketId));
+    return updated;
+  });
 }
 
 /** Delete these rows (gated by the caller-owned bucket set) and rebuild once. */

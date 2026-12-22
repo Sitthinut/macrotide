@@ -12,10 +12,10 @@ import "server-only";
 // The log is also the meter for each app's change budget (lib/mcp/limits.ts):
 // rows are counted per user and app over a rolling window.
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { getAppDb } from "@/lib/db/context";
-import { listBuckets } from "@/lib/db/queries/buckets";
-import type { HoldingRow } from "@/lib/db/queries/holdings";
+import { listBuckets, updateBucket } from "@/lib/db/queries/buckets";
+import { type HoldingRow, listHoldings, setHoldingNoTarget } from "@/lib/db/queries/holdings";
 import {
   deleteJournalEntry,
   getJournalEntry,
@@ -104,6 +104,8 @@ export type UndoSpec =
       rows: { before: Transaction; after: Transaction }[];
       /** Holdings metadata rows the edit's rebuild dropped, to put back on undo. */
       holdings?: HoldingRow[];
+      /** Holdings the edit marked "No target", by moving a marked one's rows to them. */
+      marked?: { bucketId: string; holdingKey: string }[];
     }
   | { kind: "transactions_delete"; rows: Transaction[]; holdings?: HoldingRow[] }
   | { kind: "model"; model: ModelPortfolioRow }
@@ -118,7 +120,21 @@ export type UndoSpec =
       /** Template names as they were, for the change's details. */
       beforeName: string | null;
       afterName: string | null;
+    }
+  | {
+      kind: "no_target";
+      bucketId: string;
+      /** The holding's `holdingMarkKey`, or null when the whole portfolio changed. */
+      holdingKey: string | null;
+      /** The portfolio's or holding's name, as it was. */
+      label: string;
+      /** The mark this change set; before it was the opposite. */
+      after: boolean;
     };
+
+/** Names a holding within its portfolio for undo; row ids don't survive a rebuild. */
+export const holdingMarkKey = (h: Pick<HoldingRow, "positionKey" | "ticker">): string =>
+  h.positionKey ?? tickerKey(h.ticker);
 
 /** One field's change, as the user sees it. */
 export interface ChangeField {
@@ -648,6 +664,18 @@ export function describeChange(spec: UndoSpec): ChangeDetail | null {
           },
         ],
       };
+    case "no_target": {
+      const text = (marked: boolean) => (marked ? "No target" : "Counts toward the target");
+      return {
+        action: "edit",
+        items: [
+          {
+            label: spec.label,
+            fields: [{ name: "Target", before: text(!spec.after), after: text(spec.after) }],
+          },
+        ],
+      };
+    }
     default:
       return null;
   }
@@ -690,6 +718,7 @@ const CHANGED_SINCE: Record<UndoSpec["kind"], string> = {
   model: "That template was edited or removed since, so it wasn't undone.",
   model_edit: "That template was edited or removed since, so it wasn't undone.",
   target: "That target was changed since, so it wasn't undone.",
+  no_target: "That portfolio or holding was changed since, so it wasn't undone.",
 };
 
 /**
@@ -741,8 +770,34 @@ function restoreLedger(
   return restoreHoldingRows(holdings, owned, existing) || refusal;
 }
 
-/** Reverse one change if what it wrote is still exactly as it left it: true, or why not. */
-function reverse(spec: UndoSpec): true | string {
+/** The holding `key` names (see {@link holdingMarkKey}), as it is now. */
+const holdingAt = (bucketId: string, key: string) =>
+  listHoldings(bucketId).find((h) => holdingMarkKey(h) === key);
+
+/**
+ * Whether one of `later` changes set the same "No target" mark. It is only on or off, so
+ * after on, off, on it reads as the first change left it, though that change is no longer
+ * what set it. The row keeps no time for the mark, so one the user cleared and set again
+ * in the app can't be told apart.
+ */
+function noTargetSetLater(
+  later: readonly UndoSpec[],
+  item: { bucketId: string; holdingKey: string | null },
+): boolean {
+  const same = (x: { bucketId: string; holdingKey: string | null }) =>
+    x.bucketId === item.bucketId && x.holdingKey === item.holdingKey;
+  return later.some(
+    (s) =>
+      (s.kind === "no_target" && same(s)) ||
+      (s.kind === "transactions_edit" && (s.marked ?? []).some(same)),
+  );
+}
+
+/**
+ * Reverse one change if what it wrote is still exactly as it left it: true, or why not.
+ * `later` holds the user's changes logged after it and not undone, whichever app made them.
+ */
+function reverse(spec: UndoSpec, later: readonly UndoSpec[]): true | string {
   switch (spec.kind) {
     case "journal": {
       const current = getJournalEntry(spec.entry.id);
@@ -816,12 +871,20 @@ function reverse(spec: UndoSpec): true | string {
           .filter((b) => tickerKey(b.ticker) !== tickerKey(afters.get(b.id)?.ticker ?? "")),
       );
       if (synced) return synced;
-      return restoreLedger(
+      const restored = restoreLedger(
         spec.rows.map((r) => r.before),
         spec.holdings ?? [],
         owned,
         CHANGED_SINCE.transactions_edit,
       );
+      if (restored !== true) return restored;
+      // The marked holding stands on its own again, so its mark leaves the other one,
+      // unless that one's own mark was set since.
+      for (const m of spec.marked ?? []) {
+        const holding = noTargetSetLater(later, m) ? null : holdingAt(m.bucketId, m.holdingKey);
+        if (holding?.noTarget) setHoldingNoTarget(holding.id, false);
+      }
+      return true;
     }
     case "transactions_delete": {
       const owned = listBuckets().map((b) => b.id);
@@ -872,12 +935,46 @@ function reverse(spec: UndoSpec): true | string {
       }
       return true;
     }
+    case "no_target": {
+      if (noTargetSetLater(later, spec)) return CHANGED_SINCE.no_target;
+      if (spec.holdingKey === null) {
+        const bucket = listBuckets().find((b) => b.id === spec.bucketId);
+        if (bucket?.noTarget !== spec.after) return CHANGED_SINCE.no_target;
+        updateBucket(bucket.id, { noTarget: !spec.after });
+        return true;
+      }
+      const holding = holdingAt(spec.bucketId, spec.holdingKey);
+      if (holding?.noTarget !== spec.after) return CHANGED_SINCE.no_target;
+      setHoldingNoTarget(holding.id, !spec.after);
+      return true;
+    }
     default:
       return "This change can't be undone.";
   }
 }
 
 class UndoRefused extends Error {}
+
+/** The tools whose changes can set a "No target" mark. */
+const SETTING_TOOLS = ["set_no_target", "edit_transactions"];
+
+/** The user's changes to that setting made after `changeId` and not undone, by any app. */
+function laterSettingChanges(userId: string, changeId: string): UndoSpec[] {
+  // By rowid: two changes can share a millisecond, and only the oldest are ever deleted.
+  return getAppDb()
+    .select({ undo: mcpChange.undo })
+    .from(mcpChange)
+    .where(
+      and(
+        eq(mcpChange.userId, userId),
+        inArray(mcpChange.tool, SETTING_TOOLS),
+        isNull(mcpChange.undoneAt),
+        sql`${mcpChange}.rowid > (select c.rowid from ${mcpChange} c where c.id = ${changeId})`,
+      ),
+    )
+    .all()
+    .map((r) => r.undo as UndoSpec);
+}
 
 /**
  * Undo `changeId` for `userId`. Runs in the caller's DB context (the user's
@@ -898,7 +995,7 @@ export function undoChange(userId: string, changeId: string): UndoResult {
   const spec = row.undo as UndoSpec;
   try {
     db.transaction(() => {
-      const result = reverse(spec);
+      const result = reverse(spec, laterSettingChanges(userId, row.id));
       // A refusal can come after part of the reversal was written (a holding
       // that can't be restored after its rows were): throwing rolls it all back.
       if (result !== true) throw new UndoRefused(result);

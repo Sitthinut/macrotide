@@ -11,6 +11,7 @@ import { mcpResource } from "@/lib/auth/base-url";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import { type DbContext, runWithDbContext } from "@/lib/db/context";
 import { createBucket, getBucket } from "@/lib/db/queries/buckets";
+import { listHoldings } from "@/lib/db/queries/holdings";
 import {
   createModelPortfolio,
   getModelPortfolio,
@@ -18,6 +19,7 @@ import {
   updateModelPortfolio,
 } from "@/lib/db/queries/models";
 import { getPlan, upsertPlan } from "@/lib/db/queries/plan";
+import { createHoldingViaLedger } from "@/lib/db/queries/project-holdings";
 import { oauthClient, oauthConsent, user as userTable } from "@/lib/db/schema";
 import { listChanges, undoChange } from "@/lib/mcp/changes";
 import { MCP_EDIT_SCOPE, MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "@/lib/mcp/scopes";
@@ -195,12 +197,16 @@ describe("who gets the target tools", () => {
     const read = await names(`offline_access ${MCP_READ_SCOPE}`);
     expect(read).toContain("read_target_models");
     expect(read).not.toContain("create_target_model");
+    expect(read).not.toContain("set_no_target");
     const write = await names(READ_WRITE);
     expect(write).toContain("create_target_model");
+    expect(write).not.toContain("set_no_target");
     expect(write).not.toContain("set_target");
     expect(write).not.toContain("edit_target_model");
     const edit = await names(READ_EDIT);
-    expect(edit).toEqual(expect.arrayContaining(["set_target", "edit_target_model"]));
+    expect(edit).toEqual(
+      expect.arrayContaining(["set_target", "edit_target_model", "set_no_target"]),
+    );
   });
 });
 
@@ -353,5 +359,126 @@ describe("set_target", () => {
       error: "changed_since",
     });
     expect(asUser(alice, () => getPlan()?.selectedModelId)).toBe(builtInId);
+  });
+});
+
+describe("set_no_target", () => {
+  const hold = (ticker: string, quoteSource: string) =>
+    asUser(alice, () =>
+      createHoldingViaLedger({
+        bucketId: bucketOf(alice),
+        ticker,
+        englishName: ticker,
+        quoteSource,
+        units: 100,
+        avgCost: 1,
+        assetClass: quoteSource === "cash" ? "cash" : "equity",
+      }),
+    );
+  const marks = () =>
+    asUser(alice, () => ({
+      portfolio: getBucket(bucketOf(alice))?.noTarget,
+      holdings: listHoldings(bucketOf(alice))
+        .filter((h) => h.noTarget)
+        .map((h) => h.ticker),
+    }));
+
+  it("marks a portfolio, keeps its target, and undo clears the mark", async () => {
+    const id = ownModel(alice);
+    await call(alice, "set_target", { model: id, portfolio: "Alice-Portfolio" });
+    const res = await call(alice, "set_no_target", {
+      portfolio: "Alice-Portfolio",
+      noTarget: true,
+    });
+    expect(isError(res)).toBe(false);
+    expect(marks().portfolio).toBe(true);
+    expect(asUser(alice, () => getBucket(bucketOf(alice))?.targetModelId)).toBe(id);
+
+    const read = await call(alice, "read_target_models", {});
+    expect(text(read)).toContain('Marked "no target": the "Alice-Portfolio" portfolio.');
+    expect(text(read)).toContain('ignored while it is marked "no target"');
+
+    const change = latestChange(alice);
+    const other = await call(alice, "set_target", { model: null, portfolio: "Alice-Portfolio" });
+    expect(text(other)).not.toContain("ignored");
+    const again = await call(alice, "set_target", { model: id, portfolio: "Alice-Portfolio" });
+    expect(text(again)).toContain("ignored until that mark is cleared");
+
+    expect(change.detail?.items[0].fields?.[0]).toMatchObject({
+      before: "Counts toward the target",
+      after: "No target",
+    });
+    expect(asUser(alice, () => undoChange(alice, change.id))).toEqual({ ok: true });
+    expect(marks().portfolio).toBe(false);
+  });
+
+  it("marks one holding, refuses a repeat, and won't undo once it was changed again", async () => {
+    hold("EXAMPLE-FUND-A", "market");
+    hold("EXAMPLE-FUND-B", "market");
+    const args = { portfolio: "Alice-Portfolio", holding: "example-fund-a", noTarget: true };
+    expect(isError(await call(alice, "set_no_target", args))).toBe(false);
+    expect(marks().holdings).toEqual(["EXAMPLE-FUND-A"]);
+    const marked = latestChange(alice);
+
+    const again = await call(alice, "set_no_target", args);
+    expect(isError(again)).toBe(true);
+    expect(text(again)).toContain('marked "no target" already');
+
+    await call(alice, "set_no_target", { ...args, noTarget: false });
+    expect(asUser(alice, () => undoChange(alice, marked.id))).toMatchObject({
+      ok: false,
+      error: "changed_since",
+    });
+    expect(marks().holdings).toEqual([]);
+  });
+
+  it.each([
+    undefined,
+    "EXAMPLE-FUND-A",
+  ])("undoes newest first after on, off, on (holding: %s)", async (holding) => {
+    hold("EXAMPLE-FUND-A", "market");
+    hold("EXAMPLE-FUND-B", "market");
+    const on = () => (holding ? marks().holdings.length === 1 : marks().portfolio);
+    const set = async (noTarget: boolean) => {
+      await call(alice, "set_no_target", { portfolio: "Alice-Portfolio", holding, noTarget });
+      return latestChange(alice).id;
+    };
+    const undo = (id: string) => asUser(alice, () => undoChange(alice, id));
+    const ids = [await set(true), await set(false), await set(true)];
+    expect(undo(ids[0])).toMatchObject({ ok: false, error: "changed_since" });
+    expect(on()).toBe(true);
+    for (const [i, after] of [
+      [2, false],
+      [1, true],
+      [0, false],
+    ] as const) {
+      expect(undo(ids[i])).toEqual({ ok: true });
+      expect(on()).toBe(after);
+    }
+  });
+
+  it("refuses a cash account and names the Reserved purpose", async () => {
+    hold("EXAMPLE-SAVINGS", "cash");
+    const res = await call(alice, "set_no_target", {
+      portfolio: "Alice-Portfolio",
+      holding: "EXAMPLE-SAVINGS",
+      noTarget: true,
+    });
+    expect(isError(res)).toBe(true);
+    expect(text(res)).toContain("Reserved");
+    expect(marks().holdings).toEqual([]);
+  });
+
+  it("refuses an unknown holding, and another user's portfolio", async () => {
+    hold("EXAMPLE-FUND-A", "market");
+    const unknown = await call(alice, "set_no_target", {
+      portfolio: "Alice-Portfolio",
+      holding: "EXAMPLE-NOPE",
+      noTarget: true,
+    });
+    expect(text(unknown)).toContain("It holds: EXAMPLE-FUND-A");
+    const theirs = await call(alice, "set_no_target", { portfolio: bucketOf(bob), noTarget: true });
+    expect(isError(theirs)).toBe(true);
+    expect(asUser(bob, () => getBucket(bucketOf(bob))?.noTarget)).toBe(false);
   });
 });

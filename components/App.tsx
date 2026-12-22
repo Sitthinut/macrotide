@@ -61,6 +61,7 @@ function portfolioToFormValues(p: Portfolio): PortfolioFormValues {
     color: p.color || "var(--accent)",
     notes: p.notes || "",
     targetModelId: p.targetModelId ?? "",
+    noTarget: p.noTarget ?? false,
   };
 }
 
@@ -713,6 +714,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
           color: values.color,
           notes: values.notes,
           targetModelId: values.targetModelId || null,
+          noTarget: values.noTarget,
         }),
       });
       if (!res.ok) throw new Error(`Update failed (${res.status})`);

@@ -1035,7 +1035,7 @@ export function DriftBars({
     return (
       <EmptyState
         height={height}
-        title="NO TARGET SET"
+        title="TARGET NOT SET YET"
         emptyHint="Set a target model to see allocation drift."
       />
     );

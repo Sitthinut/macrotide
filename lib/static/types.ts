@@ -17,6 +17,14 @@ export interface Holding {
   class: AssetClass;
   region: string;
   value: number;
+  /**
+   * "No target": what marks this holding, its whole portfolio or the
+   * holding itself. Null when it counts toward the target. Read it
+   * through `holdingParts` (lib/portfolio/target-scope.ts).
+   */
+  noTargetBy?: "portfolio" | "holding" | null;
+  /** The reserved part of a cash account's value, in baht (set aside by an earmark). */
+  reservedValue?: number;
   cost: number;
   /**
    * Whether the cost basis is known. False when the position is held but its
@@ -123,6 +131,8 @@ export interface Portfolio {
   color: string;
   notes: string;
   targetModelId: string | null;
+  /** The whole portfolio is "No target"; `targetModelId` is then ignored. */
+  noTarget?: boolean;
   initialInvestment: number;
   totalValue: number;
   asOf: string;

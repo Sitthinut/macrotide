@@ -119,6 +119,13 @@ function PositionScreenInner({
   // Cash accounts (#149) get a balance-focused view, not the fund metrics (avg
   // cost / NAV / unrealised / cost basis / realized all collapse to noise).
   const isCash = holding?.quoteSource === "cash";
+  // The fund's name when it adds to the ticker, and whether the user took it out of the target.
+  const subtitle = [
+    holding?.englishName !== ticker && holding?.englishName,
+    holding?.noTarget && "No target",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   // US stocks & ETFs open the rich US security sheet, not the Thai fund sheet
   // (which would 404 on a US symbol).
   const isMarket = holding?.quoteSource === "market";
@@ -238,12 +245,11 @@ function PositionScreenInner({
               {cashMark?.purpose ? ` · ${cashMark.purpose}` : ""}
             </div>
           ) : (
-            holding?.englishName &&
-            holding.englishName !== ticker && (
+            subtitle && (
               <div
                 style={{ fontSize: 13, color: "var(--ink-soft)", marginTop: 2, marginBottom: 4 }}
               >
-                {holding.englishName}
+                {subtitle}
               </div>
             )
           )}

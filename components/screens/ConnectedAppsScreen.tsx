@@ -607,6 +607,12 @@ export function ConnectedAppsScreen({
                 <option value="add">Can read and add</option>
                 <option value="edit">Can read, add, edit and delete</option>
               </select>
+              {keyAccess === "edit" && (
+                <div style={hint}>
+                  This includes setting your targets, and which money counts toward them and your
+                  return.
+                </div>
+              )}
               <select
                 value={expiryDays ?? ""}
                 onChange={(e) => setExpiryDays(e.target.value ? Number(e.target.value) : null)}

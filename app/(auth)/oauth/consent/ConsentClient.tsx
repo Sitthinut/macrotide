@@ -226,7 +226,8 @@ export default function ConsentClient({
                     Also let it edit and delete
                   </span>
                   Change or remove your journal entries, plan and transactions, including ones you
-                  entered. You can undo each one.
+                  entered. Set your targets, and which money counts toward them and your return. You
+                  can undo each one.
                 </span>
               </label>
             )}

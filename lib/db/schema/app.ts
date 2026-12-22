@@ -32,6 +32,12 @@ export const buckets = sqliteTable("buckets", {
   notes: text("notes"),
   goalText: text("goal_text"),
   targetModelId: text("target_model_id"),
+  /**
+   * "No target": the user keeps this whole portfolio as it is, apart from
+   * any target. Drift leaves it out; totals, mix and fees still count it.
+   * Its own `targetModelId` is kept but ignored while this is set.
+   */
+  noTarget: integer("no_target", { mode: "boolean" }).notNull().default(false),
   // Manual sort order (ascending). Nullable: existing rows stay NULL and sort
   // last, falling back to createdAt, until the user drag-reorders them.
   position: integer("position"),
@@ -119,6 +125,11 @@ export const holdings = sqliteTable(
      * keys. Written by the holdings rebuild; NULL until a rebuild keys the row.
      */
     positionKey: text("position_key"),
+    /**
+     * "No target" for this one holding (see `buckets.noTarget`). Never set for
+     * a cash account, whose set-aside role is a reserved earmark.
+     */
+    noTarget: integer("no_target", { mode: "boolean" }).notNull().default(false),
     acquiredOn: text("acquired_on"),
     createdAt: text("created_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
     updatedAt: text("updated_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),

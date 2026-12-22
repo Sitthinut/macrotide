@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne, type SQL, sql } from "drizzle-orm";
 import { parseRetiredClassTicker, tickerKey } from "@/lib/market/sources";
 import { compareTxns } from "@/lib/portfolio/lots";
 import {
@@ -445,9 +445,11 @@ export interface EditHoldingPatch {
   assetClass?: string | null;
   region?: string | null;
   ter?: number | null;
+  /** "No target" (see `holdings.noTarget`); callers refuse it for cash. */
+  noTarget?: boolean;
 }
 
-const METADATA_KEYS = ["thaiName", "category", "assetClass", "region", "ter"] as const;
+const METADATA_KEYS = ["thaiName", "category", "assetClass", "region", "ter", "noTarget"] as const;
 
 function pickMetadata(patch: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -555,9 +557,9 @@ function currentRow(id: number): HoldingRow | undefined {
  * another fund under the same code is left alone and a renamed fund's rows under its
  * old code come along; a row not keyed yet falls back to its code.
  */
-function positionRows(h: HoldingRow): SQL {
+function positionRowIds(h: HoldingRow): number[] {
   const db = getDb();
-  const ids = h.positionKey
+  return h.positionKey
     ? keyByFund(db.select().from(transactions).where(eq(transactions.bucketId, h.bucketId)).all())
         .filter((t) => tickerKey(t.ticker) === h.positionKey)
         .map((t) => t.id)
@@ -569,8 +571,81 @@ function positionRows(h: HoldingRow): SQL {
         )
         .all()
         .map((t) => t.id);
-  // Ids, not a code: they still name the rows after an edit renames them.
+}
+
+/** {@link positionRowIds} as a WHERE clause. Ids, not a code: they still name the rows
+ * after an edit renames them. */
+function positionRows(h: HoldingRow): SQL {
+  const ids = positionRowIds(h);
   return inArray(transactions.id, ids.length > 0 ? ids : [-1]);
+}
+
+/** Mark "No target" every holding these ledger rows now belong to. Never cash, which is
+ * set aside by its Purpose instead. */
+function markHoldingsOf(rowIds: readonly number[]): void {
+  if (rowIds.length === 0) return;
+  const db = getDb();
+  const moved = new Set(rowIds);
+  const bucketIds = db
+    .selectDistinct({ bucketId: transactions.bucketId })
+    .from(transactions)
+    .where(inArray(transactions.id, [...rowIds]))
+    .all();
+  for (const { bucketId } of bucketIds) {
+    const keys = keyByFund(
+      db.select().from(transactions).where(eq(transactions.bucketId, bucketId)).all(),
+    )
+      .filter((t) => moved.has(t.id))
+      .map((t) => storedKey(t.ticker));
+    db.update(holdings)
+      .set({ noTarget: true, updatedAt: new Date().toISOString() })
+      .where(
+        and(
+          eq(holdings.bucketId, bucketId),
+          inArray(holdings.positionKey, [...new Set(keys)]),
+          ne(holdings.quoteSource, "cash"),
+          eq(holdings.noTarget, false),
+        ),
+      )
+      .run();
+  }
+}
+
+/**
+ * Run a ledger write that can move rows to another position (a corrected code, a broker
+ * account sent to another portfolio) and rebuilds `bucketIds`, keeping "No target" with
+ * the money it was set on. The mark follows once the marked holding is gone, that is once
+ * the rows that held it have moved; while part of it is still held, the mark stays there
+ * and the holding the other rows went to isn't marked.
+ *
+ * Two holdings that become one are marked if either was: a mark too many shows on the
+ * holding and clears in one tap, while one lost unseen would have the app suggest trading
+ * money the user said not to touch.
+ */
+export function carryNoTarget<T>(bucketIds: Iterable<string>, write: () => T): T {
+  return getDb().transaction(() => {
+    const marked = holdingRowsForBuckets([...new Set(bucketIds)])
+      .filter((h) => h.noTarget)
+      .flatMap((h) => currentRow(h.id) ?? [])
+      .map((h) => ({ id: h.id, rowIds: positionRowIds(h) }));
+    const result = write();
+    if (marked.length === 0) return result;
+    const kept = new Set(
+      getDb()
+        .select({ id: holdings.id })
+        .from(holdings)
+        .where(
+          inArray(
+            holdings.id,
+            marked.map((m) => m.id),
+          ),
+        )
+        .all()
+        .map((h) => h.id),
+    );
+    for (const m of marked) if (!kept.has(m.id)) markHoldingsOf(m.rowIds);
+    return result;
+  }, WRITE_FIRST);
 }
 
 /**
@@ -579,7 +654,8 @@ function positionRows(h: HoldingRow): SQL {
  *   • a position change (units/avgCost) edits the single backing event when there
  *     is exactly one, else appends a `snapshot` anchor (history preserved);
  *   • a ticker/quoteSource change is propagated to the ledger so identity stays
- *     consistent.
+ *     consistent; onto a code already held, the two become one, "No target" if
+ *     either was (see {@link carryNoTarget}).
  * One rebuild lands the result. Returns the updated holding, or undefined if the
  * id doesn't exist.
  */
@@ -629,7 +705,8 @@ export function editHoldingViaLedger(id: number, patch: EditHoldingPatch): Holdi
     if (patch.englishName !== undefined) idSet.englishName = patch.englishName;
     if (patch.source !== undefined) idSet.source = patch.source;
     // The position's rows, found before the identity update can change their code.
-    const mine = positionRows(h);
+    const mineIds = positionRowIds(h);
+    const mine = inArray(transactions.id, mineIds.length > 0 ? mineIds : [-1]);
     if (Object.keys(idSet).length > 0) db.update(transactions).set(idSet).where(mine).run();
 
     // 2. Position change → edit the single backing event, else append a snapshot.
@@ -717,6 +794,7 @@ export function editHoldingViaLedger(id: number, patch: EditHoldingPatch): Holdi
     if (!updated) {
       // The new code is one the portfolio already holds: the two are one position now,
       // under the row that had it.
+      if (patch.noTarget ?? h.noTarget) markHoldingsOf(mineIds);
       const moved = db.select({ id: transactions.id }).from(transactions).where(mine).get();
       updated = moved && holdingOfRow(bucketId, moved.id);
     }

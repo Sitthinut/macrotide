@@ -47,9 +47,19 @@ export interface BucketSummary {
   blendedTer: number;
   topHolding: { ticker: string; pct: number } | null;
   cashPct: number;
+  /** Present when the whole portfolio is "No target": its own target is ignored. */
+  noTarget?: true;
+  withoutTarget?: SetAside;
+  reservedCash?: SetAside;
   realized: number | null;
   irrPct: number | null;
   irrUnavailable: string | null;
+}
+
+/** Money outside the target: its value in baht and its share of the portfolio(s) read. */
+export interface SetAside {
+  value: number;
+  pct: number;
 }
 
 /** A holding under a code more than one fund has carried: which fund it is, and
@@ -83,8 +93,28 @@ export interface PortfolioOutput {
   targetModel: string | null;
   byClass: { label: string; pct: number }[];
   byRegion: { label: string; pct: number }[];
-  drift: { ticker: string | null; label: string; current: number; target: number; drift: number }[];
+  drift: {
+    ticker: string | null;
+    label: string;
+    current: number;
+    target: number;
+    drift: number;
+    /** Held only as a no-target holding: the gap is real, but buying it is not a suggestion. */
+    noTarget?: true;
+  }[];
   trackingGapPp: number | null;
+  /**
+   * Money the user marked "No target", and what it is. Drift is
+   * measured without it. Absent when nothing is marked.
+   */
+  withoutTarget?: SetAside & { items: string[] };
+  /**
+   * Cash set aside for a purpose, also out of drift and `cashPct`. Reserved cash inside
+   * a no-target portfolio counts as no-target money only. Absent when nothing is reserved.
+   */
+  reservedCash?: SetAside;
+  /** Everything read is no-target money or reserved cash, so drift can't be scored. */
+  nothingToScore?: true;
   blendedTer: number;
   targetTer: number | null;
   concentration: {
@@ -100,6 +130,7 @@ export interface PortfolioOutput {
       equityCoverage: number;
     } | null;
   };
+  /** Investable cash, as a share of everything that isn't reserved. */
   cashPct: number;
   // Lifetime ledger analytics — mirrors the History screen's KPI cards so a
   // spoken answer matches what the user sees. null only when there are no
@@ -147,8 +178,9 @@ export function portfolioModelText(o: PortfolioOutput): string {
     `By class: ${o.byClass.map((c) => `${c.label} ${c.pct}%`).join(", ")}.`,
     `By region: ${o.byRegion.map((c) => `${c.label} ${c.pct}%`).join(", ")}.`,
     driftLine(o),
+    setAsideLines(o),
     `Blended fee ${o.blendedTer}%${o.targetTer != null ? ` (target ${o.targetTer}%)` : ""}.`,
-    `Concentration: ${top ? `largest ${top.ticker} ${top.pct}%` : "n/a"}, top-3 ${o.concentration.top3Pct}%, ${o.concentration.holdingCount} holdings; cash ${o.cashPct}%.`,
+    `Concentration: ${top ? `largest ${top.ticker} ${top.pct}%` : "n/a"}, top-3 ${o.concentration.top3Pct}%, ${o.concentration.holdingCount} holdings; ${cashText(o)}.`,
     concentrationLine(o.concentration),
     ledgerLine(o.ledger),
     customLine(o.customHoldings),
@@ -167,6 +199,9 @@ export function portfolioModelText(o: PortfolioOutput): string {
  * against that portfolio's own.
  */
 function driftLine(o: PortfolioOutput): string {
+  if (o.nothingToScore) {
+    return 'Drift: not measured, everything here is marked "no target" or is reserved cash.';
+  }
   if (!o.targetModel) {
     return o.scope
       ? "Drift: not measured, no target is set for this portfolio."
@@ -175,15 +210,46 @@ function driftLine(o: PortfolioOutput): string {
   const sleeves =
     o.drift
       .filter((d) => Math.abs(d.drift) >= 0.1)
-      .map((d) => `${d.ticker ?? d.label} ${num(d.drift, { sign: true })}pp`)
+      .map(
+        (d) =>
+          `${d.ticker ?? d.label} ${num(d.drift, { sign: true })}pp${d.noTarget ? " (held with no target, not to buy)" : ""}`,
+      )
       .join(", ") || "all sleeves on target";
   const against = `${o.scope ? "this portfolio's" : "the plan's"} target (${o.targetModel})`;
   const gap =
     o.trackingGapPp != null
       ? `; ${o.scope ? "" : "whole-portfolio "}tracking gap ${o.trackingGapPp}pp`
       : "";
-  return `Drift vs ${against}: ${sleeves}${gap}.`;
+  const base =
+    o.withoutTarget || o.reservedCash ? " (measured without the no-target and reserved money)" : "";
+  return `Drift vs ${against}${base}: ${sleeves}${gap}.`;
 }
+
+/** What is marked "No target" and what is reserved, as two figures, with what not to suggest. */
+function setAsideLines(o: PortfolioOutput): string | null {
+  const lines: string[] = [];
+  if (o.withoutTarget) {
+    lines.push(
+      `Marked "no target": ฿${o.withoutTarget.value.toLocaleString()} (${o.withoutTarget.pct}% of the total): ${o.withoutTarget.items.join(", ")}. The user keeps this outside the target; don't suggest buying or selling it.`,
+    );
+  }
+  if (o.reservedCash) {
+    lines.push(
+      `Reserved cash: ฿${o.reservedCash.value.toLocaleString()} (${o.reservedCash.pct}% of the total). Set aside for a purpose; don't suggest investing it.`,
+    );
+  }
+  return lines.length > 0 ? lines.join("\n") : null;
+}
+
+/** The cash share, named for what it measures once some cash is out of it. */
+const cashText = (o: {
+  cashPct: number;
+  reservedCash?: SetAside;
+  withoutTarget?: SetAside;
+}): string =>
+  o.reservedCash
+    ? `investable cash ${o.cashPct}% of the money outside reserves`
+    : `${o.withoutTarget ? "investable cash" : "cash"} ${o.cashPct}%`;
 
 /**
  * The per-portfolio breakdown for a "review all my portfolios" turn — one tight
@@ -199,12 +265,18 @@ function byBucketLines(rows: BucketSummary[] | undefined): string | null {
         ? `${num(b.irrPct, { pct: true, sign: true })} money-weighted`
         : "return n/a";
     const cls = b.topClass ? `${b.topClass.label} ${b.topClass.pct}%` : "no allocation";
-    const gap = !b.targetModel
-      ? ", no target set"
-      : b.trackingGapPp != null
-        ? `, gap ${b.trackingGapPp}pp vs its ${b.targetModel} target`
-        : "";
-    return `- ${b.name}${b.typeLabel ? ` (${b.typeLabel})` : ""}: ฿${b.totalValue.toLocaleString()} (${b.pctOfTotal}% of total), ${ret}; ${cls}${gap}, fee ${b.blendedTer}%, cash ${b.cashPct}%.`;
+    const gap = b.noTarget
+      ? ', marked "no target"'
+      : !b.targetModel
+        ? ", no target set"
+        : b.trackingGapPp != null
+          ? `, gap ${b.trackingGapPp}pp vs its ${b.targetModel} target`
+          : "";
+    const aside = [
+      b.withoutTarget && !b.noTarget ? `, marked "no target" ${b.withoutTarget.pct}%` : "",
+      b.reservedCash ? `, reserved cash ${b.reservedCash.pct}%` : "",
+    ].join("");
+    return `- ${b.name}${b.typeLabel ? ` (${b.typeLabel})` : ""}: ฿${b.totalValue.toLocaleString()} (${b.pctOfTotal}% of total), ${ret}; ${cls}${gap}, fee ${b.blendedTer}%, ${cashText(b)}${aside}.`;
   });
   return `Per-portfolio breakdown:\n${lines.join("\n")}`;
 }

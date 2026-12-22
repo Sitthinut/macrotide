@@ -2,13 +2,15 @@ import "server-only";
 // The MCP tools for targets: the templates (model portfolios) a portfolio's
 // drift and health are measured against. Reading them needs `macrotide:read`;
 // creating one of the caller's own templates is additive (`macrotide:write`);
-// editing a template and pointing a target at a different one change what the
-// user already has, so they need `macrotide:edit`. Built-in templates are
+// editing a template, pointing a target at a different one and marking something
+// "no target" change what the user already has or how it is measured, so they need
+// `macrotide:edit`. Built-in templates are
 // shared by every user and never change here: an agent copies one instead.
 // Every change goes through `makeWriter` and is undoable (lib/mcp/changes.ts).
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { listBuckets } from "@/lib/db/queries/buckets";
+import { type Bucket, listBuckets, updateBucket } from "@/lib/db/queries/buckets";
+import { listHoldings, setHoldingNoTarget } from "@/lib/db/queries/holdings";
 import {
   assignTarget,
   createCustomModel,
@@ -25,9 +27,10 @@ import {
   updateModelPortfolio,
 } from "@/lib/db/queries/models";
 import { getPlan } from "@/lib/db/queries/plan";
+import { tickerKey } from "@/lib/market/sources";
 import { describedLike } from "@/lib/portfolio/apply-target-proposal";
 import { isMixComplete, MIX_TOTAL_TOLERANCE, mixTotal } from "@/lib/portfolio/model-figures";
-import { mixLabel } from "./changes";
+import { holdingMarkKey, mixLabel } from "./changes";
 import { makeWriter, ok, resolvePortfolio, ToolInputError, type WriteContext } from "./write-tools";
 
 type ToolResult = {
@@ -110,6 +113,17 @@ function figuresData(m: ModelPortfolio | undefined) {
   };
 }
 
+/** The portfolio `ref` names, or an error listing the user's portfolios. */
+function requirePortfolio(ref: string): Bucket {
+  const buckets = listBuckets();
+  const bucket = resolvePortfolio(buckets, ref);
+  if (bucket) return bucket;
+  const names = buckets.map((b) => `"${b.name}"`).join(", ") || "none yet";
+  throw new ToolInputError(
+    `No single portfolio matches "${ref}". The user's portfolios are: ${names}.`,
+  );
+}
+
 /** read_target_models: built-in templates plus the caller's own, with the targets using each. */
 export function registerTargetReadTool(
   server: McpServer,
@@ -135,7 +149,9 @@ export function registerTargetReadTool(
         "the user's own. Each has an id, its sleeves (ticker, label, %), and its expected return, " +
         "volatility and blended fee. The user's own templates have figures estimated from the mix " +
         "with long-run per-asset-class assumptions; built-ins carry curated figures. Also says " +
-        "which targets use each template: the plan's (the whole book) and each portfolio's own.",
+        "which targets use each template: the plan's (the whole book) and each portfolio's own. " +
+        '`withoutTarget` lists what the user marked "no target"; such a portfolio\'s own target is kept ' +
+        "but ignored.",
       inputSchema: z.object({ detail: detailSchema }),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -144,6 +160,15 @@ export function registerTargetReadTool(
         return await inCtx(() => {
           const plan = getPlan()?.selectedModelId ?? null;
           const buckets = listBuckets();
+          const withoutTarget = {
+            portfolios: buckets.filter((b) => b.noTarget).map((b) => b.name),
+            holdings: listHoldings()
+              .filter((h) => h.noTarget && h.quoteSource !== "cash")
+              .map((h) => ({
+                ticker: h.ticker,
+                portfolio: buckets.find((b) => b.id === h.bucketId)?.name ?? null,
+              })),
+          };
           const models = listModelPortfolios().map((m) => ({
             id: m.id,
             name: m.name,
@@ -164,7 +189,11 @@ export function registerTargetReadTool(
           const lines = models.map((m) => {
             const tags = [
               m.builtIn ? "built-in" : "yours",
-              ...m.targetOf.map((t) => `target of ${t === "plan" ? "the plan" : `"${t}"`}`),
+              ...m.targetOf.map((t) =>
+                t === "plan"
+                  ? "target of the plan"
+                  : `target of "${t}"${withoutTarget.portfolios.includes(t) ? ', ignored while it is marked "no target"' : ""}`,
+              ),
             ];
             const f = m.figures;
             const fig = f
@@ -172,8 +201,16 @@ export function registerTargetReadTool(
               : "";
             return `- ${m.name} [${m.id}] (${tags.join(", ")}): ${mixLabel(m.mix)}. ${fig}`;
           });
-          const summary = [`${models.length} templates.`, ...lines].join("\n");
-          return render({ models }, detail, summary, [
+          const markedNames = [
+            ...withoutTarget.portfolios.map((n) => `the "${n}" portfolio`),
+            ...withoutTarget.holdings.map((h) => `${h.ticker} in "${h.portfolio}"`),
+          ];
+          const summary = [
+            `${models.length} templates.`,
+            ...lines,
+            ...(markedNames.length > 0 ? [`Marked "no target": ${markedNames.join(", ")}.`] : []),
+          ].join("\n");
+          return render({ models, withoutTarget }, detail, summary, [
             "set_target to point the plan or a portfolio at a template",
             "create_target_model to make the user's own from a mix or a copy",
           ]);
@@ -185,7 +222,10 @@ export function registerTargetReadTool(
   );
 }
 
-/** create_target_model: additive, needs `macrotide:write`. */
+/** Settings edits apply a value, so a repeat leaves the same state: skip the retry check. */
+const IDEMPOTENT = true;
+
+/** create_target_model: it only adds, so it needs `macrotide:write`. */
 export function registerTargetWriteTools(server: McpServer, w: WriteContext): void {
   const write = makeWriter(w);
   server.registerTool(
@@ -236,10 +276,29 @@ export function registerTargetWriteTools(server: McpServer, w: WriteContext): vo
   );
 }
 
-/** Settings edits apply a value, so a repeat leaves the same state: skip the retry check. */
-const IDEMPOTENT = true;
+/** The non-cash holding `ref` names in `bucket`, or an error saying what is there. */
+function requireHolding(bucket: Bucket, ref: string) {
+  const all = listHoldings(bucket.id);
+  const matches = all.filter((h) => tickerKey(h.ticker) === tickerKey(ref));
+  if (matches.length === 0) {
+    const codes = all.map((h) => h.ticker).join(", ") || "none yet";
+    throw new ToolInputError(`"${bucket.name}" doesn't hold "${ref}". It holds: ${codes}.`);
+  }
+  if (matches.length > 1) {
+    throw new ToolInputError(
+      `More than one fund in "${bucket.name}" has the code "${ref}". Ask the user to set this in macrotide.`,
+    );
+  }
+  if (matches[0].quoteSource === "cash") {
+    throw new ToolInputError(
+      `${matches[0].ticker} is a cash account, which can't be marked "no target". To keep it out of the target, the user sets its Purpose to Reserved in macrotide.`,
+    );
+  }
+  return matches[0];
+}
 
-/** edit_target_model and set_target: they change what exists, so they need `macrotide:edit`. */
+/** edit_target_model, set_no_target and set_target: they change what exists, so they need
+ * `macrotide:edit`. */
 export function registerTargetEditTools(server: McpServer, w: WriteContext): void {
   const write = makeWriter(w);
 
@@ -301,6 +360,81 @@ export function registerTargetEditTools(server: McpServer, w: WriteContext): voi
   );
 
   server.registerTool(
+    "set_no_target",
+    {
+      title: "Mark as no target",
+      description:
+        'Mark a whole portfolio, or one holding in it, "no target", or clear that mark. Drift and ' +
+        "rebalancing then leave it out and measure the rest; totals, mix, fees and returns still " +
+        "count it. People may call this fixed, locked, or run by someone else. It isn't how to " +
+        "remove a target: that is set_target with null. Only on the user's word: call this when " +
+        "the user says something has no target to follow, or has one again, never to make drift " +
+        "look better. Not for cash: a cash account is set aside with its Reserved purpose in " +
+        "Macrotide. Applies immediately; the user can undo it.",
+      inputSchema: z.object({
+        portfolio: z
+          .string()
+          .trim()
+          .min(1)
+          .describe("The portfolio's name or id (read_portfolio)."),
+        holding: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("A holding's code in that portfolio. Omit to mark the whole portfolio."),
+        noTarget: z
+          .boolean()
+          .describe("true: left out of the target. false: counts toward the target again."),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    },
+    ({ portfolio, holding, noTarget }) =>
+      write(
+        "set_no_target",
+        { portfolio, holding, noTarget },
+        (step) => {
+          const bucket = requirePortfolio(portfolio);
+          const held = holding === undefined ? null : requireHolding(bucket, holding);
+          const label = held
+            ? `${held.ticker} in "${bucket.name}"`
+            : `the "${bucket.name}" portfolio`;
+          if (held && bucket.noTarget) {
+            throw new ToolInputError(
+              `The whole "${bucket.name}" portfolio is marked "no target", which covers ${held.ticker}. Clear the portfolio's mark first to mark single holdings.`,
+            );
+          }
+          if ((held ?? bucket).noTarget === noTarget) {
+            throw new ToolInputError(
+              noTarget
+                ? `${label} is marked "no target" already; nothing changed.`
+                : `${label} isn't marked "no target"; nothing changed.`,
+            );
+          }
+          if (held) setHoldingNoTarget(held.id, noTarget);
+          else updateBucket(bucket.id, { noTarget });
+          const summary = noTarget
+            ? `Marked ${label} "no target"`
+            : `Cleared the "no target" mark on ${label}`;
+          const changeId = step.log(summary, {
+            kind: "no_target",
+            bucketId: bucket.id,
+            holdingKey: held ? holdingMarkKey(held) : null,
+            label: held ? `${held.ticker} in ${bucket.name}` : bucket.name,
+            after: noTarget,
+          });
+          return ok(`${summary}.`, {
+            portfolio: bucket.name,
+            holding: held?.ticker ?? null,
+            noTarget,
+            changeId,
+          });
+        },
+        IDEMPOTENT,
+      ),
+  );
+
+  server.registerTool(
     "set_target",
     {
       title: "Set a target",
@@ -332,17 +466,12 @@ export function registerTargetEditTools(server: McpServer, w: WriteContext): voi
         (step) => {
           let scope: TargetScope = { scope: "plan" };
           let targetLabel = "your plan";
+          let ignored = false;
           if (portfolio !== undefined) {
-            const buckets = listBuckets();
-            const bucket = resolvePortfolio(buckets, portfolio);
-            if (!bucket) {
-              const names = buckets.map((b) => `"${b.name}"`).join(", ") || "none yet";
-              throw new ToolInputError(
-                `No single portfolio matches "${portfolio}". The user's portfolios are: ${names}.`,
-              );
-            }
+            const bucket = requirePortfolio(portfolio);
             scope = { scope: "portfolio", bucketId: bucket.id };
             targetLabel = `"${bucket.name}"`;
+            ignored = bucket.noTarget;
           }
           const chosen = model === null ? null : resolveModel(model);
           const before = currentTarget(scope) ?? null;
@@ -375,10 +504,16 @@ export function registerTargetEditTools(server: McpServer, w: WriteContext): voi
             beforeName,
             afterName,
           });
-          return ok(`${summary}${beforeName ? ` (was "${beforeName}")` : ""}.`, {
+          // The mark wins over any target, so say that this one has no effect yet.
+          const note =
+            ignored && after !== null
+              ? ` ${targetLabel} is marked "no target", so this target is ignored until that mark is cleared.`
+              : "";
+          return ok(`${summary}${beforeName ? ` (was "${beforeName}")` : ""}.${note}`, {
             target: scope.scope === "plan" ? "plan" : targetLabel.replace(/^"|"$/g, ""),
             model: after,
             previous: before,
+            ...(note ? { ignoredWhileNoTarget: true } : {}),
             changeId,
           });
         },

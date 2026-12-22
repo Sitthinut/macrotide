@@ -69,6 +69,8 @@ export async function saveEarmark(input: {
   });
   if (!res.ok) throw new Error("Failed to save the cash purpose");
   invalidate("/api/earmarks");
+  // The holdings carry the reserved part, and the return views leave it out.
+  invalidate(/^\/api\/(holdings|portfolios|transactions|analysis)/);
 }
 
 export interface QuoteRef {
