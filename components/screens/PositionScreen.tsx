@@ -124,7 +124,10 @@ function PositionScreenInner({
   const isMarket = holding?.quoteSource === "market";
   const { data: earmarks } = useEarmarks();
   const cashMark = (earmarks ?? []).find(
-    (e) => e.scope === "account" && (e.ticker ?? "").toUpperCase() === ticker.toUpperCase(),
+    (e) =>
+      e.scope === "account" &&
+      e.bucketId === holding?.bucketId &&
+      tickerKey(e.ticker ?? "") === tickerKey(ticker),
   );
   const cashReserved = cashMark?.role === "reserved";
   // Two entries when two funds held under one code: the value covers both, so do these.

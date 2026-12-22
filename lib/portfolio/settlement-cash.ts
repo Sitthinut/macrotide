@@ -71,6 +71,7 @@
 // `cashContributionFlows` (XIRR / summary path) and `foldSettlementCash` (chart
 // path) are views over the same pass; they cannot disagree by construction.
 
+import { cashAccountKey } from "./earmarks";
 import { compareTxns, type LedgerTxn } from "./lots";
 
 /** Days a sell's proceeds stay consumable by later buys before they count as withdrawn. */
@@ -171,8 +172,8 @@ function addDays(isoDate: string, days: number): string {
  *   is removed (not the realized gain), so walking away from a profitable sale doesn't
  *   drive net contribution negative. Falls back to proceeds when absent (an uncosted
  *   sell can't split capital from gain).
- * @param excludeCashTickers cash accounts whose EXPLICIT events are ignored entirely —
- *   a `reserved` account (#149) is set aside, so its deposits / balance changes
+ * @param excludeAccounts cash accounts (`cashAccountKey`s) whose EXPLICIT events are ignored
+ *   entirely: a `reserved` account is set aside, so its deposits / balance changes
  *   neither flow nor absorb (its lots-eligible proceeds expire normally, which reads
  *   as the withdrawal that parking into a reserved account really is).
  */
@@ -181,7 +182,7 @@ export function foldSettlementCash(
   today: string,
   windowDays: number = SETTLEMENT_WINDOW_DAYS,
   costBySellId?: ReadonlyMap<number, number>,
-  excludeCashTickers?: ReadonlySet<string>,
+  excludeAccounts?: ReadonlySet<string>,
 ): SettlementCashResult {
   // Within a single date cash is fungible, so the fold order is fixed by kind, not
   // row insertion: SELL (0) opens proceeds first so a same-day switch nets to zero;
@@ -275,7 +276,7 @@ export function foldSettlementCash(
     const magnitude = Math.abs(txn.amount);
     const excluded =
       (txn.kind === "deposit" || txn.kind === "withdraw" || txn.kind === "cash_balance") &&
-      excludeCashTickers?.has(txn.ticker);
+      excludeAccounts?.has(cashAccountKey(txn.bucketId, txn.ticker));
     if (excluded) continue;
     switch (txn.kind) {
       case "sell": {
@@ -430,12 +431,12 @@ const ANY_TODAY = "9999-12-31";
 export function cashContributionFlows(
   txns: readonly LedgerTxn[],
   /**
-   * Cash account tickers whose contributions are EXCLUDED — a `reserved` account (#149)
+   * Cash accounts (`cashAccountKey`s) whose contributions are EXCLUDED — a `reserved` account
    * is set aside, so its deposits / Set-balance changes are not portfolio contributions
    * and its rows produce no flows (nor absorb proceeds). (Its value still counts in net
    * worth, just not in the return — the terminal-side exclusion is the caller's job.)
    */
-  excludeTickers?: ReadonlySet<string>,
+  excludeAccounts?: ReadonlySet<string>,
 ): ExternalFlow[] {
   // PARTITION BY BUCKET before folding. The analytics path passes every owned
   // bucket's rows in one call; in-transit lots are a per-portfolio concept, so a
@@ -453,7 +454,7 @@ export function cashContributionFlows(
   const flows: ExternalFlow[] = [];
   for (const group of groups.values()) {
     flows.push(
-      ...foldSettlementCash(group, ANY_TODAY, SETTLEMENT_WINDOW_DAYS, undefined, excludeTickers)
+      ...foldSettlementCash(group, ANY_TODAY, SETTLEMENT_WINDOW_DAYS, undefined, excludeAccounts)
         .cashEventFlows,
     );
   }

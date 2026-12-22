@@ -4,6 +4,7 @@ import { BASE_CURRENCY, inferHoldingCurrency } from "@/lib/market/currency";
 import { buildFxConverter, fxRatesForHoldings } from "@/lib/market/fx";
 import { quoteCacheKey, tickerKey } from "@/lib/market/sources";
 import { demoHoldingSeries } from "@/lib/mock/demo-history-read";
+import { cashAccountKey } from "@/lib/portfolio/earmarks";
 import { type LedgerTxn, type PositionCheckpoint, reduceLots } from "@/lib/portfolio/lots";
 import {
   type CashPoint,
@@ -388,12 +389,11 @@ function forwardFill(byDate: ReadonlyMap<string, number>, dates: string[]): Map<
  */
 export async function getPortfolioSeries(
   range: SeriesRange = "6mo",
-  opts: { reservedTickers?: ReadonlySet<string> } = {},
+  opts: { reservedAccounts?: ReadonlySet<string> } = {},
 ): Promise<PortfolioSeriesResult> {
-  // Reserved cash account tickers (#149) — always carved out of the RETURN view
-  // (both contribution modes), never out of net worth. Upper-cased to match the
-  // ledger ticker. Empty = nothing reserved = today's behavior.
-  const reservedTickers = opts.reservedTickers;
+  // Reserved cash accounts, by `cashAccountKey` — always carved out of the RETURN view
+  // (both contribution modes), never out of net worth.
+  const reservedAccounts = opts.reservedAccounts;
   // Cross-domain read: the ledger lives in app.db, NAV series in market.db.
   // There is no SQL join — we read each side and join app-side on the soft
   // `${quoteSource}:${ticker}` cache key.
@@ -575,9 +575,11 @@ export async function getPortfolioSeries(
       );
     };
     const cashContribAt = cumulative(cashContributionFlows(ledgerTxns));
-    const reservedCashContribAt = reservedTickers
+    const reservedCashContribAt = reservedAccounts
       ? cumulative(
-          cashContributionFlows(ledgerTxns.filter((t) => reservedTickers.has(tickerKey(t.ticker)))),
+          cashContributionFlows(
+            ledgerTxns.filter((t) => reservedAccounts.has(cashAccountKey(bucketId, t.ticker))),
+          ),
         )
       : null;
 
@@ -618,7 +620,7 @@ export async function getPortfolioSeries(
           const thb = cp.units * rate;
           value += thb;
           heldCashThb += thb;
-          if (reservedTickers?.has(tickerKey(ticker))) reservedCashThb += thb;
+          if (reservedAccounts?.has(cashAccountKey(bucketId, ticker))) reservedCashThb += thb;
           continue;
         }
         const nav = key === undefined ? undefined : filled.get(key)?.get(d);

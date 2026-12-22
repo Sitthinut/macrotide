@@ -8,6 +8,7 @@ import {
   listTransactionsForBuckets,
 } from "@/lib/db/queries/transactions";
 import { tickerKey } from "@/lib/market/sources";
+import { reservedAccountKeys } from "@/lib/portfolio/earmarks";
 import type { CostBasisMethod } from "@/lib/portfolio/lots";
 import { computeTransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
 
@@ -55,18 +56,12 @@ export async function GET(req: Request) {
       ? keyByFund(all).filter((t) => tickerKey(t.ticker) === tickerKey(ticker))
       : all;
 
-    // Reserved cash accounts (#149) are excluded from the return — collect their tickers.
-    const reservedTickers = new Set(
-      listEarmarks()
-        .filter((e) => e.role === "reserved" && e.ticker)
-        .map((e) => (e.ticker as string).toUpperCase()),
-    );
-
     const asOf = new Date().toISOString().slice(0, 10);
     const analytics = await computeTransactionAnalytics(txns, {
       method,
       asOf,
-      reservedTickers,
+      // Reserved cash accounts are excluded from the return.
+      reservedAccounts: reservedAccountKeys(listEarmarks()),
       countUninvestedCash,
     });
     return NextResponse.json({ ...analytics, transactionCount: txns.length });

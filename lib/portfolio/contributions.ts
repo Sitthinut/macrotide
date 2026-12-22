@@ -44,7 +44,7 @@ const CONTRIBUTING: ReadonlySet<string> = new Set(["buy", "reinvest"]);
 /** Aggregate a ledger into the monthly contribution series + summary. */
 export function summarizeContributions(
   txns: readonly LedgerTxn[],
-  opts: { countUninvestedCash?: boolean; excludeTickers?: ReadonlySet<string> } = {},
+  opts: { countUninvestedCash?: boolean; excludeAccounts?: ReadonlySet<string> } = {},
 ): ContributionSummary {
   const byMonth = new Map<string, MonthlyContribution>();
   const contributionAmounts: number[] = [];
@@ -85,7 +85,7 @@ export function summarizeContributions(
   // average figures (those measure investment-purchase rhythm, which idle cash isn't).
   // Mode B (countUninvestedCash false) excludes cash from the contribution totals entirely.
   if (opts.countUninvestedCash ?? true) {
-    for (const f of cashContributionFlows(txns, opts.excludeTickers)) {
+    for (const f of cashContributionFlows(txns, opts.excludeAccounts)) {
       const month = f.date.slice(0, 7);
       const row = byMonth.get(month) ?? { month, invested: 0, withdrawn: 0, net: 0 };
       if (f.amount > 0) {

@@ -14,6 +14,8 @@
 // slice to THB is the caller's job, via the SAME `fx.rateOn(asOf)` used to value the
 // holding — there must be exactly one FX path, or a foreign reserve double-converts.
 
+import { tickerKey } from "@/lib/market/sources";
+
 export type EarmarkScope = "account" | "portfolio" | "goal";
 
 /** A cash position to resolve reserves against (native units = the cash amount). */
@@ -62,8 +64,28 @@ export interface ResolvedEarmark {
 // Reserved cash below this is dust (float residue).
 const EPSILON = 1e-6;
 
-const sameTicker = (a: string, b: string): boolean =>
-  a.trim().toUpperCase() === b.trim().toUpperCase();
+const sameTicker = (a: string, b: string): boolean => tickerKey(a) === tickerKey(b);
+
+/**
+ * Identity of a cash account: its portfolio and its name. Never the name alone, since
+ * two portfolios can each have a "Savings". Case-folded like every ticker match.
+ */
+export const cashAccountKey = (bucketId: string | null | undefined, ticker: string): string =>
+  `${bucketId ?? ""} ${tickerKey(ticker)}`;
+
+/**
+ * The accounts marked reserved, by {@link cashAccountKey}, for the return readers
+ * (series, analytics). They leave the whole account out of the return.
+ */
+export function reservedAccountKeys(
+  earmarks: readonly { bucketId: string; ticker?: string | null; role?: string | null }[],
+): Set<string> {
+  return new Set(
+    earmarks.flatMap((e) =>
+      e.role === "reserved" && e.ticker ? [cashAccountKey(e.bucketId, e.ticker)] : [],
+    ),
+  );
+}
 
 /**
  * Pick the most-specific earmark for a cash holding: an `account`-scope earmark on the

@@ -8,6 +8,7 @@ import { inferHoldingCurrency } from "@/lib/market/currency";
 import { buildFxConverter } from "@/lib/market/fx";
 import { parseRetiredClassTicker, quoteCacheKey, tickerKey } from "@/lib/market/sources";
 import { type ContributionSummary, summarizeContributions } from "./contributions";
+import { cashAccountKey } from "./earmarks";
 import { type EstimatedPrice, isLaterRecordedPrice, retiredFallbackPrice } from "./estimated-price";
 import {
   type BasisPoint,
@@ -80,11 +81,11 @@ export interface AnalyticsOptions {
    */
   countUninvestedCash?: boolean;
   /**
-   * Cash account tickers marked `reserved` (#149) — ALWAYS excluded from the return (their
+   * Cash accounts marked `reserved`, by `cashAccountKey` (portfolio + name) — ALWAYS excluded from the return (their
    * contributions and terminal value), regardless of the mode, while still counted in net
-   * worth (`marketValue`). The caller fetches these from the earmarks.
+   * worth (`marketValue`). The caller builds these with `reservedAccountKeys`.
    */
-  reservedTickers?: ReadonlySet<string>;
+  reservedAccounts?: ReadonlySet<string>;
 }
 
 const MIN_IRR_DAYS = 28; // annualized XIRR over < ~1 month is meaningless
@@ -133,19 +134,22 @@ export async function computeTransactionAnalytics(
   // it can't wipe a position — foldableEvents matches the holdings projection.
   const txns = foldableEvents(rows).map(toLedgerTxn);
   const countUninvestedCash = opts.countUninvestedCash ?? true;
-  const reservedTickers = opts.reservedTickers;
+  const reservedAccounts = opts.reservedAccounts;
 
   const lots = reduceLots(txns, method);
   const contributions = summarizeContributions(txns, {
     countUninvestedCash,
-    excludeTickers: reservedTickers,
+    excludeAccounts: reservedAccounts,
   });
 
   // Explicit-cash contribution flows from the SHARED definition, negated to the XIRR sign
   // (money into the portfolio = a negative, out-of-pocket flow). Reserved accounts are
   // always dropped; mode B drops the rest too.
   const cashFlows: CashFlow[] = countUninvestedCash
-    ? cashContributionFlows(txns, reservedTickers).map((f) => ({ date: f.date, amount: -f.amount }))
+    ? cashContributionFlows(txns, reservedAccounts).map((f) => ({
+        date: f.date,
+        amount: -f.amount,
+      }))
     : [];
 
   // Price still-held positions → THB, to form the terminal cash flow.
@@ -233,7 +237,7 @@ export async function computeTransactionAnalytics(
       total += thb;
       if (source === "cash") {
         cashValue += thb;
-        if (reservedTickers?.has(p.ticker)) reservedCashValue += thb;
+        if (reservedAccounts?.has(cashAccountKey(p.bucketId, p.ticker))) reservedCashValue += thb;
       }
     }
 

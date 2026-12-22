@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { cashAccountKey } from "./earmarks";
 import type { LedgerTxn } from "./lots";
 import {
   cashBalancesAsOf,
@@ -423,7 +424,7 @@ describe("cashContributionFlows (the shared cash-contribution definition)", () =
           tradeDate: "2024-01-02",
         },
       ],
-      new Set(["EMERGENCY"]), // reserved → skipped
+      new Set([cashAccountKey(null, "EMERGENCY")]), // reserved → skipped
     );
     expect(flows).toEqual([{ date: "2024-01-01", amount: 1000 }]); // only the investable account
   });
@@ -588,7 +589,13 @@ describe("Set-balance auto-absorb (#232 — a raise soaks up in-transit proceeds
       tx({ kind: "sell", units: 100, amount: 20000, tradeDate: "2024-03-01" }),
       assertBal(20000, "2024-03-05", { ticker: "EMERGENCY", id: 4 }),
     ];
-    const excluded = foldSettlementCash(txns, TODAY, undefined, undefined, new Set(["EMERGENCY"]));
+    const excluded = foldSettlementCash(
+      txns,
+      TODAY,
+      undefined,
+      undefined,
+      new Set([cashAccountKey(null, "EMERGENCY")]),
+    );
     // Parking proceeds into a set-aside account IS a withdrawal from the return's
     // perspective — the untouched lot expires and records exactly that.
     expect(excluded.absorbedByTxnId.size).toBe(0);
