@@ -19,7 +19,8 @@
 // With no cash decomposition (static placeholder data) the inputs pass through
 // unchanged, so a book with no cash is byte-identical in either mode.
 
-import type { CashDecomp, SeriesPoint } from "@/lib/static/types";
+import type { CashDecomp, Holding, SeriesPoint } from "@/lib/static/types";
+import { isFullyOut } from "./chart-scale";
 
 export type CashMode = "incl" | "funds";
 
@@ -79,6 +80,31 @@ export function returnValue(
 ): number {
   if (!decomp) return totalValue;
   return totalValue - (excludedValue(mode, decomp).at(-1)?.v ?? 0);
+}
+
+/**
+ * The cost basis of the cash a mode leaves out, in THB. A gain measured on cost must
+ * drop it whenever the value drops the cash itself, or the cash reads as a loss. The
+ * value line leaves a partly reserved account out whole, so its whole cost goes too.
+ */
+export function excludedCashCost(
+  mode: CashMode,
+  holdings: readonly Pick<Holding, "quoteSource" | "value" | "cost" | "reservedValue">[],
+  decomp: CashDecomp | undefined,
+): number {
+  if (!decomp) return 0;
+  return holdings.reduce((sum, h) => {
+    if (h.quoteSource !== "cash") return sum;
+    return mode === "funds" || (h.reservedValue ?? 0) > 0 ? sum + h.cost : sum;
+  }, 0);
+}
+
+/**
+ * True when a mode leaves nothing to measure a return on, though there is a balance:
+ * all of it is cash the mode excludes, on every date shown.
+ */
+export function onlyExcludedCash(full: readonly SeriesPoint[], view: ReturnView): boolean {
+  return full.some((p) => !isFullyOut(p.v)) && view.series.every((p) => isFullyOut(p.v));
 }
 
 /** Latest idle (non-reserved, held) cash in THB — for the pill's caption. Excludes

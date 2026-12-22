@@ -53,6 +53,8 @@ import {
   applyCashMode,
   type CashMode,
   returnValue as cashReturnValue,
+  excludedCashCost,
+  onlyExcludedCash,
   uninvestedCash,
 } from "@/lib/portfolio/cash-mode";
 import { canLogScale } from "@/lib/portfolio/chart-scale";
@@ -1244,7 +1246,16 @@ function PortfolioScreenInner({
   const hasReserved = (view.cashDecomp?.reservedCashValue.at(-1)?.v ?? 0) > 0.5;
 
   const netContributed = retNetInvested.at(-1)?.v ?? null;
-  const { pnl, pnlPct } = heroReturn(retTotalValue, netContributed, view.initialInvestment);
+  // Cost has to leave out the same cash as the value, or that cash reads as a loss.
+  const excludedCost = excludedCashCost(cashMode, view.holdings, view.cashDecomp);
+  const { pnl, pnlPct } = heroReturn(
+    retTotalValue,
+    netContributed,
+    view.initialInvestment - excludedCost,
+  );
+  // Only reserved cash (or only cash, in "Funds only"): there is no return to draw, so
+  // Value mode shows the plain balance.
+  const balanceOnly = onlyExcludedCash(view.series, retView);
 
   // Value mode plots ABSOLUTE wealth on every range (no window-start rebase): the
   // scale toggle (linear/log) must change only HOW the line is drawn, never what
@@ -1577,12 +1588,13 @@ function PortfolioScreenInner({
             />
           ) : (
             <NavChart
-              data={retSeries}
-              investedData={retNetInvested}
+              data={balanceOnly ? clipYtd(view.series) : retSeries}
+              investedData={balanceOnly ? null : retNetInvested}
+              seriesLabel={balanceOnly ? "Balance" : undefined}
               cashData={chartCash}
               valuesHidden={valuesHidden}
               scaleMode={effectiveScale}
-              benchmarkData={chartBenchmark}
+              benchmarkData={balanceOnly ? null : chartBenchmark}
               benchmarkLabel={
                 benchmark !== "none"
                   ? (BENCHMARK_TR_OPTIONS.find((b) => b.key === benchmark)?.short ?? null)
@@ -1709,6 +1721,8 @@ function PortfolioScreenInner({
                 How your money splits between <TermTip label="funds and cash" def={TERM_DEFS.mix} />{" "}
                 over time
               </>
+            ) : balanceOnly ? (
+              "Your balance over time, since cash left out of returns has no gain or loss"
             ) : (
               <>
                 Your value over time, compared with what you've{" "}
@@ -2645,6 +2659,7 @@ function PortfolioScreenInner({
         portfolioName={activePfId === "all" ? "All portfolios" : view.name}
         totalValue={retTotalValue}
         netContributed={netContributed}
+        excludedCost={excludedCost}
         cashMode={cashMode}
         onCashModeChange={setCashMode}
         showCashToggle={cashInPlay}

@@ -319,6 +319,10 @@ export function NavChart({
         rBand: [Math.min(v, inv), inv],
       };
     });
+    // Every date is a gap: there is nothing to draw and no domain to place a label on.
+    if (!Number.isFinite(yMax)) {
+      return <EmptyState height={height} title={emptyTitle} emptyHint={emptyHint} />;
+    }
     const axisTicks = pickAxisTicks(merged);
 
     // Y domain (`yMin`/`yMax`) and the value-line range (`vMin`/`vMax`) are computed
@@ -726,7 +730,8 @@ export function NavChart({
     return (
       <div style={TOOLTIP_STYLE}>
         <div style={TOOLTIP_LABEL}>{formatTooltipDate(String(props.label ?? p.d))}</div>
-        {row(seriesLabel, seriesText, seriesColor)}
+        {/* A return series is a %, which the privacy toggle leaves readable. */}
+        {row(seriesLabel, valuesHidden && !signed ? "Hidden" : seriesText, seriesColor)}
         {p.bench != null &&
           row(benchmarkLabel ?? "Benchmark", valueFormatter(p.bench), "var(--benchmark)")}
       </div>

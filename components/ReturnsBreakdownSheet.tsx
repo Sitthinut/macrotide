@@ -39,6 +39,7 @@ export function ReturnsBreakdownSheet({
   portfolioName,
   totalValue,
   netContributed,
+  excludedCost = 0,
   cashMode = "incl",
   onCashModeChange,
   showCashToggle = false,
@@ -56,6 +57,8 @@ export function ReturnsBreakdownSheet({
    * ledger-derived contribution series isn't available (static placeholder).
    */
   netContributed: number | null;
+  /** Cost basis (THB) of the cash `totalValue` leaves out, so the two compare like for like. */
+  excludedCost?: number;
   /** Contribution mode (#149): "funds" excludes uninvested cash from the IRR. */
   cashMode?: "incl" | "funds";
   /** Flip the basis from inside the sheet — the sheet's own figures recompute, so
@@ -85,6 +88,7 @@ export function ReturnsBreakdownSheet({
             bucketId={bucketId}
             totalValue={totalValue}
             netContributed={netContributed}
+            excludedCost={excludedCost}
             cashMode={cashMode}
             onCashModeChange={onCashModeChange}
             showCashToggle={showCashToggle}
@@ -100,6 +104,7 @@ function ReturnsBreakdownBody({
   bucketId,
   totalValue,
   netContributed,
+  excludedCost,
   cashMode,
   onCashModeChange,
   showCashToggle,
@@ -108,6 +113,7 @@ function ReturnsBreakdownBody({
   bucketId: string;
   totalValue: number;
   netContributed: number | null;
+  excludedCost: number;
   cashMode: "incl" | "funds";
   onCashModeChange?: (m: "incl" | "funds") => void;
   showCashToggle?: boolean;
@@ -127,7 +133,7 @@ function ReturnsBreakdownBody({
   const r = summarizeReturns({
     totalValue,
     netContributed,
-    costBasisTotal: data.costBasisTotal,
+    costBasisTotal: data.costBasisTotal - excludedCost,
     realizedTotal: data.realizedTotal,
     incomeTotal: data.incomeTotal,
     expenseTotal: data.expenseTotal,
