@@ -15,6 +15,13 @@ import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { getAppDb } from "@/lib/db/context";
 import { listBuckets, updateBucket } from "@/lib/db/queries/buckets";
+import {
+  deleteAccountEarmark,
+  type Earmark,
+  listEarmarks,
+  reinstateEarmarks,
+  restoreEarmark,
+} from "@/lib/db/queries/earmarks";
 import { type HoldingRow, listHoldings, setHoldingNoTarget } from "@/lib/db/queries/holdings";
 import {
   deleteJournalEntry,
@@ -107,7 +114,13 @@ export type UndoSpec =
       /** Holdings the edit marked "No target", by moving a marked one's rows to them. */
       marked?: { bucketId: string; holdingKey: string }[];
     }
-  | { kind: "transactions_delete"; rows: Transaction[]; holdings?: HoldingRow[] }
+  | {
+      kind: "transactions_delete";
+      rows: Transaction[];
+      holdings?: HoldingRow[];
+      /** Purposes of the cash accounts the delete left with no rows. */
+      purposes?: Earmark[];
+    }
   | { kind: "model"; model: ModelPortfolioRow }
   | { kind: "model_edit"; before: ModelPortfolioRow; after: ModelPortfolioRow }
   | {
@@ -130,6 +143,14 @@ export type UndoSpec =
       label: string;
       /** The mark this change set; before it was the opposite. */
       after: boolean;
+    }
+  | {
+      kind: "cash_purpose";
+      /** The account and its portfolio, as they were named. */
+      label: string;
+      /** The account's stored purpose before; null when it had none. */
+      before: Earmark | null;
+      after: Earmark;
     };
 
 /** Names a holding within its portfolio for undo; row ids don't survive a rebuild. */
@@ -676,10 +697,29 @@ export function describeChange(spec: UndoSpec): ChangeDetail | null {
         ],
       };
     }
+    case "cash_purpose":
+      return {
+        action: "edit",
+        items: [
+          {
+            label: spec.label,
+            fields: PURPOSE_FIELDS.map((f) => ({
+              name: f.name,
+              before: f.get(spec.before),
+              after: f.get(spec.after),
+            })).filter((f) => f.before !== f.after),
+          },
+        ],
+      };
     default:
       return null;
   }
 }
+
+const PURPOSE_FIELDS: { name: string; get: (e: Earmark | null) => string | null }[] = [
+  { name: "Role", get: (e) => (e?.role === "reserved" ? "Reserved" : "Investable") },
+  { name: "Label", get: (e) => e?.purpose || null },
+];
 
 /** A template's mix in one line, e.g. "Equity (EXAMPLE-FUND-A) 60%, Bonds 40%". */
 export function mixLabel(
@@ -719,6 +759,7 @@ const CHANGED_SINCE: Record<UndoSpec["kind"], string> = {
   model_edit: "That template was edited or removed since, so it wasn't undone.",
   target: "That target was changed since, so it wasn't undone.",
   no_target: "That portfolio or holding was changed since, so it wasn't undone.",
+  cash_purpose: "That account's purpose was changed since, so it wasn't undone.",
 };
 
 /**
@@ -900,12 +941,14 @@ function reverse(spec: UndoSpec, later: readonly UndoSpec[]): true | string {
       }
       const synced = brokerRefusal(spec.rows);
       if (synced) return synced;
-      return restoreLedger(
+      const restored = restoreLedger(
         spec.rows,
         spec.holdings ?? [],
         owned,
         CHANGED_SINCE.transactions_delete,
       );
+      if (restored === true) reinstateEarmarks(spec.purposes ?? []);
+      return restored;
     }
     case "model": {
       const current = getOwnModelRow(spec.model.id);
@@ -948,6 +991,19 @@ function reverse(spec: UndoSpec, later: readonly UndoSpec[]): true | string {
       setHoldingNoTarget(holding.id, !spec.after);
       return true;
     }
+    case "cash_purpose": {
+      const { before, after } = spec;
+      const current = listEarmarks().find((e) => e.id === after.id);
+      // Compared with its update time, which every change moves, the user's own in the app
+      // included: a purpose set away and back since is no longer this change's.
+      if (!current || !same(current, after)) return CHANGED_SINCE.cash_purpose;
+      if (later.some((s) => s.kind === "cash_purpose" && s.after.id === after.id)) {
+        return CHANGED_SINCE.cash_purpose;
+      }
+      if (before) return restoreEarmark(before) || CHANGED_SINCE.cash_purpose;
+      deleteAccountEarmark(current.bucketId, current.ticker ?? "");
+      return true;
+    }
     default:
       return "This change can't be undone.";
   }
@@ -955,10 +1011,10 @@ function reverse(spec: UndoSpec, later: readonly UndoSpec[]): true | string {
 
 class UndoRefused extends Error {}
 
-/** The tools whose changes can set a "No target" mark. */
-const SETTING_TOOLS = ["set_no_target", "edit_transactions"];
+/** The tools whose changes can set a "No target" mark or a cash account's purpose. */
+const SETTING_TOOLS = ["set_no_target", "set_cash_purpose", "edit_transactions"];
 
-/** The user's changes to that setting made after `changeId` and not undone, by any app. */
+/** The user's changes to those settings made after `changeId` and not undone, by any app. */
 function laterSettingChanges(userId: string, changeId: string): UndoSpec[] {
   // By rowid: two changes can share a millisecond, and only the oldest are ever deleted.
   return getAppDb()

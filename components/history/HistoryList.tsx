@@ -287,6 +287,7 @@ export function HistoryList({
     invalidate(/^\/api\/transactions/);
     invalidate(/^\/api\/holdings/);
     invalidate(/^\/api\/portfolios/);
+    invalidate("/api/earmarks"); // deleting an account's last row drops its purpose
   };
 
   async function save() {

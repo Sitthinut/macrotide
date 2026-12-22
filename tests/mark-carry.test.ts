@@ -1,13 +1,17 @@
 // "No target" follows the money when a ledger write moves a holding to another code or
-// portfolio. Synthetic data only.
+// portfolio, and a cash account's purpose goes with its last row. Synthetic data only.
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import { runWithDbContext } from "@/lib/db/context";
 import { createBucket } from "@/lib/db/queries/buckets";
+import { listEarmarks, setAccountEarmark } from "@/lib/db/queries/earmarks";
 import { listHoldings, setHoldingNoTarget } from "@/lib/db/queries/holdings";
 import { editHoldingViaLedger } from "@/lib/db/queries/project-holdings";
 import {
+  deleteTransaction,
+  deleteTransactionBatch,
+  deleteTransactionsByExternalAccount,
   insertTransactions,
   remapExternalAccountToBucket,
   type TransactionInsert,
@@ -179,5 +183,57 @@ describe("a broker account sent to another portfolio", () => {
       expect(marks(a)).toEqual({ [X]: true });
       expect(marks(b)).toEqual({ [X]: false });
     });
+  });
+});
+
+describe("a reserved cash account with no rows left", () => {
+  const reserve = (bucketId: string, ticker: string) =>
+    setAccountEarmark({ bucketId, ticker, role: "reserved", amount: null });
+  const reserved = () => listEarmarks().map((e) => [e.bucketId, e.ticker]);
+
+  it("loses its purpose with its last row only, and only in its own portfolio", () => {
+    book((a, b) => {
+      const rows = insertTransactions([cash(a, "Savings"), cash(a, "Savings"), cash(b, "Savings")]);
+      reserve(a, "Savings");
+      reserve(b, "Savings");
+      deleteTransaction(rows[0].id, [a, b]);
+      expect(reserved()).toHaveLength(2);
+      deleteTransaction(rows[1].id, [a, b]);
+      expect(reserved()).toEqual([[b, "Savings"]]);
+
+      insertTransactions([cash(a, "Savings")]);
+      expect(find(a, "Savings")?.reservedUnits).toBeUndefined();
+    });
+  });
+
+  it("does so when an import or a broker account is removed too", () => {
+    book((a, b) => {
+      insertTransactions([
+        cash(a, "Imported", { importBatchId: `batch-${a}` }),
+        cash(a, "Broker cash", { externalId: "example:ACC:1", externalAccount: "ACC" }),
+      ]);
+      reserve(a, "Imported");
+      reserve(a, "Broker cash");
+      deleteTransactionBatch(`batch-${a}`, [a, b]);
+      expect(reserved()).toEqual([[a, "Broker cash"]]);
+      deleteTransactionsByExternalAccount("example", "ACC", [a, b]);
+      expect(reserved()).toEqual([]);
+    });
+  });
+});
+
+describe("saving a purpose unchanged", () => {
+  it("keeps its time, so it still reads as last changed then", async () => {
+    let first: ReturnType<typeof setAccountEarmark> | undefined;
+    book((b) => {
+      const set = () =>
+        setAccountEarmark({ bucketId: b, ticker: "Savings", role: "reserved", amount: null });
+      insertTransactions([cash(b, "Savings")]);
+      first = set();
+      const until = Date.now() + 3;
+      while (Date.now() < until);
+      expect(set()).toEqual(first);
+    });
+    expect(first?.role).toBe("reserved");
   });
 });

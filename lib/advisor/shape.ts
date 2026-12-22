@@ -62,6 +62,20 @@ export interface SetAside {
   pct: number;
 }
 
+/** One cash account and what the user says it is for. */
+export interface CashAccount {
+  account: string;
+  portfolio: string;
+  /** In baht. */
+  value: number;
+  /** investable: counts toward the return and the target. reserved: set aside. */
+  role: "investable" | "reserved";
+  /** The user's words for it, e.g. "Emergency fund". */
+  label: string | null;
+  /** The part set aside, in baht, when a reserved account isn't set aside whole. */
+  reservedPart?: number;
+}
+
 /** A holding under a code more than one fund has carried: which fund it is, and
  * whether a row of it needs the operator to pick or re-pick its fund. */
 export interface SharedCodeFund {
@@ -113,6 +127,8 @@ export interface PortfolioOutput {
    * a no-target portfolio counts as no-target money only. Absent when nothing is reserved.
    */
   reservedCash?: SetAside;
+  /** Every cash account with its role and label. Absent when there is none. */
+  cashAccounts?: CashAccount[];
   /** Everything read is no-target money or reserved cash, so drift can't be scored. */
   nothingToScore?: true;
   blendedTer: number;
@@ -179,6 +195,7 @@ export function portfolioModelText(o: PortfolioOutput): string {
     `By region: ${o.byRegion.map((c) => `${c.label} ${c.pct}%`).join(", ")}.`,
     driftLine(o),
     setAsideLines(o),
+    cashAccountsLine(o.cashAccounts),
     `Blended fee ${o.blendedTer}%${o.targetTer != null ? ` (target ${o.targetTer}%)` : ""}.`,
     `Concentration: ${top ? `largest ${top.ticker} ${top.pct}%` : "n/a"}, top-3 ${o.concentration.top3Pct}%, ${o.concentration.holdingCount} holdings; ${cashText(o)}.`,
     concentrationLine(o.concentration),
@@ -239,6 +256,16 @@ function setAsideLines(o: PortfolioOutput): string | null {
     );
   }
   return lines.length > 0 ? lines.join("\n") : null;
+}
+
+/** 'Cash accounts: Savings in "Core" ฿1,000, reserved ("Emergency fund"); …' */
+function cashAccountsLine(accounts: CashAccount[] | undefined): string | null {
+  if (!accounts?.length) return null;
+  const items = accounts.map((a) => {
+    const part = a.reservedPart === undefined ? "" : ` ฿${a.reservedPart.toLocaleString()} of it`;
+    return `${a.account} in "${a.portfolio}" ฿${a.value.toLocaleString()}, ${a.role}${part}${a.label ? ` ("${a.label}")` : ""}`;
+  });
+  return `Cash accounts: ${items.join("; ")}.`;
 }
 
 /** The cash share, named for what it measures once some cash is out of it. */
@@ -345,6 +372,8 @@ export type PerformanceOutput =
       scope?: { bucketId: string; name: string } | null;
       /** Holdings in scope under a code more than one fund has carried. */
       sharedCodes?: SharedCodeFund[];
+      /** Reserved cash this return counts, in baht; absent when there was none. */
+      reservedCashIncluded?: { startValue: number; endValue: number };
       message: string;
     };
 
@@ -359,6 +388,9 @@ export function performanceModelText(o: PerformanceOutput): string {
   const head = o.scope ? `"${o.scope.name}" portfolio` : "Portfolio";
   return [
     `${head} ${num(o.periodReturnPct, { pct: true, sign: true })} over ${o.range} (${o.startDate}→${o.endDate}). Benchmarks: ${benches}.`,
+    o.reservedCashIncluded
+      ? `Reserved cash is included in this return (฿${num(o.reservedCashIncluded.startValue)} at the start, ฿${num(o.reservedCashIncluded.endValue)} at the end); the app's return and read_portfolio's leave it out.`
+      : null,
     sharedCodesLine(o.sharedCodes),
   ]
     .filter(Boolean)

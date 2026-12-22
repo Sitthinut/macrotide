@@ -16,6 +16,7 @@ import "server-only";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { type Bucket, listBuckets } from "@/lib/db/queries/buckets";
+import { listEarmarks } from "@/lib/db/queries/earmarks";
 import { FundChoiceError, statedFundEdit } from "@/lib/db/queries/fund-links";
 import { canonicalTicker, catalogQuoteSource } from "@/lib/db/queries/funds";
 import {
@@ -290,20 +291,24 @@ function patchFor(row: Transaction, edit: TxnEdit): TxnPatch {
  * What `change` does in `bucketIds` beyond the ledger rows, which undo has to reverse:
  *   - `holdings`: metadata rows (asset class, fee, names, catalog link) it makes
  *     disappear, since a rebuild drops a ticker's row once it has no position;
- *   - `marked`: holdings it marks "No target", because a marked one's rows moved to them.
+ *   - `marked`: holdings it marks "No target", because a marked one's rows moved to them;
+ *   - `purposes`: the purposes of cash accounts it leaves with no rows.
  */
 function sideEffects(bucketIds: string[], change: () => void) {
   const ids = [...new Set(bucketIds)];
   const before = holdingRowsForBuckets(ids);
+  const purposesBefore = listEarmarks();
   change();
   const after = holdingRowsForBuckets(ids);
   const kept = new Set(after.map((h) => h.id));
   const markedBefore = new Set(before.filter((h) => h.noTarget).map((h) => h.id));
+  const purposes = new Set(listEarmarks().map((e) => e.id));
   return {
     holdings: before.filter((h) => !kept.has(h.id)),
     marked: after
       .filter((h) => h.noTarget && !markedBefore.has(h.id))
       .map((h) => ({ bucketId: h.bucketId, holdingKey: holdingMarkKey(h) })),
+    purposes: purposesBefore.filter((e) => !purposes.has(e.id)),
   };
 }
 
@@ -413,7 +418,7 @@ export function registerEditTools(server: McpServer, w: WriteContext): void {
           (ledger) => ledger.filter((t) => !gone.has(t.id)),
         );
         step.deleting(rows.length);
-        const { holdings } = sideEffects(
+        const { holdings, purposes } = sideEffects(
           rows.map((r) => r.bucketId),
           () =>
             deleteTransactionsByIds(
@@ -426,7 +431,12 @@ export function registerEditTools(server: McpServer, w: WriteContext): void {
           buckets,
           rows.map((r) => r.bucketId),
         )}: ${listLabels(rows.map(txnLabel))}`;
-        const changeId = step.log(summary, { kind: "transactions_delete", rows, holdings });
+        const changeId = step.log(summary, {
+          kind: "transactions_delete",
+          rows,
+          holdings,
+          purposes,
+        });
         return ok(`${summary}.`, { count: n, changeId });
       }),
   );

@@ -11,7 +11,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { type Bucket, getBucket, listBuckets } from "../db/queries/buckets";
-import { listEarmarks } from "../db/queries/earmarks";
+import { type Earmark, listEarmarks } from "../db/queries/earmarks";
 import { codeFunds, sharedCodeFunds } from "../db/queries/fund-links";
 import {
   canonicalTicker,
@@ -48,7 +48,7 @@ import { QUOTE_SOURCES } from "../market/sources";
 import { cleanUsSecurityName } from "../market/us-security-name";
 import { adaptModelPortfolio, adaptPortfolios } from "../portfolio/adapter";
 import { deriveRowsWithNav } from "../portfolio/derive-rows";
-import { reservedAccountKeys } from "../portfolio/earmarks";
+import { cashAccountKey, reservedAccountKeys } from "../portfolio/earmarks";
 import { assessConcentration, computeHealth, summarizeHealth } from "../portfolio/health";
 import { computeLookThrough } from "../portfolio/look-through";
 import { isMixComplete, mixTotal } from "../portfolio/model-figures";
@@ -60,6 +60,7 @@ import { computeTransactionAnalytics } from "../portfolio/transaction-analytics"
 import type { Holding as AdapterHolding, ModelPortfolio, Portfolio } from "../static/types";
 import {
   type BucketSummary,
+  type CashAccount,
   type CheaperOutput,
   CLASS_ACCESS_NOTE,
   type FundsOutput,
@@ -195,12 +196,39 @@ function noTargetItems(portfolios: Portfolio[]): string[] {
   ];
 }
 
+/** Every cash account in `portfolios`, with its role and label. */
+function cashAccounts(portfolios: Portfolio[], earmarks: Earmark[]): CashAccount[] {
+  const marks = new Map(
+    earmarks.flatMap((e) =>
+      e.scope === "account" && e.ticker ? [[cashAccountKey(e.bucketId, e.ticker), e] as const] : [],
+    ),
+  );
+  return portfolios.flatMap((p) =>
+    p.holdings
+      .filter((h) => h.quoteSource === "cash")
+      .map((h) => {
+        const mark = marks.get(cashAccountKey(p.id, h.ticker));
+        const reserved = mark?.role === "reserved";
+        const part = h.reservedValue ?? 0;
+        return {
+          account: h.ticker,
+          portfolio: p.name,
+          value: round(h.value),
+          role: reserved ? ("reserved" as const) : ("investable" as const),
+          label: mark?.purpose || null,
+          ...(reserved && h.value - part > 0.005 ? { reservedPart: round(part) } : {}),
+        };
+      }),
+  );
+}
+
 interface ReadoutArgs {
   holdings: AdapterHolding[];
   /** What is marked "No target" in this scope, for the readout's `withoutTarget.items`. */
   noTargetItems?: string[];
   /** Reserved cash accounts, out of the return (`reservedAccountKeys`). */
   reservedAccounts?: ReadonlySet<string>;
+  cashAccounts?: CashAccount[];
   target: ModelPortfolio | null;
   txns: Transaction[];
   asOf: string;
@@ -313,6 +341,7 @@ async function buildReadout(
       ? { withoutTarget: { ...withoutTarget, items: args.noTargetItems ?? [] } }
       : {}),
     ...(reservedCash ? { reservedCash } : {}),
+    ...(args.cashAccounts?.length ? { cashAccounts: args.cashAccounts } : {}),
     ...(health.scope.nothingCounts ? { nothingToScore: true as const } : {}),
     blendedTer: round(health.blendedTer, 3),
     targetTer: health.targetTer,
@@ -423,7 +452,8 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       "Two kinds of money sit outside the target, reported as separate figures: " +
       '`withoutTarget` (a portfolio or holding the user marked "No target": they keep ' +
       "it as it is) and `reservedCash` (cash set aside for a purpose). Drift is measured " +
-      "on the rest, and `cashPct` leaves reserved cash out. Never suggest buying or " +
+      "on the rest, and `cashPct` leaves reserved cash out. `cashAccounts` lists each " +
+      "cash account's role (investable or reserved) and label. Never suggest buying or " +
       "selling what is marked No target, or investing reserved cash.\n" +
       "The user keeps SEPARATE portfolios (e.g. 'Tax', 'Retirement'). By default " +
       "this returns the WHOLE-BOOK aggregate PLUS a per-portfolio breakdown " +
@@ -478,7 +508,8 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       const asOf = new Date().toISOString().slice(0, 10);
       const bucketIds = buckets.map((b) => b.id);
       const allTxns = bucketIds.length > 0 ? listTransactionsForBuckets(bucketIds) : [];
-      const reservedAccounts = reservedAccountKeys(listEarmarks());
+      const earmarks = listEarmarks();
+      const reservedAccounts = reservedAccountKeys(earmarks);
 
       // ── Single-portfolio scope ──────────────────────────────────────────
       if (portfolio) {
@@ -503,6 +534,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         const readout = await buildReadout({
           holdings: scopedHoldings,
           noTargetItems: scoped ? noTargetItems([scoped]) : [],
+          cashAccounts: scoped ? cashAccounts([scoped], earmarks) : [],
           reservedAccounts,
           target: bucketTarget(bucket),
           txns: scopedTxns,
@@ -527,6 +559,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       const readout = await buildReadout({
         holdings: allHoldings,
         noTargetItems: noTargetItems(portfolios),
+        cashAccounts: cashAccounts(portfolios, earmarks),
         reservedAccounts,
         target,
         txns: allTxns,
@@ -565,7 +598,10 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       "Defaults to the WHOLE book. To check ONE portfolio's return (e.g. 'is my " +
       "Tax portfolio lagging?'), pass `portfolio` with its name or id — the " +
       "period return is then scoped to just that portfolio, still compared to " +
-      "the same indices.",
+      "the same indices.\n" +
+      "This return is the change in total value, so it still counts cash the user reserved; " +
+      "the app's own return and read_portfolio's leave reserved cash out. When " +
+      "`reservedCashIncluded` is there, say so and don't compare the two as one figure.",
     inputSchema: z.object({
       range: z.enum(PERF_RANGES).optional().describe("Look-back window; default 6mo."),
       portfolio: z
@@ -585,11 +621,15 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
     }),
     execute: async ({ range, portfolio }) => {
       const r = range ?? "6mo";
-      const { aggregate, perBucket, asOf } = await getPortfolioSeries(r);
+      const { aggregate, perBucket, asOf, cashDecomp, cashDecompByBucket } =
+        await getPortfolioSeries(r, {
+          reservedAccounts: reservedAccountKeys(listEarmarks()),
+        });
 
       // Resolve scope: a named portfolio uses its own per-bucket series; absent,
       // the whole-book aggregate.
       let series = aggregate;
+      let decomp: typeof cashDecomp | undefined = cashDecomp;
       let scope: { bucketId: string; name: string } | null = null;
       if (portfolio) {
         const bucket = resolveBucket(listBuckets(), portfolio);
@@ -602,6 +642,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
           };
         }
         series = perBucket[bucket.id] ?? [];
+        decomp = cashDecompByBucket[bucket.id];
         scope = { bucketId: bucket.id, name: bucket.name };
       }
 
@@ -638,6 +679,17 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         }),
       );
 
+      // Reserved cash stays in this figure. The app's return drops it from both the value
+      // and the contributions; dropping it here, where contributions aren't netted, would
+      // read moving money into a reserved account as a loss.
+      const reserved = decomp?.reservedCashValue ?? [];
+      const reservedCashIncluded = reserved.some((p) => p.value > 0)
+        ? {
+            startValue: round(reserved[0].value),
+            endValue: round(reserved[reserved.length - 1].value),
+          }
+        : null;
+
       const fmt = (n: number | null) => (n == null ? "n/a" : `${n >= 0 ? "+" : ""}${n}%`);
       const sharedCodes = sharedCodeFunds(
         listHoldings().filter((h) => !scope || h.bucketId === scope.bucketId),
@@ -655,6 +707,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         asOf,
         benchmarks,
         scope,
+        ...(reservedCashIncluded ? { reservedCashIncluded } : {}),
         message:
           `${scope ? `"${scope.name}" portfolio` : "Portfolio"} ${fmt(periodReturnPct)} over ${r} ` +
           `(${first.date}→${last.date}). ` +

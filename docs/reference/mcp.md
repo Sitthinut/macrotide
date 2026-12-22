@@ -133,8 +133,8 @@ All tools run on the caller's data only. The read tools are marked
 
 | Tool | Returns |
 |---|---|
-| `read_portfolio` | Whole-book readout (value, allocation, drift from target, blended fee, concentration, cash drag, realized gains, income, money-weighted return) plus a per-portfolio breakdown; `portfolio` focuses one, `ticker` adds one fund's figures. The whole-book `trackingGapPp` is against the plan's target, each portfolio's against its own; `null` means no target is set, or everything there is no-target money or reserved cash (`nothingToScore`). `withoutTarget` (value, share and what is marked) and `reservedCash` are two separate figures, each absent when there is none: drift is measured without both, and `cashPct` is investable cash over everything not reserved |
-| `read_performance` | Value at the start and end of a `range`, total return, and the same-period SET and S&P 500 returns |
+| `read_portfolio` | Whole-book readout (value, allocation, drift from target, blended fee, concentration, cash drag, realized gains, income, money-weighted return) plus a per-portfolio breakdown; `portfolio` focuses one, `ticker` adds one fund's figures. The whole-book `trackingGapPp` is against the plan's target, each portfolio's against its own; `null` means no target is set, or everything there is no-target money or reserved cash (`nothingToScore`). `withoutTarget` (value, share and what is marked) and `reservedCash` are two separate figures, each absent when there is none: drift is measured without both, and `cashPct` is investable cash over everything not reserved. `cashAccounts` lists each cash account with its value, `role` (`investable` or `reserved`) and `label` |
+| `read_performance` | Value at the start and end of a `range`, total return, and the same-period SET and S&P 500 returns. The return is the change in total value, so unlike the app's own and `read_portfolio`'s it counts reserved cash; when there is any, the text says so and `reservedCashIncluded` gives its value at the start and end |
 | `read_plan` | The written plan (markdown) and its parsed sections |
 | `read_journal` | Journal entries with their ids, newest first (pinned lead), filtered by `kind`, `tag`, `since`; paged |
 | `read_transactions` | Ledger events with their ids, newest first, filtered by `portfolio`, `ticker`, `kind`, `since`, `until`; paged (50 a page, up to 200); marks broker-synced rows |
@@ -200,9 +200,10 @@ generic "nothing was saved" message and is logged server-side.
 ### Edit and delete tools
 
 Listed only for a connection granted both `macrotide:write` and `macrotide:edit`
-([`lib/mcp/edit-tools.ts`](../../lib/mcp/edit-tools.ts)). `set_no_target` is
-here because it changes the user's drift and can clear a setting the user made; an
-add-only connection neither sees it nor is told of it. The edit and delete tools act on any of the
+([`lib/mcp/edit-tools.ts`](../../lib/mcp/edit-tools.ts)). `set_no_target` and
+`set_cash_purpose` are here because they change the user's drift and return and can
+clear a setting the user made; an add-only connection neither sees them nor is told
+of them. The edit and delete tools act on any of the
 caller's own rows, including ones the user entered by hand, and never on another
 user's: rows are looked up through the user-scoped queries, and an id that isn't
 the caller's is reported as not found.
@@ -217,7 +218,8 @@ the caller's is reported as not found.
 | `remove_from_plan` | Removes one line, or a whole section of at most 10 lines |
 | `edit_target_model` | Changes one of the caller's templates (name, tagline, mix); a curated template is refused, so copy it with `create_target_model` first |
 | `set_target` | Sets a template as the plan's target, or with `portfolio` that portfolio's own; `null` clears it (a portfolio then follows the plan) |
-| `set_no_target` | Marks a portfolio, or one `holding` in it, "No target", or clears the mark (`noTarget: false`). For use only when the user says so. Refuses a cash account, which is set aside with its Reserved purpose in the app |
+| `set_no_target` | Marks a portfolio, or one `holding` in it, "No target", or clears the mark (`noTarget: false`). For use only when the user says so. Refuses a cash account, which `set_cash_purpose` sets aside |
+| `set_cash_purpose` | Sets a cash account's [Purpose](../explanation/cash.md#purpose-role--label): `role` (`investable` or `reserved`) and an optional `label` (omitted keeps the current one, `null` clears it). For use only when the user says so. Takes no amount: to reserve part of an account, record the split first as two `cash_balance` rows on one date, then reserve the new account. A partial amount stored through the API is kept. Refuses a holding that isn't cash, an unknown account, a call that changes nothing, and a name in more than one portfolio when no `portfolio` is given ([`lib/mcp/cash-tools.ts`](../../lib/mcp/cash-tools.ts)) |
 
 - **No bulk deletes.** Every delete names its rows; there is no delete-all and no
   delete by filter. A call over its row cap is refused whole.
@@ -288,14 +290,17 @@ broker connection now syncs, undo answers 409 `changed_since` with the reason
 and changes nothing; plan changes therefore undo newest first. A template the
 app created can't be undone while it is a plan's or portfolio's target (set
 another target first), and a target change can't be undone once the target has
-changed again or the earlier template is gone. A "No target" mark undoes
-only while no later change to the same item stands, from any app, so these undo newest
-first too. A mark keeps no time: one the user cleared and then set again in the app
-can't be told from the first, so undoing the first clears it.
+changed again or the earlier template is gone. A "No target" mark or a cash
+purpose undoes only while no later change to the same item stands, from any app, so
+these undo newest first too. A purpose also refuses once the user has changed it in the
+app, even back to the same value. A mark keeps no such time: one the user cleared and
+then set again in the app can't be told from the first, so undoing the first clears it.
 A holding's
 details come back only where the fund had no row left; if the user added the
 fund again and set its details since, theirs stay. Undoing an edit that moved a
-marked holding's rows to another also takes the mark back off the other.
+marked holding's rows to another also takes the mark back off the other, and undoing a
+delete that emptied a cash account restores its purpose, unless a new account of that
+name has been given one.
 
 ### Result conventions
 

@@ -66,7 +66,9 @@ ticker whose `quote_source` is `cash`. The **ticker is the account's identity**;
 there's no separate id, so a rename cascades through the ledger (and its Purpose)
 in one write, the same way `editHoldingViaLedger` re-tickers every row. Moving a
 balance between accounts is two Set balances (old → ฿0, new → amount); net worth
-nets on the date, no "transfer" row (facts-only).
+nets on the date, no "transfer" row (facts-only). One limit: with a fund sale still in
+transit, the new account's raise absorbs those proceeds (the seam below), so the move
+reads as that much money out. A withdraw and a deposit don't absorb.
 
 ### Valuation: 1.0 × FX
 
@@ -175,7 +177,10 @@ balance for "All"), and a shortfall is surfaced rather than silently capped.
 
 The app's forms reserve a whole account. The API also takes a partial `amount`:
 the target, the cash check and the allocation use the effective reserve, while the
-return leaves the whole account out.
+return leaves the whole account out. A connected app sets the role and label with
+`set_cash_purpose` ([MCP](../reference/mcp.md#edit-and-delete-tools)), if it was allowed to
+edit, for a whole account: to reserve part of one, it
+records the split as two balances, then reserves the new account.
 
 Cash never needs the "No target" setting that funds and portfolios have
 ([portfolio health](./portfolio-health.md#money-outside-the-target)): it uses its
@@ -187,7 +192,9 @@ The designation lives in an `earmarks` table keyed on **`(bucketId, ticker)`** �
 deliberately *not* on `holding.id`. Holdings is a derived projection: its rows are
 dropped and recreated on every rebuild and the `id` is reassigned, so an `id` FK
 would dangle or silently re-point. Keying on the ticker (the account's real
-identity) is why a rename has to cascade the earmark, and it's why the same table
+identity) is why a rename has to cascade the earmark, why deleting an account's last row
+(in History, by a connected app, or with its import) deletes its earmark, so a later
+account of that name doesn't start reserved, and it's why the same table
 is **scope-aware** (`scope: account | portfolio | goal`): the account scope ships
 now; a portfolio default and a goal link are schema-ready future scopes, resolved
 most-specific-wins by one pure resolver returning `{requested, effective}`.
@@ -261,7 +268,8 @@ one account, and reserving *funds* (not just cash).
   `lib/portfolio/settlement-cash.ts`.
 - The earmark resolver (`{requested, effective}`, scope precedence):
   `lib/portfolio/earmarks.ts`; the designation store + route:
-  `lib/db/queries/earmarks.ts`, `app/api/earmarks/route.ts`.
+  `lib/db/queries/earmarks.ts`, `app/api/earmarks/route.ts`, and for connected apps
+  `lib/mcp/cash-tools.ts`.
 - What counts toward the target, shared by every drift, cash-check and Advisor
   surface: `lib/portfolio/target-scope.ts`.
 - The return-basis parameter on the analytics path:

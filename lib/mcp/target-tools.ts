@@ -114,7 +114,7 @@ function figuresData(m: ModelPortfolio | undefined) {
 }
 
 /** The portfolio `ref` names, or an error listing the user's portfolios. */
-function requirePortfolio(ref: string): Bucket {
+export function requirePortfolio(ref: string): Bucket {
   const buckets = listBuckets();
   const bucket = resolvePortfolio(buckets, ref);
   if (bucket) return bucket;
@@ -291,7 +291,7 @@ function requireHolding(bucket: Bucket, ref: string) {
   }
   if (matches[0].quoteSource === "cash") {
     throw new ToolInputError(
-      `${matches[0].ticker} is a cash account, which can't be marked "no target". To keep it out of the target, the user sets its Purpose to Reserved in macrotide.`,
+      `${matches[0].ticker} is a cash account, which can't be marked "no target". When the user wants it kept out of the target, set its role to reserved with set_cash_purpose.`,
     );
   }
   return matches[0];
@@ -369,8 +369,8 @@ export function registerTargetEditTools(server: McpServer, w: WriteContext): voi
         "count it. People may call this fixed, locked, or run by someone else. It isn't how to " +
         "remove a target: that is set_target with null. Only on the user's word: call this when " +
         "the user says something has no target to follow, or has one again, never to make drift " +
-        "look better. Not for cash: a cash account is set aside with its Reserved purpose in " +
-        "Macrotide. Applies immediately; the user can undo it.",
+        "look better. Not for cash: a cash account is set aside with set_cash_purpose. Applies " +
+        "immediately; the user can undo it.",
       inputSchema: z.object({
         portfolio: z
           .string()

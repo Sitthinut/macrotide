@@ -457,7 +457,7 @@ describe("set_no_target", () => {
     }
   });
 
-  it("refuses a cash account and names the Reserved purpose", async () => {
+  it("refuses a cash account and names the tool for it", async () => {
     hold("EXAMPLE-SAVINGS", "cash");
     const res = await call(alice, "set_no_target", {
       portfolio: "Alice-Portfolio",
@@ -465,7 +465,7 @@ describe("set_no_target", () => {
       noTarget: true,
     });
     expect(isError(res)).toBe(true);
-    expect(text(res)).toContain("Reserved");
+    expect(text(res)).toContain("set_cash_purpose");
     expect(marks().holdings).toEqual([]);
   });
 

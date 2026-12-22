@@ -25,6 +25,7 @@ import { listTransactionsForBuckets } from "@/lib/db/queries/transactions";
 import { tickerKey } from "@/lib/market/sources";
 import { parsePlan } from "@/lib/portfolio/plan-parser";
 import { LEDGER_KINDS } from "@/lib/portfolio/txn-import";
+import { registerCashTools } from "./cash-tools";
 import { registerEditTools } from "./edit-tools";
 import { MCP_LIMITS } from "./limits";
 import { accessOf } from "./scopes";
@@ -75,13 +76,13 @@ const WRITE_NOTE = [
 
 const EDIT_NOTE = [
   "It can also edit and delete existing data by id: edit_transactions and delete_transactions (ids from read_transactions), edit_journal_entry and delete_journal_entries (ids from read_journal), edit_plan and remove_from_plan (text as read_plan shows it), and set targets: edit_target_model and set_target (ids from read_target_models).",
-  'It can also change what counts toward the target, only when the user says so: mark a portfolio or holding "no target", or clear that (set_no_target).',
+  'It can also change what counts toward the target and the return, only when the user says so: mark a portfolio or holding "no target", or clear that (set_no_target), and set whether a cash account is investable or reserved (set_cash_purpose).',
   `Edit or delete only what the user asked to change. Deletes name specific rows, at most ${MCP_LIMITS.maxDeleteRowsPerCall} per call; there is no delete-all.`,
   `Each app may make ${MCP_LIMITS.changesPerHour} changes an hour and ${MCP_LIMITS.changesPerDay} a day, and delete ${MCP_LIMITS.deletedRowsPerDay} rows and edit ${MCP_LIMITS.editedRowsPerDay} rows a day; a refusal says when the limit frees up.`,
 ].join("\n");
 
 const ADD_ONLY_NOTE =
-  "It can't edit or delete existing data, or change what counts toward the target; if the user asks for that, tell them to reconnect this app with editing allowed, or to make the change in macrotide.";
+  "It can't edit or delete existing data, or change what counts toward the target or the return; if the user asks for that, tell them to reconnect this app with editing allowed, or to make the change in macrotide.";
 
 const detailSchema = z
   .enum(["summary", "full"])
@@ -453,6 +454,7 @@ export function buildMcpServer(principal: McpPrincipal, ctx: DbContext): McpServ
   if (access === "edit") {
     registerEditTools(server, writeCtx);
     registerTargetEditTools(server, writeCtx);
+    registerCashTools(server, writeCtx);
   }
 
   return server;

@@ -1,6 +1,7 @@
 import "server-only";
 import { and, eq, sql } from "drizzle-orm";
 import { tickerKey } from "@/lib/market/sources";
+import { cashAccountKey } from "@/lib/portfolio/earmarks";
 import { getDb } from "../context";
 import { earmarks } from "../schema";
 import { canonicalTicker } from "./funds";
@@ -47,7 +48,7 @@ export function setAccountEarmark(input: SetEarmarkInput): Earmark {
   // the stored ticker as the conflict target; a brand-new account takes the
   // official/typed case.
   const existing = db
-    .select({ ticker: earmarks.ticker })
+    .select()
     .from(earmarks)
     .where(
       and(
@@ -59,6 +60,17 @@ export function setAccountEarmark(input: SetEarmarkInput): Earmark {
     )
     .get();
   const ticker = existing?.ticker ?? canonicalTicker(input.ticker);
+  // Saving it unchanged (the account form sends it with every edit) leaves the row alone,
+  // so its time says when the purpose last changed.
+  if (
+    existing &&
+    existing.role === (input.role ?? "reserved") &&
+    existing.amount === input.amount &&
+    existing.currency === (input.currency ?? null) &&
+    existing.purpose === (input.purpose ?? null)
+  ) {
+    return existing;
+  }
   return db
     .insert(earmarks)
     .values({
@@ -85,6 +97,36 @@ export function setAccountEarmark(input: SetEarmarkInput): Earmark {
     })
     .returning()
     .get();
+}
+
+/** Put an earmark back exactly as `row` has it; false when it no longer exists. */
+export function restoreEarmark(row: Earmark): boolean {
+  const { id, userId: _, ...fields } = row;
+  return (
+    getDb()
+      .update(earmarks)
+      .set(fields)
+      .where(and(eq(earmarks.id, id), ownedBy(earmarks.userId)))
+      .run().changes > 0
+  );
+}
+
+/** Put deleted purposes back as they were, once their accounts exist again. An account
+ * given a purpose since keeps that one. */
+export function reinstateEarmarks(rows: readonly Earmark[]): void {
+  const taken = new Set(
+    listEarmarks().flatMap((e) =>
+      e.scope === "account" && e.ticker ? [cashAccountKey(e.bucketId, e.ticker)] : [],
+    ),
+  );
+  for (const row of rows) {
+    if (row.ticker && taken.has(cashAccountKey(row.bucketId, row.ticker))) continue;
+    // Ids are AUTOINCREMENT and never reused, so the row's own is free.
+    getDb()
+      .insert(earmarks)
+      .values({ ...row, userId: ownerId() })
+      .run();
+  }
 }
 
 /** Remove the `account`-scope earmark for a cash account (the whole balance is investable again). */

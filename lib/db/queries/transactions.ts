@@ -1,8 +1,10 @@
 import "server-only";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, type SQL } from "drizzle-orm";
 import { tickerKey } from "@/lib/market/sources";
+import { cashAccountKey } from "@/lib/portfolio/earmarks";
 import { getDb } from "../context";
 import { buckets, transactions } from "../schema";
+import { deleteAccountEarmark } from "./earmarks";
 import {
   brokerAccountRows,
   carryNoTarget,
@@ -116,6 +118,54 @@ export function insertTransactionsDeduped(rows: TransactionInsert[]): {
   return { inserted, skipped };
 }
 
+/**
+ * A cash account whose last rows were just deleted takes its purpose with it, as deleting
+ * the account does; left behind, it would mark a later account of the same name.
+ */
+function dropPurposesOfGoneAccounts(
+  deleted: readonly Pick<Transaction, "bucketId" | "ticker" | "quoteSource">[],
+): void {
+  const accounts = new Map(
+    deleted
+      .filter((r) => r.quoteSource === "cash")
+      .map((r) => [cashAccountKey(r.bucketId, r.ticker), r]),
+  );
+  if (accounts.size === 0) return;
+  const left = new Set(
+    getDb()
+      .selectDistinct({ bucketId: transactions.bucketId, ticker: transactions.ticker })
+      .from(transactions)
+      .where(
+        inArray(transactions.bucketId, [...new Set([...accounts.values()].map((r) => r.bucketId))]),
+      )
+      .all()
+      .map((r) => cashAccountKey(r.bucketId, r.ticker)),
+  );
+  for (const [key, r] of accounts) {
+    if (!left.has(key)) deleteAccountEarmark(r.bucketId, r.ticker);
+  }
+}
+
+/** Delete the caller-owned rows `where` selects, rebuild their portfolios, and drop the
+ * purpose of any cash account that leaves empty. Returns how many went. */
+function deleteRows(where: SQL | undefined): number {
+  const deleted = getDb().transaction((tx) => {
+    const rows = tx
+      .delete(transactions)
+      .where(where)
+      .returning({
+        bucketId: transactions.bucketId,
+        ticker: transactions.ticker,
+        quoteSource: transactions.quoteSource,
+      })
+      .all();
+    rebuildHoldingsForBuckets(rows.map((r) => r.bucketId));
+    dropPurposesOfGoneAccounts(rows);
+    return rows;
+  });
+  return deleted.length;
+}
+
 type TransactionPatch = Partial<Omit<TransactionInsert, "id" | "bucketId" | "createdAt">>;
 
 /**
@@ -181,19 +231,7 @@ export function updateTransaction(
  */
 export function deleteTransaction(id: number, ownedBucketIds: string[]): number {
   if (ownedBucketIds.length === 0) return 0;
-  const db = getDb();
-  // Capture the bucket before deleting so we can rebuild its projection after.
-  const row = db
-    .select({ bucketId: transactions.bucketId })
-    .from(transactions)
-    .where(and(eq(transactions.id, id), inArray(transactions.bucketId, ownedBucketIds)))
-    .get();
-  const res = db
-    .delete(transactions)
-    .where(and(eq(transactions.id, id), inArray(transactions.bucketId, ownedBucketIds)))
-    .run();
-  if (row) rebuildHoldingsForBucket(row.bucketId);
-  return res.changes;
+  return deleteRows(and(eq(transactions.id, id), inArray(transactions.bucketId, ownedBucketIds)));
 }
 
 /**
@@ -245,55 +283,20 @@ export function deleteTransactionsByExternalAccount(
   ownedBucketIds: string[],
 ): number {
   if (ownedBucketIds.length === 0) return 0;
-  const db = getDb();
-  const olds = db
-    .selectDistinct({ bucketId: transactions.bucketId })
-    .from(transactions)
-    .where(
-      and(
-        brokerAccountRows(source, externalAccount),
-        inArray(transactions.bucketId, ownedBucketIds),
-      ),
-    )
-    .all();
-  const res = db
-    .delete(transactions)
-    .where(
-      and(
-        brokerAccountRows(source, externalAccount),
-        inArray(transactions.bucketId, ownedBucketIds),
-      ),
-    )
-    .run();
-  rebuildHoldingsForBuckets(olds.map((o) => o.bucketId));
-  return res.changes;
+  return deleteRows(
+    and(brokerAccountRows(source, externalAccount), inArray(transactions.bucketId, ownedBucketIds)),
+  );
 }
 
 /** Delete a whole import batch (undo), gated by the caller-owned bucket set. */
 export function deleteTransactionBatch(importBatchId: string, ownedBucketIds: string[]): number {
   if (ownedBucketIds.length === 0) return 0;
-  const db = getDb();
-  const affected = db
-    .selectDistinct({ bucketId: transactions.bucketId })
-    .from(transactions)
-    .where(
-      and(
-        eq(transactions.importBatchId, importBatchId),
-        inArray(transactions.bucketId, ownedBucketIds),
-      ),
-    )
-    .all();
-  const res = db
-    .delete(transactions)
-    .where(
-      and(
-        eq(transactions.importBatchId, importBatchId),
-        inArray(transactions.bucketId, ownedBucketIds),
-      ),
-    )
-    .run();
-  rebuildHoldingsForBuckets(affected.map((r) => r.bucketId));
-  return res.changes;
+  return deleteRows(
+    and(
+      eq(transactions.importBatchId, importBatchId),
+      inArray(transactions.bucketId, ownedBucketIds),
+    ),
+  );
 }
 
 /** The rows with these ids that sit in caller-owned buckets. */
@@ -347,16 +350,9 @@ export function updateTransactions(
 /** Delete these rows (gated by the caller-owned bucket set) and rebuild once. */
 export function deleteTransactionsByIds(ids: number[], ownedBucketIds: string[]): number {
   if (ids.length === 0 || ownedBucketIds.length === 0) return 0;
-  const db = getDb();
-  const where = and(inArray(transactions.id, ids), inArray(transactions.bucketId, ownedBucketIds));
-  const affected = db
-    .selectDistinct({ bucketId: transactions.bucketId })
-    .from(transactions)
-    .where(where)
-    .all();
-  const res = db.delete(transactions).where(where).run();
-  rebuildHoldingsForBuckets(affected.map((r) => r.bucketId));
-  return res.changes;
+  return deleteRows(
+    and(inArray(transactions.id, ids), inArray(transactions.bucketId, ownedBucketIds)),
+  );
 }
 
 /**

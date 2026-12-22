@@ -39,6 +39,7 @@ const EDIT_TOOLS = [
   "edit_target_model",
   "set_target",
   "set_no_target",
+  "set_cash_purpose",
 ];
 const ADD_TOOLS = [
   "add_journal_entry",
@@ -200,29 +201,29 @@ describe("who gets the edit tools", () => {
   });
 
   // What an app is told must match what it was granted: consent to add never covered
-  // a setting that changes drift.
-  it("only an edit connection is told of set_no_target", async () => {
+  // the settings that change drift and the return.
+  it("only an edit connection is told of set_no_target and set_cash_purpose", async () => {
     const told = async (scope: string) => {
       const client = await connect(await accessToken(alice, scope));
       const all = JSON.stringify([client.getInstructions(), (await client.listTools()).tools]);
       await client.close();
-      return all.includes("set_no_target");
+      return ["set_no_target", "set_cash_purpose"].filter((t) => all.includes(t));
     };
-    expect(await told(`offline_access ${MCP_READ_SCOPE}`)).toBe(false);
-    expect(await told(READ_WRITE)).toBe(false);
-    expect(await told(READ_EDIT)).toBe(true);
+    expect(await told(`offline_access ${MCP_READ_SCOPE}`)).toEqual([]);
+    expect(await told(READ_WRITE)).toEqual([]);
+    expect(await told(READ_EDIT)).toEqual(["set_no_target", "set_cash_purpose"]);
   });
 
-  it("an add-only connection can't call it", async () => {
+  it("an add-only connection can't call them", async () => {
     seedRows(alice, [{ quoteSource: "market" }]);
     const client = await connect(await accessToken(alice, READ_WRITE));
-    const refused = await client
-      .callTool({
-        name: "set_no_target",
-        arguments: { portfolio: "Alice-Portfolio", noTarget: true },
-      })
-      .then(isError, () => true);
-    expect(refused).toBe(true);
+    for (const call of [
+      { name: "set_no_target", arguments: { portfolio: "Alice-Portfolio", noTarget: true } },
+      { name: "set_cash_purpose", arguments: { account: "Savings", role: "reserved" } },
+    ]) {
+      const refused = await client.callTool(call).then(isError, () => true);
+      expect(refused, call.name).toBe(true);
+    }
     await client.close();
     expect(asUser(alice, () => listChanges(alice).changes)).toEqual([]);
   });
