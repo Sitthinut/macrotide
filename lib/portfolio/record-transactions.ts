@@ -307,6 +307,16 @@ export function recordTransactions(
       cash && !isCashAnchorKind(kind) && cashBaht != null && !(Math.abs(t.amount ?? 0) > 0)
         ? cashBaht
         : t.amount;
+    // The other way round for a baht deposit or withdrawal that gave only its amount:
+    // that amount is the account's own money, and the balance is folded from units.
+    const units =
+      cash &&
+      !isCashAnchorKind(kind) &&
+      t.tradeCurrency === "THB" &&
+      !((t.units ?? 0) > 0) &&
+      t.amount > 0
+        ? t.amount
+        : (t.units ?? null);
     return {
       bucketId,
       ticker,
@@ -316,7 +326,7 @@ export function recordTransactions(
       tradeDate: t.tradeDate,
       // A read unit count is a fact; a value-only Balance / amount-only trade leaves
       // it NULL for the fold to derive.
-      units: t.units ?? null,
+      units,
       // The stated current value — the fact for a value-only Balance; NULL otherwise.
       value: anchor ? value : null,
       // "No money moved" override — only on a Set balance (cash_balance).
