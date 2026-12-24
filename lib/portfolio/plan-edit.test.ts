@@ -48,6 +48,25 @@ describe("applyPlanEdit", () => {
   });
 });
 
+describe("text a user or app supplies", () => {
+  it("is stored exactly as written, dollar signs included", () => {
+    const add = "- Keep $& and $` and $' and $1 and $$ as typed";
+    const out = applyPlanEdit("## Risk\n- Rule\n\n## Target\n- 70/30\n", {
+      section: "Risk",
+      add,
+      rm: null,
+    });
+    expect(out).toBe(`## Risk\n- Rule\n${add}\n\n## Target\n- 70/30\n`);
+  });
+
+  it("is read in time that grows with its length, whatever it holds", () => {
+    const gap = " ".repeat(100_000);
+    const started = performance.now();
+    expect(planSectionLines(`## a${gap}b\n- x`, `a${gap}b`)).toEqual(["- x"]);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});
+
 describe("line-level plan edits", () => {
   const md =
     "# My plan\n\n## Principles\n- Stay the course\n* Index funds only\n\n## Risk\n- Max 25% drawdown\n";

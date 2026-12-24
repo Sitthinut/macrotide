@@ -572,8 +572,9 @@ const JOURNAL_FIELDS: {
 
 /** A plan line as people read it: a heading named as a section, a list item without its bullet. */
 function planLineLabel(line: string): string {
-  const heading = line.match(/^#{1,6}\s+(.+?)\s*$/);
-  if (heading) return `${heading[1]} (section)`;
+  const marks = line.match(/^#{1,6}(?=\s)/);
+  const heading = marks && line.slice(marks[0].length).trim();
+  if (heading) return `${heading} (section)`;
   return line.replace(/^\s*[-*]\s+/, "").trim();
 }
 

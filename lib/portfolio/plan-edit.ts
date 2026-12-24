@@ -1,3 +1,5 @@
+import { planHeading } from "./plan-parser";
+
 export interface PlanEditProposal {
   section: string;
   add: string | null;
@@ -17,7 +19,11 @@ export function applyPlanEdit(markdown: string, proposal: PlanEditProposal): str
   const sectionHeader = `## ${proposal.section}`;
   const escaped = sectionHeader.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (markdown.includes(sectionHeader)) {
-    return markdown.replace(new RegExp(`(${escaped}[\\s\\S]*?)(?=\\n##|$)`), `$1${proposal.add}\n`);
+    // A function, since a replacement string would expand `$&` and the like in the text.
+    return markdown.replace(
+      new RegExp(`${escaped}[\\s\\S]*?(?=\\n##|$)`),
+      (existing) => `${existing}${proposal.add}\n`,
+    );
   }
   return `${markdown.trimEnd()}\n\n${sectionHeader}\n${proposal.add}\n`;
 }
@@ -41,11 +47,11 @@ interface PlanSection {
 function sectionsOf(lines: string[]): PlanSection[] {
   const out: PlanSection[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(/^##\s+(.+?)\s*$/);
-    if (m) {
+    const heading = planHeading(lines[i]);
+    if (heading) {
       const last = out[out.length - 1];
       if (last && last.end === -1) last.end = i;
-      out.push({ heading: m[1], start: i, end: -1 });
+      out.push({ heading, start: i, end: -1 });
     } else if (/^#\s/.test(lines[i])) {
       const last = out[out.length - 1];
       if (last && last.end === -1) last.end = i;

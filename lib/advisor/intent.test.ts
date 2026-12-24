@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { classifyReasoningIntent } from "./intent";
 
+describe("a long message", () => {
+  it("is classified in time that grows with its length", () => {
+    const started = performance.now();
+    classifyReasoningIntent("ssf ".repeat(45_000));
+    expect(performance.now() - started).toBeLessThan(1000);
+    for (const text of ["SSF\nor RMF?", "rmf or ssf"]) {
+      expect(classifyReasoningIntent(text).signals).toContain("ssf-vs-rmf");
+    }
+  });
+});
+
 describe("classifyReasoningIntent — retrieve-then-explain stays fast (effort none)", () => {
   const simple = [
     "Read my portfolio and tell me my biggest holding.",

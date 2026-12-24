@@ -62,7 +62,8 @@ const ANALYTICAL_PATTERNS: { re: RegExp; tag: string }[] = [
   { re: /\brebalanc/i, tag: "rebalance" },
   { re: /step[-\s]?by[-\s]?step/i, tag: "step-by-step" },
   // SSF and RMF named together = the canonical tax-wrapper tradeoff.
-  { re: /\bssf\b[\s\S]*\brmf\b|\brmf\b[\s\S]*\bssf\b/i, tag: "ssf-vs-rmf" },
+  // Anchored, so a long text is scanned once and not from every mention.
+  { re: /^(?=[\s\S]*\bssf\b)(?=[\s\S]*\brmf\b)/i, tag: "ssf-vs-rmf" },
   { re: /\bvs\.?\b|\bversus\b|trade[-\s]?off/i, tag: "comparison" },
   {
     re: /should i (tilt|shift|move|rotate|switch|overweight|underweight|lean)/i,

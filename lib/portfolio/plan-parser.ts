@@ -13,6 +13,14 @@ export interface ParsedPlan {
   extras: { title: string; body: string }[];
 }
 
+/**
+ * The text of a `## Heading` line, or null for any other line. Trimmed instead of
+ * matched around its spaces, which would take quadratic time on a long run of them.
+ */
+export function planHeading(line: string): string | null {
+  return /^##\s/.test(line) ? line.slice(2).trim() || null : null;
+}
+
 export function parsePlan(md: string | undefined): ParsedPlan {
   if (!md?.trim()) {
     return {
@@ -25,10 +33,10 @@ export function parsePlan(md: string | undefined): ParsedPlan {
   let current: string | null = null;
   let buffer: string[] = [];
   for (const line of lines) {
-    const m = line.match(/^##\s+(.+)$/);
-    if (m) {
+    const heading = planHeading(line);
+    if (heading) {
       if (current) sections[current.toLowerCase()] = buffer.join("\n").trim();
-      current = m[1].trim();
+      current = heading;
       buffer = [];
     } else if (current) {
       buffer.push(line);
