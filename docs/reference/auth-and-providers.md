@@ -309,7 +309,7 @@ The last two bound real spending. The OAuth ones are in [lib/mcp/oauth-limits.ts
 | OAuth clients, grants, refresh tokens, signing keys; API key hashes | `data/app.db` (better-auth OAuth tables, `mcp_app_key`) |
 | Owner portfolio/journal/etc | `data/app.db` (app tables) |
 | Fund catalog/fees + NAV/quote cache | `data/market.db` (regenerable; not backed up) |
-| Demo session data | In-memory app.db, keyed by demo cookie, swept after 1h idle; reads the shared real market.db |
+| Demo session data | In-memory app.db of at most 4 MB (a write past that gets 413 `demo_full`), keyed by demo cookie, swept after 1h idle; reads the shared real market.db |
 | AI / provider keys | `.env.local` (never committed; gitignored) |
 
 To wipe demo state across the whole server, restart the process. To wipe the owner DB, delete `data/app.db` (back it up first — there's a daily auto-backup at `data/backups/`).

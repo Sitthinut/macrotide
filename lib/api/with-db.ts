@@ -153,5 +153,13 @@ export async function withDb<T>(
     };
   }
 
-  return await runWithDbContext(ctx, async () => fn(ctx));
+  try {
+    return await runWithDbContext(ctx, async () => fn(ctx));
+  } catch (e) {
+    // A demo's database has a size limit (lib/db/demo.ts); what didn't fit isn't kept.
+    if (ctx.isDemo && (e as { code?: unknown } | null)?.code === "SQLITE_FULL") {
+      return NextResponse.json({ error: "demo_full" }, { status: 413 }) as T;
+    }
+    throw e;
+  }
 }

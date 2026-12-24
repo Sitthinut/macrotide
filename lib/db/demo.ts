@@ -14,6 +14,12 @@ const IDLE_TTL_MS = 60 * 60 * 1000; // 1h
 const SWEEP_INTERVAL_MS = 5 * 60 * 1000; // 5m
 const MAX_SESSIONS = 200; // hard cap; oldest evicted on overflow
 
+/**
+ * The most one session's database may hold, in memory. A seeded one is under half a
+ * megabyte; writes past this fail with SQLITE_FULL, which withDb answers.
+ */
+export const DEMO_DB_MAX_BYTES = 4 * 1024 * 1024;
+
 /** Holds the id of the visitor's demo session. */
 export const DEMO_COOKIE = "macrotide_demo";
 
@@ -99,6 +105,18 @@ function evictOldest(): void {
   }
 }
 
+/** An empty in-memory app.db with the current schema, limited in size. */
+export function openDemoDatabase(): Database.Database {
+  const sqlite = new Database(":memory:");
+  sqlite.pragma("foreign_keys = ON");
+  sqlite.pragma("journal_mode = MEMORY");
+  const pageSize = sqlite.pragma("page_size", { simple: true }) as number;
+  sqlite.pragma(`max_page_count = ${Math.floor(DEMO_DB_MAX_BYTES / pageSize)}`);
+  const sql = migrationSql();
+  if (sql) sqlite.exec(sql);
+  return sqlite;
+}
+
 /**
  * Start a demo session under a fresh ID. Each has its own in-memory SQLite,
  * isolated from the owner's DB. Migrations + mock seed run here. Only
@@ -111,13 +129,7 @@ export function createDemoSession(sessionId: string): DemoSession {
     evictOldest();
   }
 
-  const sqlite = new Database(":memory:");
-  sqlite.pragma("foreign_keys = ON");
-  sqlite.pragma("journal_mode = MEMORY");
-
-  const sql = migrationSql();
-  if (sql) sqlite.exec(sql);
-
+  const sqlite = openDemoDatabase();
   const db = drizzle(sqlite, { schema: appSchema });
 
   // Seed mock data so the demo has something to explore.
