@@ -111,6 +111,9 @@ describe("deriveFundFacets", () => {
   it("falls back to the domestic invest flag, then the name gazetteer", () => {
     const domestic = deriveFundFacets({ benchmarks: [], investRegion: "domestic" });
     expect(domestic).toMatchObject({ regionFocus: "thailand", regionFocusSource: "invest-flag" });
+    // A mandate that allows both says nothing about where the fund is focused.
+    const both = deriveFundFacets({ benchmarks: [], investRegion: "mixed" });
+    expect(both).toMatchObject({ regionFocus: null, regionFocusSource: null });
 
     // Feeder benchmarked to "the master fund" → master name carries the region.
     const feeder = deriveFundFacets({

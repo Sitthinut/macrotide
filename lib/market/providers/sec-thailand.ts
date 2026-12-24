@@ -432,7 +432,7 @@ export interface SecFundProfile {
   fund_class_tax_incentive_type?: string | null;
   /** Thai share-class detail (จ่ายเงินปันผล = dividend, สะสมมูลค่า = accumulating). */
   fund_class_detail?: string | null;
-  /** Geographic mandate flag: '1' = foreign | '3' = mixed | '4' = domestic. */
+  /** Foreign-investment risk flag, codes '1'–'4'; decoded by classifyInvestRegion. */
   invest_country_flag?: string | null;
   /** Master fund name if this is a feeder fund; null/undefined otherwise. */
   feederfund_master_fund?: string | null;

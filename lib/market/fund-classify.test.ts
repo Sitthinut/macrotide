@@ -264,10 +264,11 @@ describe("classifyInvestorType", () => {
 });
 
 describe("classifyInvestRegion", () => {
-  it("maps the invest_country_flag codes", () => {
-    expect(classifyInvestRegion("1")).toBe("foreign");
-    expect(classifyInvestRegion("3")).toBe("mixed");
-    expect(classifyInvestRegion("4")).toBe("domestic");
+  it("maps the invest_country_flag codes as the SEC defines them", () => {
+    expect(classifyInvestRegion("1")).toBe("foreign"); // focuses on foreign investment
+    expect(classifyInvestRegion("2")).toBe("mixed"); // partial foreign investment
+    expect(classifyInvestRegion("3")).toBe("domestic"); // no foreign investment risk
+    expect(classifyInvestRegion("4")).toBe("mixed"); // both domestic and foreign
     expect(classifyInvestRegion("9")).toBeNull();
   });
 });

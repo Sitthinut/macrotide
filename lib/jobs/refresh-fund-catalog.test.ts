@@ -58,7 +58,7 @@ const makeProfile = (overrides: Partial<SecFundProfile> = {}): SecFundProfile =>
   management_style: "AM",
   fund_class_tax_incentive_type: null,
   fund_class_detail: "สะสมมูลค่า",
-  invest_country_flag: "4",
+  invest_country_flag: "3",
   feederfund_master_fund: null,
   proj_term_flag: "N",
   init_date: "2010-01-15",

@@ -1,6 +1,6 @@
 # Market data pipeline
 
-*Last updated: 2026-10-06*
+*Last updated: 2026-12-25*
 
 How market data gets into `market.db` and stays fresh — the **Thai fund catalog
 crawl** (SEC reference data), the **US securities catalog** (Nasdaq directory +
@@ -80,6 +80,11 @@ fund-name matching. The catalog of landable endpoints/fields lives in the
 **Fee coverage is the endpoint's ceiling, not a bug.** The SEC fee endpoint
 returns usable fee rows for only a minority of active funds; the rest show as
 "no published fee". Wider coverage needs another source, not a crawl fix.
+
+**What `invest_region` means.** The SEC's flag describes the mandate, and its codes run
+out of order: 1 foreign, 2 partly foreign, 3 *no* foreign investment, 4 both. A fund
+marked `mixed` may hold only Thai assets today, so `find_funds` says when a domestic
+or foreign search left out `mixed` funds.
 
 ### What the SEC API doesn't have
 

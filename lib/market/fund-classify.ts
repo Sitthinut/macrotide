@@ -253,14 +253,22 @@ export function classNote(detail: string | null | undefined): string | null {
   return rest ? t : null;
 }
 
-// invest_country_flag → geographic mandate.
+/**
+ * SEC `invest_country_flag` → what the fund's mandate allows. The codes are not in
+ * order of foreign share, so go by the SEC's own list:
+ *   1 focuses on foreign investment · 2 partial foreign investment
+ *   3 no foreign investment risk    · 4 both domestic and foreign risk
+ * Reported portfolios agree: code 3 funds hold almost no foreign securities.
+ * 'mixed' says a fund MAY invest abroad, not that it does today.
+ */
 export function classifyInvestRegion(flag: string | null | undefined): string | null {
   switch (flag) {
     case "1":
       return "foreign";
-    case "3":
-      return "mixed";
+    case "2":
     case "4":
+      return "mixed";
+    case "3":
       return "domestic";
     default:
       return null;

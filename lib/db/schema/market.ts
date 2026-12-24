@@ -168,8 +168,8 @@ export const fundCatalog = sqliteTable(
     taxIncentiveType: text("tax_incentive_type"),
     // Share-class character: 'accumulating' | 'dividend' | NULL — matters for tax.
     distributionPolicy: text("distribution_policy"),
-    // Geographic mandate from the SEC `invest_country_flag`:
-    // 'foreign' | 'mixed' | 'domestic' | NULL.
+    // Geographic mandate from the SEC `invest_country_flag` (classifyInvestRegion):
+    // 'foreign' | 'mixed' (may invest in both) | 'domestic' (Thailand only) | NULL.
     investRegion: text("invest_region"),
     // ── Derived facets (see lib/market/fund-facets.ts) — claimed only when the
     // signal is unambiguous; NULL = unknown/diversified, never a guess. Updated

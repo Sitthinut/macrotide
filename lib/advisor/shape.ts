@@ -427,6 +427,8 @@ export interface FundsOutput {
   cheapestAbbr?: string | null;
   /** How the list is ordered — relevance when a text query was used. */
   ordering?: string;
+  /** Says that the region filter left out funds with a 'mixed' mandate. */
+  regionNote?: string | null;
   message: string;
 }
 
@@ -467,7 +469,9 @@ function fundLine(f: FundsOutput["funds"][number]): string {
 export function fundsModelText(o: FundsOutput): string {
   if (!o.count) return o.message;
   const head = `${o.count} fund(s), ${o.ordering ?? "cheapest first"}${o.cheapestAbbr ? ` (lowest TER: ${o.cheapestAbbr})` : ""}:`;
-  return `${head}\n${o.funds.map(fundLine).join("\n")}\n${CLASS_ACCESS_NOTE}`;
+  const lines = [head, ...o.funds.map(fundLine)];
+  if (o.regionNote) lines.push(o.regionNote);
+  return [...lines, CLASS_ACCESS_NOTE].join("\n");
 }
 
 // ─── find_cheaper_alternatives ──────────────────────────────────────────────

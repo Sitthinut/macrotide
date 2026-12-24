@@ -1491,8 +1491,10 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         .enum(["foreign", "domestic", "mixed"])
         .optional()
         .describe(
-          "Geographic mandate: 'foreign' for funds investing outside Thailand (feeder funds, " +
-            "global index funds), 'domestic' for Thai-only exposure, 'mixed' for blended mandate.",
+          "What the fund's mandate allows, from the SEC: 'foreign' = focuses outside Thailand " +
+            "(feeder funds, global index funds), 'domestic' = no foreign investment, 'mixed' = may " +
+            "invest in both. Many 'mixed' funds hold mostly Thai assets, so for the widest Thai " +
+            "list also check 'mixed'; the result says when some were left out.",
         ),
       trackingIndex: z
         .string()
@@ -1560,7 +1562,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       query,
       limit,
     }) => {
-      const funds = findFundOptions({
+      const filter = {
         assetClass,
         indexOnly,
         taxIncentive,
@@ -1572,16 +1574,33 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         activeOnly: true,
         excludeFixedTerm: true,
         limit: limit ?? 10,
-      });
+      };
+      const funds = findFundOptions(filter);
+      // A one-sided region leaves out the funds allowed to invest in both; say so.
+      const mixedCount =
+        region === "domestic" || region === "foreign"
+          ? findFundOptions({ ...filter, region: "mixed", limit: Number.MAX_SAFE_INTEGER }).length
+          : 0;
+      // A text query also matches loosely related funds, so its count would mislead.
+      const leftOut = query?.trim()
+        ? "funds"
+        : `${mixedCount} fund${mixedCount === 1 ? "" : "s"} matching the other filters`;
+      const regionNote =
+        mixedCount > 0
+          ? `Not in this list: ${leftOut} that may invest both in Thailand and abroad ` +
+            "(region='mixed')."
+          : null;
 
       if (funds.length === 0) {
         return {
           ok: true as const,
           count: 0,
           funds: [],
+          regionNote,
           message:
             "No funds found for that filter. Try a broader query, drop the asset-class filter, " +
-            "or relax the indexOnly / taxIncentive / region constraints.",
+            "or relax the indexOnly / taxIncentive / region constraints." +
+            (regionNote ? ` ${regionNote}` : ""),
         };
       }
 
@@ -1620,6 +1639,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         funds: items,
         cheapestAbbr: cheapest?.abbr ?? null,
         ordering: orderNote,
+        regionNote,
         message:
           `Found ${funds.length} fund${funds.length === 1 ? "" : "s"} — ${orderNote}. ` +
           contextNote +
@@ -1629,6 +1649,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
               "lead with the cheapest option that matches the target exposure. "
             : "No TER data available for these funds — suggest the user verify fees " +
               "on the fund factsheet before committing. ") +
+          (regionNote ? `${regionNote} ` : "") +
           CLASS_ACCESS_NOTE,
       };
     },

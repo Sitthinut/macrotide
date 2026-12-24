@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import { makeTestDbContext } from "@/tests/db-helpers";
 import { getMarketDb, runWithDbContext } from "../db/context";
 import { getFundBenchmarks, getFundStatistics } from "../db/queries/fund-enrichment";
+import { findFunds } from "../db/queries/funds";
 import { makeSecRaw, SEC_ENDPOINTS, type SecRawInsert, upsertSecRaw } from "../db/queries/sec-raw";
 import { fundCatalog } from "../db/schema";
 import type { SecFundFeeItem } from "../market/fund-fees";
@@ -45,7 +46,7 @@ const makeProfile = (overrides: Partial<SecFundProfile> = {}): SecFundProfile =>
   management_style: "AM",
   fund_class_tax_incentive_type: null,
   fund_class_detail: "สะสมมูลค่า", // accumulating
-  invest_country_flag: "4", // domestic
+  invest_country_flag: "3", // no foreign investment
   feederfund_master_fund: null,
   proj_term_flag: "N",
   init_date: "2010-01-15",
@@ -516,6 +517,30 @@ describe("transformFundCatalog", () => {
       const rows = getMarketDb().select().from(fundCatalog).all();
       expect(rows).toHaveLength(1);
     }));
+
+  it("puts a Thailand-only government bond RMF in a domestic bond search", () => {
+    const bond = (projId: string, flag: string) => [
+      makeSecRaw(
+        SEC_ENDPOINTS.profiles,
+        projId,
+        "",
+        makeProfile({
+          proj_id: projId,
+          proj_abbr_name: projId,
+          proj_name_th: "กองทุนเปิดพันธบัตรเพื่อการเลี้ยงชีพ",
+          policy_desc: "ตราสารหนี้",
+          // SEC codes: 3 = no foreign investment, 4 = both domestic and foreign.
+          invest_country_flag: flag,
+        }),
+      ),
+    ];
+    return transformWith([...bond("THAI-BOND", "3"), ...bond("BOTH-BOND", "4")], () => {
+      const search = (region: "domestic" | "mixed") =>
+        findFunds({ assetClass: "bond", region }).map((f) => [f.abbrName, f.regionFocus]);
+      expect(search("domestic")).toEqual([["THAI-BOND", "thailand"]]);
+      expect(search("mixed")).toEqual([["BOTH-BOND", null]]);
+    });
+  });
 
   it("classifies asset class from landed risk-spectrum, policy as fallback", () =>
     transformWith(

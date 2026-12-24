@@ -12,6 +12,7 @@ import { freshMarketDb } from "@/tests/db-helpers";
 import { runWithDbContext } from "../db/context";
 import { updateFundFacets, upsertFund, upsertFundFees } from "../db/queries/funds";
 import * as schema from "../db/schema";
+import { type FundsOutput, fundsModelText } from "./shape";
 import { createAdvisorTools } from "./tools";
 
 function freshDb() {
@@ -419,6 +420,30 @@ describe("advisor tools — find_funds", () => {
     expect(result.count).toBe(1);
     expect(result.funds[0].abbr).toBe("FOREIGN_FUND");
     expect(result.funds[0].investRegion).toBe("foreign");
+  });
+
+  it("says how many mixed-mandate funds a one-sided region leaves out", async () => {
+    const [domestic, none, mixed, text] = (await withFresh(async () => {
+      seedFund("THAI_BOND", { assetClass: "bond", investRegion: "domestic", ter: 0.4 });
+      seedFund("BOTH_BOND", { assetClass: "bond", investRegion: "mixed", ter: 0.3 });
+      seedFund("BOTH_EQUITY", { assetClass: "equity", investRegion: "mixed", ter: 0.3 });
+      const tools = createAdvisorTools({ userId: null });
+      return [
+        await run(tools.find_funds, { assetClass: "bond", region: "domestic" }),
+        await run(tools.find_funds, { assetClass: "equity", region: "domestic" }),
+        await run(tools.find_funds, { assetClass: "bond", region: "mixed" }),
+        await run(tools.find_funds, { query: "demo fund", region: "domestic" }),
+      ];
+    })) as FundsOutput[];
+
+    expect(domestic.funds.map((f) => f.abbr)).toEqual(["THAI_BOND"]);
+    expect(domestic.regionNote).toMatch(/^Not in this list: 1 fund matching/);
+    expect(fundsModelText(domestic)).toContain(domestic.regionNote);
+    expect(none.count).toBe(0);
+    expect(fundsModelText(none)).toContain("region='mixed'");
+    expect(mixed.regionNote).toBeNull();
+    // Text matches loosely, so it says funds were left out without a number.
+    expect(text.regionNote).toMatch(/^Not in this list: funds that may invest both/);
   });
 
   it("regionFocus filters to a specific geography (finer than region)", async () => {
