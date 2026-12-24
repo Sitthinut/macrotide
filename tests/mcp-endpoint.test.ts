@@ -251,12 +251,18 @@ describe("MCP endpoint: who may call it", () => {
     expect((await POST(mcpRequest({ authorization: "Bearer mtk_unknown" }))).status).toBe(401);
   });
 
-  it("stops checking credentials from an IP after repeated failures", async () => {
+  it("limits an address's failed credentials without refusing a valid one there", async () => {
     const bad = { authorization: "Bearer mtk_wrong", "x-real-ip": "203.0.113.7" };
     for (let i = 0; i < 30; i++) expect((await POST(mcpRequest(bad))).status).toBe(401);
-    expect((await POST(mcpRequest(bad))).status).toBe(429);
-    // A bare request (OAuth discovery) from another address isn't affected.
-    expect((await POST(mcpRequest({ "x-real-ip": "203.0.113.8" }))).status).toBe(401);
+    const refused = await POST(mcpRequest(bad));
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toBe("60");
+    // Hosted apps serve many users from one address, so a valid credential still works.
+    const { key } = createAppKey({ userId: userB, name: "Same address" });
+    const good = { authorization: `Bearer ${key}`, "x-real-ip": "203.0.113.7" };
+    expect((await POST(mcpRequest(good))).status).toBe(200);
+    // So does a bare request, the first step of connecting.
+    expect((await POST(mcpRequest({ "x-real-ip": "203.0.113.7" }))).status).toBe(401);
   });
 
   it("counts every call in a batch, and refuses a huge body", async () => {

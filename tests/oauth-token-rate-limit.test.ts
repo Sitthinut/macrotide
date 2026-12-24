@@ -132,6 +132,42 @@ describe("redeeming a grant", () => {
     expect(await redeem(grantFor(newUser()), "198.51.100.5")).toBe(false);
   });
 
+  it("still works from an address that has used up its made-up ones", async () => {
+    expect(await until(301, (i) => redeem(`made-up-shared-${i}`, "198.51.100.7"))).toBe(300);
+    expect(await redeem(grantFor(newUser()), "198.51.100.7")).toBe(false);
+  });
+
+  it("isn't counted by the auth library's own limit per address", async () => {
+    const { rateLimit } = await auth.$context;
+    const was = rateLimit.enabled;
+    rateLimit.enabled = true; // as in production
+    try {
+      const call = () =>
+        POST(
+          new Request(`${baseURL()}/api/auth/oauth2/token`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/x-www-form-urlencoded",
+              "cf-connecting-ip": "198.51.100.8",
+            },
+            body: new URLSearchParams({
+              grant_type: "refresh_token",
+              refresh_token: "made-up",
+              client_id: APPROVED,
+            }),
+          }),
+        );
+      for (let i = 0; i < 120; i++) {
+        (
+          globalThis as { __macrotideRateBuckets?: Map<string, unknown> }
+        ).__macrotideRateBuckets?.clear();
+        expect((await call()).status, String(i)).not.toBe(429);
+      }
+    } finally {
+      rateLimit.enabled = was;
+    }
+  });
+
   it("gives one user only a part of what everyone shares", async () => {
     const me = newUser();
     expect(await until(100, (i) => redeem(grantFor(me), `198.51.101.${i}`))).toBe(60);

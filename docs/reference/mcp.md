@@ -20,7 +20,7 @@ Code: [`lib/mcp/`](../../lib/mcp) (server, auth gate, API keys, connected apps),
 | Transport | Streamable HTTP, `POST` only, stateless (no sessions), JSON responses |
 | Protocol | 2026-07-28, and 2025-era clients through the SDK's stateless fallback |
 | Auth | `Authorization: Bearer <token>`: an OAuth access token or an API key |
-| Rate limit | 120 calls a minute per user (all of their clients and keys together); 30 failed credentials a minute per IP |
+| Rate limit | 120 calls a minute per user (all of their clients and keys together); 30 failed credentials a minute per IP (a valid one is always served) |
 
 `GET` and `DELETE` answer 405. With `AUTH_DISABLED=1` the endpoint answers 404:
 single-owner dev mode has no accounts to scope to.
@@ -104,7 +104,7 @@ can't reach the endpoint.
 | 401 + `WWW-Authenticate: Bearer resource_metadata="…"` | No credential |
 | 401 `invalid_token` | Bad, expired or revoked token; unknown, revoked or expired API key; grant disconnected |
 | 403 `insufficient_scope` | Token or key lacks `macrotide:read` |
-| 429 + `Retry-After` | Over the per-user rate limit |
+| 429 + `Retry-After` | Over the per-user rate limit, or one more failed credential from an address over its limit |
 
 ### API keys
 

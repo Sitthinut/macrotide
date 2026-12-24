@@ -19,7 +19,7 @@ import "server-only";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { requireMcpAuth } from "@better-auth/mcp";
 import { createMcpHandler } from "@modelcontextprotocol/server";
-import { clientIp, isRateLimited, type RateLimitConfig, rateLimit } from "@/lib/api/rate-limit";
+import { clientIp, type RateLimitConfig, rateLimit } from "@/lib/api/rate-limit";
 import { readJsonBody } from "@/lib/api/read-json-body";
 import { auth } from "@/lib/auth";
 import { baseURL, mcpEnabled, mcpResource } from "@/lib/auth/base-url";
@@ -185,17 +185,16 @@ export async function handleMcpRequest(req: Request): Promise<Response> {
   if (!mcpEnabled()) {
     return jsonRpcError(404, "Connected apps are off: this instance's public URL isn't HTTPS.");
   }
-  const ip = clientIp(req);
-  if (isRateLimited(ip, MCP_AUTH_FAILURE_LIMIT)) {
-    return jsonRpcError(429, "Too many failed sign-in attempts. Retry in a minute.", {
-      "retry-after": "60",
-    });
-  }
   const res = await authenticateAndServe(req);
   // Count only a presented credential that failed: a bare request is the
-  // normal first step of a client's OAuth discovery, not a guess.
-  if (res.status === 401 && req.headers.has("authorization")) rateLimit(ip, MCP_AUTH_FAILURE_LIMIT);
-  return res;
+  // normal first step of a client's OAuth discovery, not a guess. A valid one is
+  // always served, since hosted apps call for many users from one address.
+  if (res.status !== 401 || !req.headers.has("authorization")) return res;
+  const failures = rateLimit(clientIp(req), MCP_AUTH_FAILURE_LIMIT);
+  if (failures.ok) return res;
+  return jsonRpcError(429, "Too many failed sign-in attempts. Retry in a minute.", {
+    "retry-after": "60",
+  });
 }
 
 async function authenticateAndServe(req: Request): Promise<Response> {

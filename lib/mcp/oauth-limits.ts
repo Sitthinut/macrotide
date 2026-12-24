@@ -32,8 +32,9 @@ const NEW_APP_HOST: RateLimitConfig = { scope: "oauth-new-app-host", limit: 20, 
 const NEW_APP: RateLimitConfig = { scope: "oauth-new-app", limit: 10, windowMs: MINUTE };
 
 /**
- * Token calls per address. Roomy: a hosted app such as Claude refreshes every user's
- * tokens from one shared range of server addresses.
+ * Token calls per address that redeem nothing this server issued. A real grant never
+ * waits behind them: a hosted app such as Claude refreshes every user's tokens from one
+ * shared range of server addresses. It has its own limits below.
  */
 const TOKEN_IP: RateLimitConfig = { scope: "oauth-token-ip", limit: 300, windowMs: MINUTE };
 /** Per grant being redeemed (the refresh token or authorization code). */
@@ -107,10 +108,16 @@ export async function oauthRefusal(
   };
   const redeems = endpoint === "token" || endpoint === "revoke";
   const ip = clientIp(req);
-  let rl = rateLimit(ip, redeems ? TOKEN_IP : AUTHORIZE);
-  if (!rl.ok) return tooMany(rl);
-
   const params = await paramsOf(req);
+  const grant = redeems
+    ? (params.get("refresh_token") ?? params.get("code") ?? params.get("token"))
+    : null;
+  const owner = grant ? grantOwner(grant) : null;
+  let rl: RateLimitResult;
+  if (!owner) {
+    rl = rateLimit(ip, redeems ? TOKEN_IP : AUTHORIZE);
+    if (!rl.ok) return tooMany(rl);
+  }
   for (const clientId of namedClients(req, params)) {
     if (isApprovedClient(clientId)) continue;
     // Can't name an app, so there is nothing to fetch.
@@ -125,11 +132,8 @@ export async function oauthRefusal(
   }
   if (!redeems) return null;
 
-  const grant = params.get("refresh_token") ?? params.get("code") ?? params.get("token");
   const key = grant ? createHash("sha256").update(grant).digest("hex") : `ip:${ip}`;
   rl = rateLimit(key, TOKEN_GRANT);
-  // A made-up grant costs a lookup, which the limit per address already bounds.
-  const owner = rl.ok && grant ? grantOwner(grant) : null;
-  if (owner) rl = sharedRateLimit(TOKEN_ALL, [{ key: owner, cfg: TOKEN_USER }]);
+  if (rl.ok && owner) rl = sharedRateLimit(TOKEN_ALL, [{ key: owner, cfg: TOKEN_USER }]);
   return rl.ok ? null : tooMany(rl);
 }

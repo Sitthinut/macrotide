@@ -293,6 +293,9 @@ export const auth = betterAuth({
     "/oauth2/end-session",
     "/oauth2/end-session/confirm",
   ],
+  // The token endpoints have their own limits (lib/mcp/oauth-limits.ts). The library's
+  // default counts per address, which many users of a hosted app share.
+  rateLimit: { customRules: { "/oauth2/token": false, "/oauth2/revoke": false } },
   // The limiter and session records read the visitor's address from the header the
   // proxy in front sets, as lib/api/rate-limit.ts does. An IPv6 user holds a whole
   // /64, so it counts as one address.
