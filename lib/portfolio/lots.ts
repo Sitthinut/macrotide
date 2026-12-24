@@ -299,10 +299,10 @@ export function reduceLots(
     return total;
   };
 
-  // One position's current cost basis (units × avg cost). Uncosted → 0 (it has
-  // contributed nothing to net-invested). Drives the anchor basis-delta below.
+  // One position's current cost basis (units × avg cost). While the cost is unknown,
+  // only the part net-invested has counted: the buys still held. Drives the anchor
+  // basis-delta below.
   const positionBasis = (key: string): number => {
-    if (!isKnown(key)) return 0;
     if (method === "fifo") {
       let total = 0;
       for (const lot of fifo.get(key) ?? []) total += lot.units * lot.costPerUnit;
@@ -339,7 +339,7 @@ export function reduceLots(
           });
           break;
         }
-        applyBuy(method, avg, fifo, key, units, magnitude, isKnown(key));
+        applyBuy(method, avg, fifo, key, units, magnitude);
         // A reinvested (accumulating) dividend adds basis but is NOT external
         // cash — XIRR excludes it. A cash buy IS external. Either way it adds to
         // net-invested for the cost-basis timeline.
@@ -396,13 +396,13 @@ export function reduceLots(
       case "snapshot": {
         const units = txn.units ?? 0;
         // Cost basis (units × avg cost) already counted into net-invested for this
-        // position — 0 if uncosted. Its CHANGE across this anchor is the money added or
+        // position. Its CHANGE across this anchor is the money added or
         // removed this period: market-immune, because avg cost only moves when you
         // buy or sell, never when the price changes.
         const priorBasis = positionBasis(key);
         if (units <= 0) {
           // A zero-unit anchor clears the position; its basis leaves net-invested.
-          applyAnchor(method, avg, fifo, key, 0, null, false);
+          applyAnchor(method, avg, fifo, key, 0, null);
           costKnown.set(key, true);
           netInvested -= priorBasis;
           break;
@@ -416,7 +416,9 @@ export function reduceLots(
           hasPriorPosition && isKnown(key) ? priorAvgCost(method, avg, fifo, key) : null;
         const perUnit = explicit !== null && explicit > 0 ? explicit : prior;
         const known = perUnit !== null;
-        applyAnchor(method, avg, fifo, key, units, known ? perUnit : null, known);
+        // An uncosted balance keeps what was already counted, so a cost given later
+        // adds only the rest.
+        applyAnchor(method, avg, fifo, key, units, perUnit, priorBasis);
         costKnown.set(key, known);
         if (!known) {
           warnings.push({
@@ -431,7 +433,7 @@ export function reduceLots(
         // market move, positive when money was added (more units and/or a higher avg
         // cost), negative if the basis fell. A snapshot can't see sale proceeds, so a
         // basis drop reads as an at-cost withdrawal (realized gain isn't recoverable).
-        const newBasis = known ? units * (perUnit as number) : 0;
+        const newBasis = known ? units * perUnit : priorBasis;
         netInvested += newBasis - priorBasis;
         break;
       }
@@ -454,7 +456,9 @@ export function reduceLots(
         // cash contribution rides the settlement-cash external-flow fold (in THB),
         // not the fund cost-basis timeline.
         const units = txn.units ?? 0;
-        if (units > 0) applyBuy(method, avg, fifo, key, units, units * cashFx(txn), true);
+        // An unknown cost holds only what net-invested counted, so cash adds none.
+        const basis = isKnown(key) ? units * cashFx(txn) : 0;
+        if (units > 0) applyBuy(method, avg, fifo, key, units, basis);
         break;
       }
       case "withdraw": {
@@ -472,7 +476,7 @@ export function reduceLots(
         // value-only row), at a THB basis of the trade-date rate per unit. Resets the
         // position; never touches net-invested.
         const units = txn.units ?? 0;
-        applyAnchor(method, avg, fifo, key, units, units > 0 ? cashFx(txn) : null, units > 0);
+        applyAnchor(method, avg, fifo, key, units, cashFx(txn));
         costKnown.set(key, true);
         break;
       }
@@ -577,19 +581,16 @@ function applyBuy(
   key: string,
   units: number,
   costThb: number,
-  known: boolean,
 ): void {
   if (method === "fifo") {
     const lots = fifo.get(key) ?? [];
-    // Onto an already-unknown position the per-unit cost can't be blended; carry a
-    // zero-cost lot so the unit count stays right (basis is reported as unknown).
-    lots.push({ units, costPerUnit: known ? costThb / units : 0 });
+    lots.push({ units, costPerUnit: costThb / units });
     fifo.set(key, lots);
     return;
   }
   const s = avg.get(key) ?? { units: 0, basis: 0 };
   s.units += units;
-  if (known) s.basis += costThb;
+  s.basis += costThb;
   avg.set(key, s);
 }
 
@@ -652,7 +653,7 @@ function applySell(
   }
   const costRemoved = avgCost * sellable;
   s.units -= sellable;
-  if (known) s.basis -= costRemoved;
+  s.basis -= costRemoved;
   // Full exit: snap to zero so the next buy starts a fresh average (no dust).
   if (s.units <= UNIT_EPSILON) {
     s.units = 0;
@@ -697,7 +698,8 @@ function applySplit(
 
 /**
  * Apply an anchor: discard any prior drift and SET the position to `units` (at
- * `perUnit` cost when known). `units <= 0` clears the position entirely.
+ * `perUnit` cost, or holding `carriedBasis` in total while the cost is unknown).
+ * `units <= 0` clears the position entirely.
  */
 function applyAnchor(
   method: CostBasisMethod,
@@ -706,7 +708,7 @@ function applyAnchor(
   key: string,
   units: number,
   perUnit: number | null,
-  known: boolean,
+  carriedBasis = 0,
 ): void {
   if (units <= UNIT_EPSILON) {
     if (method === "fifo") fifo.set(key, []);
@@ -714,10 +716,10 @@ function applyAnchor(
     return;
   }
   if (method === "fifo") {
-    fifo.set(key, [{ units, costPerUnit: known ? (perUnit as number) : 0 }]);
+    fifo.set(key, [{ units, costPerUnit: perUnit ?? carriedBasis / units }]);
     return;
   }
-  avg.set(key, { units, basis: known ? units * (perUnit as number) : 0 });
+  avg.set(key, { units, basis: perUnit !== null ? units * perUnit : carriedBasis });
 }
 
 function collectPositions(

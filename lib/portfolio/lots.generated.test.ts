@@ -134,6 +134,25 @@ describe.each(METHODS)("reduceLots — generated ledgers (%s)", (method) => {
     });
   });
 
+  // Without sales, everything invested is in the cost of what is held.
+  it("has invested the cost of what is held once every cost is given", () => {
+    ledgers.forEach((ledger, i) => {
+      const rows = ledger.filter((t) => t.ticker !== CASH && t.kind !== "sell");
+      const costed = reduceLots(rows, method).positionsByBucket.map((p, n) => ({
+        id: 1000 + n,
+        bucketId: p.bucketId,
+        ticker: p.ticker,
+        kind: "snapshot" as const,
+        tradeDate: "2024-03-01",
+        units: p.units,
+        pricePerUnit: 7,
+        amount: 0,
+      }));
+      const end = reduceLots([...rows, ...costed], method).basisTimeline.at(-1);
+      expect(end?.netInvested ?? 0, `ledger ${i}`).toBeCloseTo(end?.costBasis ?? 0, 6);
+    });
+  });
+
   // An unknown cost in one portfolio makes the ticker's summed cost unknown, while the
   // cost-basis timeline still counts the known part.
   it("folds several portfolios to the sum of folding each alone", () => {

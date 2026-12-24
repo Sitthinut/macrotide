@@ -987,19 +987,86 @@ describe("sumPositions", () => {
   });
 });
 
-describe("reduceLots — known errors", () => {
-  // The buy already counted its 500, then the costed balance counts it again: 2000.
-  it.fails("counts a buy onto an unknown cost once when the cost is given later", () => {
-    const r = reduceLots(
-      daily(
-        { kind: "opening", units: 100, amount: 0 },
-        { kind: "buy", units: 50, amount: -500 },
-        { kind: "snapshot", units: 150, pricePerUnit: 10, amount: 0 },
-      ),
-    );
-    expect(r.basisTimeline.at(-1)).toMatchObject({ costBasis: 1500, netInvested: 1500 });
+describe("reduceLots — a cost given after buys onto an unknown one", () => {
+  const open = [
+    { kind: "opening", units: 100, amount: 0 },
+    { kind: "buy", units: 50, amount: -500 },
+  ] as const;
+  const costed = (units: number, pricePerUnit = 10) =>
+    ({ kind: "snapshot", units, pricePerUnit, amount: 0 }) as const;
+  type Rows = Parameters<typeof daily>;
+  const net = (method: CostBasisMethod, ...rows: Rows) =>
+    reduceLots(daily(...rows), method).basisTimeline.map((p) => p.netInvested);
+
+  describe.each(["average", "fifo"] as const)("%s", (method) => {
+    it("counts the buy once", () => {
+      const r = reduceLots(daily(...open, costed(150)), method);
+      expect(r.basisTimeline.at(-1)).toMatchObject({ costBasis: 1500, netInvested: 1500 });
+    });
+
+    it.each<[string, Rows, number[]]>([
+      [
+        "a balance without a cost",
+        [{ kind: "snapshot", units: 150, amount: 0 }, costed(150)],
+        [500, 1500],
+      ],
+      [
+        "a lower balance without a cost",
+        [{ kind: "snapshot", units: 120, amount: 0 }, costed(120)],
+        [500, 1200],
+      ],
+      [
+        "several balances and buys",
+        [
+          { kind: "snapshot", units: 160, amount: 0 },
+          { kind: "buy", units: 40, amount: -300 },
+          { kind: "snapshot", units: 210, amount: 0 },
+          costed(210),
+          costed(220),
+        ],
+        [500, 800, 800, 2100, 2200],
+      ],
+      ["a zero balance", [{ kind: "snapshot", units: 0, amount: 0 }, costed(150)], [0, 1500]],
+      ["a split", [{ kind: "split", units: 2, amount: 0 }, costed(300, 5)], [500, 1500]],
+      [
+        "a reinvested dividend",
+        [{ kind: "reinvest", units: 10, amount: -100 }, costed(160)],
+        [600, 1600],
+      ],
+      ["a full exit", [{ kind: "sell", units: 150, amount: 2000 }, costed(150)], [-1500, 0]],
+      [
+        "cash paid into an account",
+        [{ ticker: B, kind: "deposit", units: 70, amount: -70 }, costed(150)],
+        [500, 1500],
+      ],
+      [
+        "cash added to the position",
+        [{ kind: "deposit", units: 10, amount: -10 }, costed(160)],
+        [500, 1600],
+      ],
+    ])("still does after %s", (_, rows, expected) => {
+      expect(net(method, ...open, ...rows).slice(2)).toEqual(expected);
+    });
+
+    it("keeps each portfolio's count apart", () => {
+      const p1 = [...open, costed(150)].map((t) => ({ ...t, bucketId: "p1" }));
+      const p2 = [...open, costed(150, 20)].map((t) => ({ ...t, bucketId: "p2" }));
+      const both = [p1[0], p2[0], p1[1], p2[1], p1[2], p2[2]];
+      expect(net(method, ...both)).toEqual([0, 0, 500, 1000, 2000, 4500]);
+    });
   });
 
+  // The later cost covers only the units still held, so what the sold opening units
+  // cost stays unknown and uncounted. Average sells a share of the buy; FIFO sells
+  // opening units first.
+  it("counts the part of the buy still held after a sell", () => {
+    const rows = [...open, { kind: "sell", units: 30, amount: 400 }, costed(120)] as const;
+    expect(net("average", ...rows)).toEqual([0, 500, 100, 900]);
+    expect(net("fifo", ...rows)).toEqual([0, 500, 100, 800]);
+  });
+});
+
+describe("reduceLots — known errors", () => {
   // Above about 8.4 million units, float rounding exceeds the dust limit: 1.9e-9 stay held.
   it.fails("closes a position of millions of units on a full exit", () => {
     const r = reduceLots(
