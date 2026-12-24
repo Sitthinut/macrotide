@@ -239,6 +239,13 @@
       "when": 1797956664361,
       "tag": "0033_empty_silver_surfer",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "6",
+      "when": 1798099862354,
+      "tag": "0034_keen_scrambler",
+      "breakpoints": true
     }
   ]
 }
