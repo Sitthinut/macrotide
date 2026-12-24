@@ -56,6 +56,7 @@ export function usePortfolioView(range: SeriesRange = "6mo") {
     if (heldSig == null) return;
     if (prevHeldSig.current != null && prevHeldSig.current !== heldSig) {
       invalidate("/api/quotes?refresh=1&mine=1");
+      invalidate("/api/quotes"); // the held set's cached quotes, with their returns
     }
     prevHeldSig.current = heldSig;
   }, [heldSig]);

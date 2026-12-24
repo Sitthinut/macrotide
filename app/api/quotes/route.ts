@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { withDb } from "@/lib/api/with-db";
-import { listHeldQuoteRefs } from "@/lib/db/queries/holdings";
+import { listHeldQuoteKeys, listHeldQuoteRefs } from "@/lib/db/queries/holdings";
 import { listFundQuotes } from "@/lib/db/queries/quotes";
 import { getCachedSeries } from "@/lib/market/cache";
 import { quoteCacheKey } from "@/lib/market/sources";
@@ -21,7 +21,8 @@ interface QuoteResult {
  *   refs=thai_mutual_fund:K-FIXED-A
  *
  * Without `refresh=1`, returns the raw cached fund_quotes rows for the
- * matching keys (read-only, no network calls).
+ * matching keys (read-only, no network calls), or without `refs`, for the
+ * caller's own holdings.
  * With `refresh=1`, refreshes the caller's own holdings through their providers,
  * populates the cache, and returns normalized post-fetch state. The refs are
  * derived server-side: a caller-supplied symbol never reaches a provider, whose
@@ -32,18 +33,13 @@ export async function GET(req: Request) {
   const refsParam = url.searchParams.get("refs");
   const refresh = url.searchParams.get("refresh") === "1";
 
-  const refs = refsParam
-    ? refsParam
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map(parseRef)
-        .filter((r): r is { source: string; ticker: string } => r !== null)
-    : [];
-
   if (!refresh) {
-    const keys = refs.map((r) => quoteCacheKey(r.source, r.ticker));
-    return withDb(() => NextResponse.json(listFundQuotes(keys.length ? keys : undefined)));
+    const keys = refsParam
+      ?.split(",")
+      .map((s) => parseRef(s.trim()))
+      .filter((r): r is { source: string; ticker: string } => r !== null)
+      .map((r) => quoteCacheKey(r.source, r.ticker));
+    return withDb(() => NextResponse.json(listFundQuotes(keys ?? listHeldQuoteKeys())));
   }
 
   return withDb(async () => {

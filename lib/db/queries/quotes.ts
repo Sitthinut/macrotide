@@ -6,9 +6,13 @@ import { fundQuotes, navHistory } from "../schema";
 export type FundQuote = typeof fundQuotes.$inferSelect;
 export type FundQuoteInsert = typeof fundQuotes.$inferInsert;
 
-export function listFundQuotes(tickers?: string[]): FundQuote[] {
-  const q = getMarketDb().select().from(fundQuotes);
-  return (tickers?.length ? q.where(inArray(fundQuotes.ticker, tickers)) : q).all();
+/**
+ * The cached quotes for these cache keys; none for an empty list. The cache is shared
+ * by everyone, so there is no way to list it whole: that would show what others hold.
+ */
+export function listFundQuotes(tickers: string[]): FundQuote[] {
+  if (tickers.length === 0) return [];
+  return getMarketDb().select().from(fundQuotes).where(inArray(fundQuotes.ticker, tickers)).all();
 }
 
 /**

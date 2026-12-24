@@ -51,7 +51,7 @@ or rename a route.
 
 | Route | Methods | Purpose |
 |---|---|---|
-| `/api/quotes` | GET | Latest NAV / price quotes for tickers; `refresh=1` re-fetches the caller's own holdings through the provider chain (refs derived server-side) |
+| `/api/quotes` | GET | Cached NAV / price quotes for the `source:ticker` pairs in `refs`, or without it for the caller's own holdings; `refresh=1` re-fetches the caller's own holdings through the provider chain (refs derived server-side) |
 | `/api/fx` | GET | Trade-date FX rate for a currency into THB (`?from=USD&on=YYYY-MM-DD`) — "1 `from` unit, in baht" on that date, via the keyless Frankfurter cross-rate cache. Powers the Add/Record currency picker's auto-filled rate for a non-THB cost basis; `rate` is null on a cold cache so the client falls back to a manual figure |
 | `/api/market/indices` | GET | SET + global index levels and deltas |
 | `/api/market/news` | GET | Market news (RSS) |
