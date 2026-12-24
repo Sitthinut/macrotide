@@ -1066,16 +1066,69 @@ describe("reduceLots — a cost given after buys onto an unknown one", () => {
   });
 });
 
-describe("reduceLots — known errors", () => {
-  // Above about 8.4 million units, float rounding exceeds the dust limit: 1.9e-9 stay held.
-  it.fails("closes a position of millions of units on a full exit", () => {
-    const r = reduceLots(
-      daily(
-        { kind: "deposit", units: 2_121_232.93, amount: -2_121_232.93 },
-        { kind: "deposit", units: 6_267_540.36, amount: -6_267_540.36 },
-        { kind: "withdraw", units: 8_388_773.29, amount: 8_388_773.29 },
-      ),
+describe.each(["average", "fifo"] as const)("reduceLots — large positions (%s)", (method) => {
+  const fold = (...rows: Parameters<typeof daily>) => reduceLots(daily(...rows), method);
+  // Selling both buys leaves 1.9e-9 units of float rounding.
+  const buys = [
+    { kind: "buy", units: 2_121_232.93, amount: -2_000 },
+    { kind: "buy", units: 6_267_540.36, amount: -6_000 },
+  ] as const;
+  const exit = { kind: "sell", units: 8_388_773.29, amount: 9_000 } as const;
+
+  it("closes on a full withdrawal", () => {
+    const r = fold(
+      { kind: "deposit", units: 2_121_232.93, amount: -2_121_232.93 },
+      { kind: "deposit", units: 6_267_540.36, amount: -6_267_540.36 },
+      { kind: "withdraw", units: 8_388_773.29, amount: 8_388_773.29 },
     );
     expect(r.positions).toEqual([]);
+    expect(r.warnings).toEqual([]);
+    expect(r.positionTimeline.get(A)?.at(-1)).toMatchObject({ units: 0, costBasis: 0 });
+  });
+
+  it("closes when the last sale is a small one", () => {
+    const r = fold(
+      ...buys,
+      { kind: "sell", units: 8_388_772.96, amount: 9_000 },
+      { kind: "sell", units: 0.33, amount: 1 },
+    );
+    expect(r.positions).toEqual([]);
+    expect(r.warnings).toEqual([]);
+  });
+
+  it("starts over after the exit, even from an unknown cost", () => {
+    const again = { kind: "buy", units: 2, amount: -30 } as const;
+    const fresh = [{ ticker: A, units: 2, costBasis: 30, avgCost: 15 }];
+    expect(fold(...buys, exit, again).positions).toEqual(fresh);
+    expect(fold({ ...buys[0], kind: "opening" }, buys[1], exit, again).positions).toEqual(fresh);
+  });
+
+  it("keeps a small real holding and flags a small real oversell", () => {
+    const kept = fold(...buys, { ...exit, units: 8_388_773.2899 });
+    expect(kept.positions).toHaveLength(1);
+    expect(kept.positions[0].units).toBeCloseTo(0.0001, 7);
+    const over = fold(...buys, { ...exit, units: 8_388_773.2901 });
+    expect(over.warnings.map((w) => w.code)).toEqual(["oversell"]);
+    expect(over.positions).toEqual([]);
+  });
+
+  it("measures a small position by its own size after an exit, a balance or a split", () => {
+    const large = { kind: "buy", units: 1e10, amount: -5 } as const;
+    const small = { units: 0.00002, amount: -5 } as const;
+    const half = { kind: "sell", units: 0.00001, amount: 5 } as const;
+    for (const rows of [
+      [large, { ...large, kind: "sell" }, { ...small, kind: "buy" }, half],
+      [large, { ...small, kind: "snapshot" }, half],
+      [large, { kind: "split", units: 2e-15, amount: 0 }, half],
+    ] as const)
+      expect(fold(...rows).positions[0]?.units).toBeCloseTo(0.00001, 12);
+  });
+
+  it("keeps a position whose units are not known yet", () => {
+    const r = fold(
+      { kind: "buy", units: Number.POSITIVE_INFINITY, amount: -500 },
+      { kind: "sell", units: 10, amount: 100 },
+    );
+    expect(r.positions.map((p) => p.units)).toEqual([Number.POSITIVE_INFINITY]);
   });
 });

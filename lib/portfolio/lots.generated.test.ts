@@ -205,4 +205,33 @@ describe.each(METHODS)("reduceLots — generated ledgers (%s)", (method) => {
       }
     });
   });
+
+  it("closes a position of any size when everything is sold", () => {
+    const rand = random(SEED + 2);
+    for (let run = 0; run < 300; run++) {
+      const largest = 10 ** (3 + (run % 7));
+      const rows: LedgerTxn[] = [];
+      let held = 0; // in ten-thousandths of a unit, so it stays exact
+      const trade = (kind: "buy" | "sell", n: number) => {
+        held += kind === "buy" ? n : -n;
+        const id = rows.length;
+        rows.push({
+          id,
+          ticker: "GEN-FUND-A",
+          kind,
+          tradeDate: "2024-01-01",
+          units: n / 1e4,
+          amount: 1,
+        });
+      };
+      for (let i = 0; i < 40; i++) {
+        if (held > 1 && rand() < 0.4) trade("sell", 1 + Math.floor(rand() * (held - 1)));
+        else trade("buy", 1 + Math.floor(rand() * largest * 1e4));
+      }
+      trade("sell", held);
+      const r = reduceLots(rows, method);
+      expect(r.positions, `run ${run}`).toEqual([]);
+      expect(r.warnings, `run ${run}`).toEqual([]);
+    }
+  });
 });

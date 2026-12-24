@@ -212,8 +212,16 @@ export interface LotEngineResult {
   positionTimeline: Map<string, PositionCheckpoint[]>;
 }
 
-// Units below this are treated as zero (float dust after a full exit).
-const UNIT_EPSILON = 1e-9;
+/**
+ * Units at or below this are float dust, not a holding, for a position that has held
+ * `peak` units. Rounding error grows with the units held, and a sale leaves it behind,
+ * so the limit follows the peak, not what is left. One part in 10^14 is dozens of times
+ * the rounding of one trade, and under a satang even on a trillion-baht position.
+ */
+export function unitDust(peak: number): number {
+  // Infinite units stand for "held, count not known yet", which no sale closes.
+  return Number.isFinite(peak) ? Math.max(1e-9, peak * 1e-14) : 1e-9;
+}
 
 /**
  * Collapse case-variant tickers to ONE display case before folding (#235). Two
@@ -273,6 +281,9 @@ export function reduceLots(
   // unknown position) makes its basis unblendable. Default true; absence = true.
   const costKnown = new Map<string, boolean>();
   const isKnown = (key: string): boolean => costKnown.get(key) ?? true;
+  // The most units each position has held since it was last empty or restated.
+  const peaks = new Map<string, number>();
+  const dustOf = (key: string): number => unitDust(peaks.get(key) ?? 0);
 
   const realized: RealizedEvent[] = [];
   const income: CashEvent[] = [];
@@ -367,10 +378,11 @@ export function reduceLots(
           magnitude,
           tradeDate,
           isKnown(key),
+          dustOf(key),
           warnings,
         );
         // A full exit resets the position to a fresh, cost-known slate.
-        if (positionUnits(method, avg, fifo, key) <= UNIT_EPSILON) costKnown.set(key, true);
+        if (positionUnits(method, avg, fifo, key) === 0) costKnown.set(key, true);
         if (ev) {
           ev.id = txn.id;
           realized.push(ev);
@@ -390,6 +402,7 @@ export function reduceLots(
           break;
         }
         applySplit(method, avg, fifo, key, ratio);
+        peaks.set(key, (peaks.get(key) ?? 0) * ratio);
         break;
       }
       case "opening":
@@ -410,7 +423,7 @@ export function reduceLots(
         // Avg cost: explicit pricePerUnit, else carry the prior per-unit cost
         // forward (a value-only restatement keeps its basis). A fresh anchor with
         // no price is a genuinely uncosted balance.
-        const hasPriorPosition = positionUnits(method, avg, fifo, key) > UNIT_EPSILON;
+        const hasPriorPosition = positionUnits(method, avg, fifo, key) > dustOf(key);
         const explicit = txn.pricePerUnit ?? null;
         const prior =
           hasPriorPosition && isKnown(key) ? priorAvgCost(method, avg, fifo, key) : null;
@@ -466,7 +479,19 @@ export function reduceLots(
         // realized event (cash gains nothing); over-withdraw is flagged like an oversell.
         const units = txn.units ?? 0;
         if (units > 0) {
-          applySell(method, avg, fifo, key, ticker, units, units, tradeDate, true, warnings);
+          applySell(
+            method,
+            avg,
+            fifo,
+            key,
+            ticker,
+            units,
+            units,
+            tradeDate,
+            true,
+            dustOf(key),
+            warnings,
+          );
         }
         break;
       }
@@ -481,6 +506,10 @@ export function reduceLots(
         break;
       }
     }
+
+    const held = positionUnits(method, avg, fifo, key);
+    const restated = kind === "opening" || kind === "snapshot" || kind === "cash_balance";
+    peaks.set(key, restated || held === 0 ? held : Math.max(peaks.get(key) ?? 0, held));
 
     basisTimeline.push({ date: tradeDate, costBasis: aggregateBasis(), netInvested });
 
@@ -501,7 +530,7 @@ export function reduceLots(
     });
   }
 
-  const positionsByBucket = collectPositions(method, avg, fifo, owners, isKnown);
+  const positionsByBucket = collectPositions(method, avg, fifo, owners, isKnown, dustOf);
   const byTicker = new Map<string, BucketPosition[]>();
   for (const p of positionsByBucket) {
     const parts = byTicker.get(p.ticker);
@@ -559,12 +588,12 @@ function priorAvgCost(
   if (method === "fifo") {
     const lots = fifo.get(key) ?? [];
     const units = lots.reduce((s, l) => s + l.units, 0);
-    if (units <= UNIT_EPSILON) return null;
+    if (units <= 0) return null;
     const basis = lots.reduce((s, l) => s + l.units * l.costPerUnit, 0);
     return basis / units;
   }
   const s = avg.get(key);
-  if (!s || s.units <= UNIT_EPSILON) return null;
+  if (!s || s.units <= 0) return null;
   return s.basis / s.units;
 }
 
@@ -604,6 +633,7 @@ function applySell(
   proceeds: number,
   tradeDate: string,
   known: boolean,
+  dust: number,
   warnings: LotWarning[],
 ): RealizedEvent | null {
   if (method === "fifo") {
@@ -611,15 +641,15 @@ function applySell(
     const held = lots.reduce((s, l) => s + l.units, 0);
     let remaining = unitsSold;
     let costRemoved = 0;
-    while (remaining > UNIT_EPSILON && lots.length > 0) {
+    while (remaining > dust && lots.length > 0) {
       const lot = lots[0];
       const take = Math.min(lot.units, remaining);
       costRemoved += take * lot.costPerUnit;
       lot.units -= take;
       remaining -= take;
-      if (lot.units <= UNIT_EPSILON) lots.shift();
+      if (lot.units <= dust) lots.shift();
     }
-    if (remaining > UNIT_EPSILON) {
+    if (remaining > dust) {
       warnings.push({
         code: "oversell",
         ticker,
@@ -627,7 +657,9 @@ function applySell(
         detail: `sold ${unitsSold} units but only ${held} held`,
       });
     }
-    fifo.set(key, lots);
+    // Full exit: a tiny last lot can outlive the loop above.
+    const left = lots.reduce((s, l) => s + l.units, 0);
+    fifo.set(key, left <= dust ? [] : lots);
     // Cost unknown → no computable capital gain; units still leave the position.
     if (!known) return null;
     return {
@@ -641,9 +673,9 @@ function applySell(
   }
 
   const s = avg.get(key) ?? { units: 0, basis: 0 };
-  const avgCost = s.units > UNIT_EPSILON ? s.basis / s.units : 0;
+  const avgCost = s.units > dust ? s.basis / s.units : 0;
   const sellable = Math.min(unitsSold, s.units);
-  if (unitsSold > s.units + UNIT_EPSILON) {
+  if (unitsSold > s.units + dust) {
     warnings.push({
       code: "oversell",
       ticker,
@@ -655,7 +687,7 @@ function applySell(
   s.units -= sellable;
   s.basis -= costRemoved;
   // Full exit: snap to zero so the next buy starts a fresh average (no dust).
-  if (s.units <= UNIT_EPSILON) {
+  if (s.units <= dust) {
     s.units = 0;
     s.basis = 0;
   }
@@ -710,7 +742,7 @@ function applyAnchor(
   perUnit: number | null,
   carriedBasis = 0,
 ): void {
-  if (units <= UNIT_EPSILON) {
+  if (units <= unitDust(units)) {
     if (method === "fifo") fifo.set(key, []);
     else avg.set(key, { units: 0, basis: 0 });
     return;
@@ -728,11 +760,12 @@ function collectPositions(
   fifo: Map<string, Lot[]>,
   owners: ReadonlyMap<string, { bucketId: string; ticker: string }>,
   isKnown: (key: string) => boolean,
+  dustOf: (key: string) => number,
 ): BucketPosition[] {
   const out: BucketPosition[] = [];
   for (const [key, owner] of owners) {
     const units = positionUnits(method, avg, fifo, key);
-    if (units <= UNIT_EPSILON) continue;
+    if (units <= dustOf(key)) continue;
     if (!isKnown(key)) {
       out.push({ ...owner, units, costBasis: null, avgCost: null });
       continue;

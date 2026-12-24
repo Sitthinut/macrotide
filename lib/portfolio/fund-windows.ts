@@ -8,6 +8,8 @@
 // fund's own NAV history, then the registration year in its `proj_id`, then the
 // neighbouring fund's dates.
 
+import { unitDust } from "./lots";
+
 /** The `until` of a fund still running. */
 export const FOREVER = "9999-12-31";
 
@@ -290,8 +292,6 @@ export function fundByDate(
   return { fund: (subscribes ? next : prev) ?? next ?? prev, undecidable: false };
 }
 
-const UNIT_EPSILON = 1e-9;
-
 /**
  * Every row's fund, in fold order (rows of one portfolio under one code, sorted by
  * date). A pick the windows support wins: its fund was open on the row's date, or, for
@@ -306,8 +306,10 @@ export function resolveFunds(
   rows: readonly FundRow[],
 ): ResolvedFund[] {
   const units = new Map<string, number>();
+  const peaks = new Map<string, number>();
   const pending = new Set<string>();
-  const holds = (projId: string) => pending.has(projId) || (units.get(projId) ?? 0) > UNIT_EPSILON;
+  const holds = (projId: string) =>
+    pending.has(projId) || (units.get(projId) ?? 0) > unitDust(peaks.get(projId) ?? 0);
   const findPick = (r: FundRow) =>
     r.fundProjId
       ? windows.find(
@@ -352,6 +354,8 @@ export function resolveFunds(
       } else if (r.kind === "sell" && given != null) {
         units.set(id, (units.get(id) ?? 0) - given);
       }
+      const held = units.get(id) ?? 0;
+      peaks.set(id, r.kind === "snapshot" ? held : Math.max(peaks.get(id) ?? 0, held));
     }
     return out;
   });

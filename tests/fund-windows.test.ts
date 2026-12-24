@@ -207,6 +207,17 @@ describe("the fund a row means", () => {
       expect(out[3]).toMatchObject({ fund: { projId: "NEW_2563" }, by: "position" });
     });
 
+    it("a sold-out position of millions of units no longer claims a payout", () => {
+      const out = resolveFunds(pair(), [
+        { kind: "buy", tradeDate: "2018-01-01", units: 2_121_232.93 },
+        { kind: "buy", tradeDate: "2018-02-01", units: 6_267_540.36 },
+        { kind: "sell", tradeDate: "2019-01-01", units: 8_388_773.29 },
+        { kind: "buy", tradeDate: "2020-06-25", units: 5 },
+        { kind: "dividend", tradeDate: "2020-06-26" },
+      ]);
+      expect(out[4]).toMatchObject({ fund: { projId: "NEW_2563" }, by: "position" });
+    });
+
     it("a switch's legs go by their own kinds", () => {
       const out = resolveFunds(pair(), [
         { kind: "buy", tradeDate: "2018-01-01", units: 10 },
