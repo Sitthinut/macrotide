@@ -131,21 +131,18 @@ describe("fund_catalog.current_ter", () => {
     });
   });
 
-  it("falls back to the ceiling rate when actual is missing", () => {
+  it("is unknown, never the prospectus maximum, when no rate is charged yet", () => {
     withDb(() => {
+      // A new fund reports actual=0 or nothing beside its legal maximum, often several
+      // times what it will charge.
       upsertFund(fund("F3"));
-      upsertFundFees([ter("F3", 0, { actualRatePct: null, rateCeilingPct: 1.5 })]);
-      expect(currentTer("F3")).toBe(1.5);
-    });
-  });
-
-  it("treats a zero actual rate as unactualized and falls back to the ceiling", () => {
-    withDb(() => {
-      // New/IPO funds report actual=0 (no realized expense yet) with a real
-      // ceiling. The 0 is not a free fee — read through to the ceiling.
       upsertFund(fund("IPO"));
-      upsertFundFees([ter("IPO", 0, { actualRatePct: 0, rateCeilingPct: 4.49 })]);
-      expect(currentTer("IPO")).toBe(4.49);
+      upsertFundFees([
+        ter("F3", 0, { actualRatePct: null, rateCeilingPct: 1.5 }),
+        ter("IPO", 0, { actualRatePct: 0, rateCeilingPct: 4.49 }),
+      ]);
+      expect(currentTer("F3")).toBeNull();
+      expect(currentTer("IPO")).toBeNull();
     });
   });
 
@@ -212,9 +209,9 @@ describe("parent current_ter picks the retail class, not a fee-waived one", () =
     });
   });
 
-  it("reads an unactualized retail class through to its ceiling, not 0", () => {
+  it("leaves the fee unknown when the retail class has no charged rate yet", () => {
     withDb(() => {
-      // New/IPO fund: the retail class reports actual=0 with a real ceiling.
+      // New/IPO fund: the retail class reports actual=0 with a real maximum.
       upsertFund(fund("FRESH", { abbrName: "FRESH" }));
       upsertShareClasses([
         { projId: "FRESH", className: "FRESH-A", ticker: "FRESH-A", investorType: "retail" },
@@ -222,7 +219,7 @@ describe("parent current_ter picks the retail class, not a fee-waived one", () =
       upsertFundFees([
         ter("FRESH", 0, { fundClassName: "FRESH-A", actualRatePct: 0, rateCeilingPct: 4.49 }),
       ]);
-      expect(findFunds({}).find((f) => f.projId === "FRESH")?.ter).toBe(4.49);
+      expect(findFunds({}).find((f) => f.projId === "FRESH")?.ter).toBeNull();
     });
   });
 

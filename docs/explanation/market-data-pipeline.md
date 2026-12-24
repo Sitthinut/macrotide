@@ -81,6 +81,15 @@ fund-name matching. The catalog of landable endpoints/fields lives in the
 returns usable fee rows for only a minority of active funds; the rest show as
 "no published fee". Wider coverage needs another source, not a crawl fix.
 
+**Checking the fees.** A class's fee is the feed's *charged* total expense, incl. VAT,
+never the prospectus maximum. `npm run check:fund-fees` compares it with the total
+printed in each fund's published factsheet PDF (RMF and index funds by default, every
+open-ended fund with `--all`) and lists gaps over 0.05 percentage points by likely
+cause. The fund company files the PDF beside the feed, so the check catches a fee on
+the wrong class, a stale or misread row, and a feed filed wrong, but not a mistake the
+company made in both. It needs `pdftotext` (Poppler) and reads `MARKET_DB_PATH`: point
+it at a copy, since opening a database migrates it.
+
 **What `invest_region` means.** The SEC's flag describes the mandate, and its codes run
 out of order: 1 foreign, 2 partly foreign, 3 *no* foreign investment, 4 both. A fund
 marked `mixed` may hold only Thai assets today, so `find_funds` says when a domestic

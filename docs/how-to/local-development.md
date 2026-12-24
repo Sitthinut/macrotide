@@ -39,6 +39,7 @@ and the code that reads each one — is the env-var table in
 | `npm run db:studio:app` / `db:studio:market` | Drizzle Studio — browse app.db or market.db |
 | `npm run jobs:close-stale` | Run the stale-session close job (e.g. `-- --dry-run`) |
 | `npm run smoke:sec -- <FUND-CODE>` | Smoke-test the Thai SEC provider (needs `SEC_API_KEY`) |
+| `npm run check:fund-fees` | Compare fund fees with the published factsheets (needs `pdftotext`; point `MARKET_DB_PATH` at a copy). See [market-data-pipeline.md](../explanation/market-data-pipeline.md#pipeline-1--the-fund-catalog-elt) |
 | `npm run market:refresh` | POST the local admin market-refresh endpoint |
 
 ## Database

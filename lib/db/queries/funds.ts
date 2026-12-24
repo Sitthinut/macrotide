@@ -197,19 +197,14 @@ export function upsertFundFees(rows: FundFeeInsert[]): void {
   // and break the period tie by the same audience tier compareClassesForList
   // uses (retail → unknown → restricted), then a deterministic class name.
   //
-  // NULLIF(rate, 0) before COALESCE: the SEC reports a `0` actual rate for a fund
-  // whose fee hasn't been actualized yet (new/IPO funds carry a ceiling but no
-  // realized expense) and an all-zero `main` placeholder row beside the real
-  // classes. A bare COALESCE(actual, ceiling) treats that `0` as a genuine fee —
-  // so a 4.49%-ceiling fund reads as "0.00%" and a multi-class fund can inherit
-  // the placeholder. Nulling the zeros makes an unactualized rate fall through to
-  // the ceiling, and a truly dataless row resolve to NULL ("no published fee"),
-  // never a fake free fund. (No Thai fund genuinely charges 0; the feed can't
-  // even express it — both fields are 0 when data is simply absent.)
+  // Only the rate actually charged counts. The SEC sends 0 for a class with no figure
+  // yet (a new fund, or the `main` placeholder beside the real classes), so NULLIF
+  // makes that "no published fee". The prospectus maximum never stands in for it: it
+  // is the legal cap, often several times the charge, not a fee anyone pays.
   const projIds = [...new Set(rows.map((r) => r.projId))];
   db.run(sql`
     UPDATE ${fundCatalog} SET current_ter = (
-      SELECT COALESCE(NULLIF(${fundFees.actualRatePct}, 0), NULLIF(${fundFees.rateCeilingPct}, 0))
+      SELECT NULLIF(${fundFees.actualRatePct}, 0)
       FROM ${fundFees}
       LEFT JOIN ${fundShareClasses}
         ON ${fundShareClasses.projId} = ${fundFees.projId}

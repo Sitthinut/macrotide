@@ -202,8 +202,18 @@ describe("a code that several funds claim", () => {
 describe("a class's current fee", () => {
   it.each([
     { name: "the rate charged", actualRatePct: 0.8, rateCeilingPct: 1.5, expected: 0.8 },
-    { name: "the ceiling without a rate", actualRatePct: null, rateCeilingPct: 1.5, expected: 1.5 },
-    { name: "the ceiling for a rate of 0", actualRatePct: 0, rateCeilingPct: 1.5, expected: 1.5 },
+    {
+      name: "unknown, not the maximum, with no rate",
+      actualRatePct: null,
+      rateCeilingPct: 1.5,
+      expected: null,
+    },
+    {
+      name: "unknown, not the maximum, for a rate of 0",
+      actualRatePct: 0,
+      rateCeilingPct: 1.5,
+      expected: null,
+    },
     { name: "nothing when both are 0", actualRatePct: 0, rateCeilingPct: 0, expected: null },
   ])("is $name", async ({ actualRatePct, rateCeilingPct, expected }) => {
     seedFund("P-FEE", "FEE-FUND");
