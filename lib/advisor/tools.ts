@@ -133,6 +133,8 @@ function fundRow(c: ShareClassListItem) {
     managementStyle: c.managementStyle,
     isIndex: c.indexType === "index",
     investRegion: c.investRegion,
+    // Null for a fund that can't invest abroad: there is no currency risk to hedge.
+    fxHedging: c.investRegion === "domestic" ? null : (c.fxHedgingPolicy ?? "unknown"),
     isFeederFund: c.isFeederFund,
     feederMasterFund: c.feederMasterFund,
   };
@@ -1455,6 +1457,10 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       "Use regionFocus (e.g. 'us', 'china', 'emerging') or sectorFocus (e.g. 'gold', " +
       "'technology') to target a PRECISE exposure — preferred over a free-text query " +
       "when you know the region/theme. " +
+      "Each fund that can invest abroad carries its stated currency-hedging policy: name it " +
+      "when comparing funds on the same index, since a hedged and an unhedged one return " +
+      "differently, and say it isn't known where it is 'unknown'; never infer it from the " +
+      "fund's name. " +
       "IMPORTANT: Macrotide is an index-investing companion. When the user asks about " +
       "an individual stock or hot theme (e.g. 'should I buy NVIDIA'), do NOT use this " +
       "tool to find that stock — instead call find_funds for the closest low-fee " +

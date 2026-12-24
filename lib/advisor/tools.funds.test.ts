@@ -71,6 +71,7 @@ function seedFund(
     investRegion,
     regionFocus,
     sectorFocus,
+    fxHedgingPolicy,
   }: {
     assetClass?: string;
     ter?: number;
@@ -80,6 +81,7 @@ function seedFund(
     investRegion?: string;
     regionFocus?: string;
     sectorFocus?: string;
+    fxHedgingPolicy?: string;
   } = {},
 ) {
   upsertFund({
@@ -93,6 +95,7 @@ function seedFund(
     investRegion: investRegion ?? null,
     regionFocus: regionFocus ?? null,
     sectorFocus: sectorFocus ?? null,
+    fxHedgingPolicy: fxHedgingPolicy ?? null,
     isFixedTerm: false,
     status: "active",
   });
@@ -115,6 +118,25 @@ function seedFund(
 // ─── find_funds ───────────────────────────────────────────────────────────────
 
 describe("advisor tools — find_funds", () => {
+  it("gives each fund's stated currency hedging, whatever its name suggests", async () => {
+    const out = (await withFresh(async () => {
+      seedFund("GLOBAL-H", { ter: 0.3, investRegion: "foreign", fxHedgingPolicy: "discretionary" });
+      seedFund("GLOBAL-UH", { ter: 0.4, investRegion: "foreign" });
+      seedFund("THAI", { ter: 0.5, investRegion: "domestic" });
+      return run(createAdvisorTools({ userId: null }).find_funds, { assetClass: "equity" });
+    })) as FundsOutput;
+
+    expect(out.funds.map((f) => [f.abbr, f.fxHedging])).toEqual([
+      ["GLOBAL-H", "discretionary"],
+      ["GLOBAL-UH", "unknown"],
+      ["THAI", null],
+    ]);
+    const text = fundsModelText(out);
+    expect(text).toContain("GLOBAL-H: 0.30% p.a. (foreign, currency: hedged at the manager's");
+    expect(text).toContain("GLOBAL-UH: 0.40% p.a. (foreign, currency: hedging unknown)");
+    expect(text).toContain("THAI: 0.50% p.a. (domestic)");
+  });
+
   it("returns funds sorted cheapest-first with TER in output", async () => {
     const result = (await withFresh(async () => {
       seedFund("CHEAP", { ter: 0.3 });

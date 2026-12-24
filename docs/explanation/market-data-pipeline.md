@@ -95,6 +95,11 @@ out of order: 1 foreign, 2 partly foreign, 3 *no* foreign investment, 4 both. A 
 marked `mixed` may hold only Thai assets today, so `find_funds` says when a domestic
 or foreign search left out `mixed` funds.
 
+**Currency hedging.** `fx_hedging_policy` comes from the profile and is stated for almost
+every fund that invests abroad. It is the fund's rule, not the hedge in place today. The
+class-level `fund_statistics.fx_hedging_ratio` isn't shown: it carries placeholders (`999`,
+and `0` where nothing was reported). Never read hedging from a fund's name.
+
 ### What the SEC API doesn't have
 
 Holdings and portfolios come from the SEC v2 endpoints named in the schema

@@ -421,6 +421,8 @@ export interface FundsOutput {
   funds: (ClassRow & {
     isIndex: boolean;
     investRegion: string | null;
+    /** 'full' | 'partial' | 'discretionary' | 'none' | 'per-class' | 'unknown'; null = domestic. */
+    fxHedging?: string | null;
     isFeederFund: boolean;
     otherClasses?: ClassRow[];
   })[];
@@ -431,6 +433,18 @@ export interface FundsOutput {
   regionNote?: string | null;
   message: string;
 }
+
+/** How a fund's stated currency-hedging policy reads; it is the fund's rule, not today's hedge. */
+const FX_HEDGING_LABEL: Record<string, string> = {
+  full: "currency: fully or almost fully hedged",
+  partial: "currency: partly hedged",
+  discretionary: "currency: hedged at the manager's discretion",
+  none: "currency: not hedged",
+  "per-class": "currency: hedging differs by share class, see the factsheet",
+  unknown: "currency: hedging unknown",
+};
+const fxTag = (fxHedging: string | null | undefined) =>
+  fxHedging ? (FX_HEDGING_LABEL[fxHedging] ?? FX_HEDGING_LABEL.unknown) : null;
 
 /** Sibling classes named per fund in the model's view; the rest are counted. */
 const MAX_SIBLINGS = 4;
@@ -460,6 +474,7 @@ function fundLine(f: FundsOutput["funds"][number]): string {
     f.isIndex ? "index" : null,
     ...classTags(f),
     f.investRegion,
+    fxTag(f.fxHedging),
     f.isFeederFund ? "feeder" : null,
     ...classCaveats(f),
   ];
@@ -480,6 +495,8 @@ export interface CheaperOutput {
   alternatives: (ClassRow & {
     isIndex: boolean;
     investRegion: string | null;
+    /** 'full' | 'partial' | 'discretionary' | 'none' | 'per-class' | 'unknown'; null = domestic. */
+    fxHedging?: string | null;
     /** Another class of the fund the user already holds. */
     sameFund?: boolean;
   })[];
@@ -498,6 +515,7 @@ export function cheaperModelText(o: CheaperOutput): string {
       f.isIndex ? "index" : null,
       ...classTags(f),
       f.investRegion,
+      fxTag(f.fxHedging),
       ...classCaveats(f),
     ];
     return `- ${f.abbr}: ${f.terLabel}${inParens(tags)}`;

@@ -289,7 +289,7 @@ describe("find_funds returns holdable share classes", () => {
       const { out, text } = await findFundsTool({ trackingIndex: "S&P 500" });
       expect(out.funds).toHaveLength(1);
       expect(out.funds[0]).toMatchObject({ abbr: "SOLO", terPct: 0.5, otherClasses: [] });
-      expect(text).toContain("- SOLO: 0.50% p.a. (index, foreign)");
+      expect(text).toContain("- SOLO: 0.50% p.a. (index, foreign, currency: hedging unknown)");
     }));
 
   it("lists a fund whose classes aren't enumerated yet under its own code, unless another fund holds it", () =>

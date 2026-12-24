@@ -473,6 +473,8 @@ export interface ShareClassListItem {
   /** 'index' = pure passive (PN/PM); 'active' = everything else, incl. unknown style. */
   indexType: "index" | "active";
   investRegion: string | null;
+  /** The fund's currency-hedging policy (`fund_catalog.fx_hedging_policy`); null = not stated. */
+  fxHedgingPolicy: string | null;
   isFeederFund: boolean;
   /** Master fund name when this is a feeder fund; null otherwise. */
   feederMasterFund: string | null;
@@ -554,6 +556,7 @@ function toListItem(p: FundWithTer, c: ClassFacts, ter: number | null): ShareCla
     managementStyle: p.managementStyle,
     indexType: indexTypeFromManagementStyle(p.managementStyle),
     investRegion: p.investRegion,
+    fxHedgingPolicy: p.fxHedgingPolicy,
     isFeederFund: p.isFeederFund,
     feederMasterFund: p.feederMasterFund,
     distributionPolicy: c.distributionPolicy,
