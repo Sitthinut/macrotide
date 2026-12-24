@@ -25,6 +25,7 @@ import {
   MAX_CHAT_ATTACHMENTS,
   visionDecisionFor,
 } from "@/lib/advisor/image-turn";
+import { acceptedMessages } from "@/lib/advisor/incoming-messages";
 import { classifyReasoningIntent } from "@/lib/advisor/intent";
 import { ADVISOR_SYSTEM_PROMPT } from "@/lib/advisor/system-prompt";
 import { createAdvisorTools } from "@/lib/advisor/tools";
@@ -679,6 +680,10 @@ async function answerTurn(req: Request, turn: Turn): Promise<Response> {
       body.messages.length === 0 ||
       !body.messages.every((m) => isObj(m))
     ) {
+      return NextResponse.json({ error: "expected_messages" }, { status: 400 });
+    }
+    body.messages = acceptedMessages(body.messages);
+    if (body.messages.length === 0) {
       return NextResponse.json({ error: "expected_messages" }, { status: 400 });
     }
 

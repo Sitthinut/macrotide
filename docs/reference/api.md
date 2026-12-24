@@ -85,7 +85,7 @@ or rename a route.
 
 | Route | Methods | Purpose |
 |---|---|---|
-| `/api/chat` | POST | Streaming chat; injects memory, runs Advisor tool-calls |
+| `/api/chat` | POST | Streaming chat; injects memory, runs Advisor tool-calls. Takes `user` and `assistant` messages holding text and image attachments as data URLs; anything else in a message is left out |
 | `/api/chat/capabilities` | GET | Reports which optional chat features are available for this session (e.g. `imageUpload`); computed server-side because the relevant config and the demo cookie are not visible to the client; purely informational — the chat route enforces the actual capability gates |
 | `/api/chat/threads` | GET, POST | List / create chat threads |
 | `/api/chat/threads/[id]` | GET, PATCH, DELETE | Read / rename / soft-delete a thread |
