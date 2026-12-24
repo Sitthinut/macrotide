@@ -6,6 +6,7 @@
 // context — see lib/db/queries/scope.ts), identical to journal/buckets/chat.
 import "server-only";
 import { and, desc, eq, gt, inArray, isNotNull, isNull, like, lt, sql } from "drizzle-orm";
+import { boundedQuery } from "@/lib/search/bounded-query";
 import { getDb, getDbContext, getUserId } from "../context";
 import { memoryLinks, userPreferences } from "../schema";
 import { ownedBy, ownerId } from "./scope";
@@ -62,7 +63,7 @@ function toFtsMatch(query: string): string | null {
  * is truncated. Empty/blank queries return no rows.
  */
 export function recall(query: string, limit = 50): RecallResult {
-  const match = toFtsMatch(query);
+  const match = toFtsMatch(boundedQuery(query));
   if (match === null) return { rows: [], total: 0 };
   const sqlite = getDbContext().appSqlite;
   const userId = getUserId();

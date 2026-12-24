@@ -6,6 +6,7 @@
 // matching thread (newest activity first), preferring a message snippet when
 // the body matched, falling back to a title-only match.
 import "server-only";
+import { boundedQuery } from "@/lib/search/bounded-query";
 import { getDbContext, getUserId } from "../context";
 import type { ChatThread } from "./chat";
 
@@ -86,8 +87,8 @@ export interface SearchThreadsOptions {
  */
 export function searchThreads(query: string, opts: SearchThreadsOptions = {}): ThreadSearchHit[] {
   const limit = opts.limit ?? 20;
-  const match = toFtsMatchQuery(query);
-  const trimmed = query.trim();
+  const trimmed = boundedQuery(query);
+  const match = toFtsMatchQuery(trimmed);
   if (match === null || trimmed === "") return [];
 
   const sqlite = getDbContext().appSqlite;

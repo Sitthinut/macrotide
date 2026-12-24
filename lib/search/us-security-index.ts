@@ -21,6 +21,7 @@ import type { MarketDb } from "../db/context";
 import { getMarketDb } from "../db/context";
 import { usSecurities } from "../db/schema";
 import { cleanUsSecurityName } from "../market/us-security-name";
+import { boundedQuery } from "./bounded-query";
 import { expandQuery } from "./fund-index";
 
 interface UsDoc {
@@ -124,7 +125,7 @@ export function searchUsSymbolsScored(
   query: string,
   db: MarketDb = getMarketDb(),
 ): ScoredUsSymbol[] {
-  const trimmed = query.trim();
+  const trimmed = boundedQuery(query);
   if (!trimmed) return [];
   const index = getIndex(db);
   if (index.documentCount === 0) return [];

@@ -21,6 +21,7 @@ import MiniSearch from "minisearch";
 import type { MarketDb } from "../db/context";
 import { getMarketDb } from "../db/context";
 import { feederMasterMap, fundCatalog, fundShareClasses } from "../db/schema";
+import { boundedQuery } from "./bounded-query";
 
 // ─── Index nickname / alias expansion ────────────────────────────────────────
 
@@ -253,7 +254,7 @@ export interface ScoredFundId {
  * descending score order.
  */
 export function searchFundIdsScored(query: string, db: MarketDb = getMarketDb()): ScoredFundId[] {
-  const trimmed = query.trim();
+  const trimmed = boundedQuery(query);
   if (!trimmed) return [];
   const index = getIndex(db);
   if (index.documentCount === 0) return [];
