@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { type LedgerTxn, reduceLots } from "./lots";
+import {
+  type CostBasisMethod,
+  compareTxns,
+  foldTickerCase,
+  type LedgerTxn,
+  reduceLots,
+  sumPositions,
+} from "./lots";
 
 // Synthetic data only (EXAMPLE-FUND-*), never real fund codes.
 const A = "EXAMPLE-FUND-A";
+const B = "EXAMPLE-FUND-B";
 
 function tx(p: Partial<LedgerTxn> & Pick<LedgerTxn, "kind" | "amount">): LedgerTxn {
   return { ticker: A, tradeDate: "2024-01-01", ...p };
@@ -273,7 +281,6 @@ describe("reduceLots — anchors (opening / snapshot)", () => {
 
 describe("reduceLots — multi-ticker", () => {
   it("keeps positions independent and aggregates the basis timeline", () => {
-    const B = "EXAMPLE-FUND-B";
     const r = reduceLots([
       { ticker: A, kind: "buy", units: 10, amount: -100, tradeDate: "2024-01-01" },
       { ticker: B, kind: "buy", units: 5, amount: -250, tradeDate: "2024-01-02" },
@@ -460,5 +467,548 @@ describe("reduceLots — several portfolios in one ledger", () => {
       { bucketId: "p1", ticker: A, units: 6, costBasis: 60, avgCost: 10 },
       { bucketId: "p2", ticker: A, units: 2, costBasis: 40, avgCost: 20 },
     ]);
+  });
+});
+
+const METHODS: CostBasisMethod[] = ["average", "fifo"];
+/** Rows one day apart, in the order given. */
+const daily = (...rows: Parameters<typeof tx>[0][]): LedgerTxn[] =>
+  rows.map((r, i) => tx({ tradeDate: `2024-01-${String(i + 1).padStart(2, "0")}`, ...r }));
+
+describe.each(METHODS)("reduceLots — rules shared by both methods (%s)", (method) => {
+  const fold = (...rows: Parameters<typeof tx>[0][]) => reduceLots(daily(...rows), method);
+  const last = (r: ReturnType<typeof reduceLots>) => r.basisTimeline.at(-1);
+
+  it("reports every line of a buy, sell, dividend and fee", () => {
+    const r = fold(
+      { id: 1, kind: "buy", units: 10, amount: -100 },
+      { id: 2, kind: "sell", units: 4, amount: 60 },
+      { id: 3, kind: "dividend", amount: 5 },
+      { id: 4, kind: "fee", amount: -2 },
+    );
+    expect(r).toEqual({
+      method,
+      positions: [{ ticker: A, units: 6, costBasis: 60, avgCost: 10 }],
+      positionsByBucket: [{ bucketId: "", ticker: A, units: 6, costBasis: 60, avgCost: 10 }],
+      realized: [
+        {
+          id: 2,
+          ticker: A,
+          tradeDate: "2024-01-02",
+          unitsSold: 4,
+          proceeds: 60,
+          costRemoved: 40,
+          realizedGain: 20,
+        },
+      ],
+      realizedTotal: 20,
+      income: [{ ticker: A, tradeDate: "2024-01-03", amount: 5 }],
+      incomeTotal: 5,
+      expenses: [{ ticker: A, tradeDate: "2024-01-04", amount: 2 }],
+      expenseTotal: 2,
+      warnings: [],
+      basisTimeline: [
+        { date: "2024-01-01", costBasis: 100, netInvested: 100 },
+        { date: "2024-01-02", costBasis: 60, netInvested: 40 },
+        { date: "2024-01-03", costBasis: 60, netInvested: 40 },
+        { date: "2024-01-04", costBasis: 60, netInvested: 40 },
+      ],
+      positionTimeline: new Map([
+        [
+          A,
+          [
+            { date: "2024-01-01", units: 10, costBasis: 100 },
+            { date: "2024-01-02", units: 6, costBasis: 60 },
+            { date: "2024-01-03", units: 6, costBasis: 60 },
+            { date: "2024-01-04", units: 6, costBasis: 60 },
+          ],
+        ],
+      ]),
+    });
+  });
+
+  it("folds fractions of a unit like any other amount", () => {
+    const r = fold(
+      { kind: "buy", units: 0.5, amount: -5 },
+      { kind: "split", units: 0.5, amount: 0 },
+      { kind: "sell", units: 0.125, amount: 4 },
+      { kind: "snapshot", units: 0.25, pricePerUnit: 0.5, amount: 0 },
+    );
+    expect(r.positionTimeline.get(A)).toEqual([
+      { date: "2024-01-01", units: 0.5, costBasis: 5 },
+      { date: "2024-01-02", units: 0.25, costBasis: 5 },
+      { date: "2024-01-03", units: 0.125, costBasis: 2.5 },
+      { date: "2024-01-04", units: 0.25, costBasis: 0.125 },
+    ]);
+    const cash = fold(
+      { kind: "deposit", units: 0.5, amount: -0.25, fxToThb: 0.5 },
+      { kind: "withdraw", units: 0.25, amount: 0.125 },
+      { kind: "cash_balance", units: 0.75, amount: 0, fxToThb: 0.5 },
+    );
+    expect(cash.positionTimeline.get(A)).toEqual([
+      { date: "2024-01-01", units: 0.5, costBasis: 0.25 },
+      { date: "2024-01-02", units: 0.25, costBasis: 0.125 },
+      { date: "2024-01-03", units: 0.75, costBasis: 0.375 },
+    ]);
+    expect(cash.basisTimeline.map((p) => p.netInvested)).toEqual([0, 0, 0]);
+  });
+
+  it.each([
+    undefined,
+    null,
+    0,
+    -3,
+  ])("skips a trade or split whose units are %s, with a warning", (units) => {
+    const r = fold(
+      { kind: "buy", units: 10, amount: -100 },
+      { kind: "buy", units, amount: -50 },
+      { kind: "sell", units, amount: 50 },
+      { kind: "split", units, amount: 0 },
+    );
+    expect(r.positions).toEqual([{ ticker: A, units: 10, costBasis: 100, avgCost: 10 }]);
+    expect(r.realized).toEqual([]);
+    expect(last(r)?.netInvested).toBe(100);
+    expect(r.warnings).toEqual([
+      {
+        code: "missing_units",
+        ticker: A,
+        tradeDate: "2024-01-02",
+        detail: "buy has no positive units",
+      },
+      {
+        code: "missing_units",
+        ticker: A,
+        tradeDate: "2024-01-03",
+        detail: "sell has no positive units",
+      },
+      {
+        code: "missing_ratio",
+        ticker: A,
+        tradeDate: "2024-01-04",
+        detail: "split has no positive ratio (set units = post:pre ratio)",
+      },
+    ]);
+  });
+
+  it.each([undefined, null, 0, -3])("ignores a cash move whose units are %s", (units) => {
+    const r = fold(
+      { kind: "deposit", units: 10, amount: -10 },
+      { kind: "deposit", units, amount: 0 },
+      { kind: "withdraw", units, amount: 0 },
+    );
+    expect(r.positions).toEqual([{ ticker: A, units: 10, costBasis: 10, avgCost: 1 }]);
+    expect(r.warnings).toEqual([]);
+  });
+
+  it.each([undefined, null, 0, -3])("clears the position on a balance of %s units", (units) => {
+    for (const kind of ["opening", "snapshot"] as const) {
+      const r = fold(
+        { kind: "buy", units: 10, amount: -100 },
+        { ticker: B, kind: "buy", units: 1, amount: -7 },
+        { kind, units, pricePerUnit: 5, amount: 0 },
+      );
+      expect(r.positions.map((p) => p.ticker)).toEqual([B]);
+      expect(r.positionTimeline.get(A)?.at(-1)).toMatchObject({ units: 0, costBasis: 0 });
+      expect(last(r)).toMatchObject({ costBasis: 7, netInvested: 7 });
+      expect(r.warnings).toEqual([]);
+    }
+    const cash = fold(
+      { kind: "deposit", units: 10, amount: -10 },
+      { kind: "cash_balance", units, amount: 0, fxToThb: 30 },
+    );
+    expect(cash.positions).toEqual([]);
+    expect(cash.positionTimeline.get(A)?.at(-1)).toMatchObject({ units: 0, costBasis: 0 });
+  });
+
+  it("starts a fresh known cost after a zero balance clears an unknown one", () => {
+    const r = fold(
+      { kind: "opening", units: 10, amount: 0 },
+      { kind: "snapshot", units: 0, amount: 0 },
+      { kind: "buy", units: 4, amount: -80 },
+    );
+    expect(r.positions).toEqual([{ ticker: A, units: 4, costBasis: 80, avgCost: 20 }]);
+  });
+
+  it("keeps the cost unknown through buys, splits and partial sells", () => {
+    const r = fold(
+      { ticker: B, kind: "buy", units: 1, amount: -7 },
+      { kind: "opening", units: 10, amount: 0 },
+      { kind: "buy", units: 5, amount: -100 },
+      { kind: "split", units: 2, amount: 0 },
+      { kind: "sell", units: 12, amount: 90 },
+    );
+    expect(r.positions).toEqual([
+      { ticker: A, units: 18, costBasis: null, avgCost: null },
+      { ticker: B, units: 1, costBasis: 7, avgCost: 7 },
+    ]);
+    expect(r.realized).toEqual([]);
+    expect(r.basisTimeline.map((p) => p.costBasis)).toEqual([7, 7, 7, 7, 7]);
+    expect(r.warnings).toEqual([
+      {
+        code: "cost_unknown",
+        ticker: A,
+        tradeDate: "2024-01-02",
+        detail: "opening has no average cost — gains and return are unavailable until you add one",
+      },
+    ]);
+  });
+
+  it.each([undefined, null, 0, -4])("reads a balance's average cost of %s as not given", (p) => {
+    const carried = fold(
+      { kind: "buy", units: 10, amount: -100 },
+      { kind: "snapshot", units: 12, pricePerUnit: p, amount: 0 },
+    );
+    expect(carried.positions).toEqual([{ ticker: A, units: 12, costBasis: 120, avgCost: 10 }]);
+    expect(carried.warnings).toEqual([]);
+    const fresh = fold({ kind: "opening", units: 12, pricePerUnit: p, amount: 0 });
+    expect(fresh.positions).toEqual([{ ticker: A, units: 12, costBasis: null, avgCost: null }]);
+  });
+
+  it("has no cost to carry onto a balance entered after a full exit", () => {
+    const r = fold(
+      { kind: "buy", units: 10, amount: -100 },
+      { kind: "sell", units: 10, amount: 150 },
+      { kind: "snapshot", units: 5, amount: 0 },
+    );
+    expect(r.positions).toEqual([{ ticker: A, units: 5, costBasis: null, avgCost: null }]);
+  });
+
+  it("carries the average of several buys onto a balance without a cost", () => {
+    const r = fold(
+      { kind: "buy", units: 10, amount: -100 },
+      { kind: "buy", units: 10, amount: -300 },
+      { kind: "snapshot", units: 40, amount: 0 },
+    );
+    expect(r.positions).toEqual([{ ticker: A, units: 40, costBasis: 800, avgCost: 20 }]);
+    expect(last(r)).toEqual({ date: "2024-01-03", costBasis: 800, netInvested: 800 });
+  });
+
+  it("flags selling more than is held, and only that", () => {
+    const r = fold(
+      { kind: "buy", units: 10, amount: -100 },
+      { kind: "buy", units: 10, amount: -100 },
+      { kind: "sell", units: 20, amount: 300 },
+      { kind: "sell", units: 5, amount: 40 },
+      { kind: "buy", units: 2, amount: -30 },
+      { kind: "sell", units: 3, amount: 50 },
+    );
+    const oversell = (day: number, sold: number, held: number) => ({
+      code: "oversell",
+      ticker: A,
+      tradeDate: `2024-01-0${day}`,
+      detail: `sold ${sold} units but only ${held} held`,
+    });
+    expect(r.warnings).toEqual([oversell(4, 5, 0), oversell(6, 3, 2)]);
+    expect(r.realized.map((e) => [e.unitsSold, e.costRemoved, e.realizedGain])).toEqual([
+      [20, 200, 100],
+      [5, 0, 40],
+      [3, 30, 20],
+    ]);
+    expect(r.positions).toEqual([]);
+  });
+
+  it("sells with nothing ever bought without a cost", () => {
+    const r = fold({ kind: "sell", units: 5, amount: 40 }, { kind: "buy", units: 2, amount: -30 });
+    expect(r.warnings.map((w) => w.detail)).toEqual(["sold 5 units but only 0 held"]);
+    expect(r.realized[0]).toMatchObject({ costRemoved: 0, realizedGain: 40 });
+    expect(r.positions).toEqual([{ ticker: A, units: 2, costBasis: 30, avgCost: 15 }]);
+  });
+
+  it("moves no units on a dividend or fee, even one that states them", () => {
+    const r = fold(
+      { kind: "dividend", amount: 5 },
+      { kind: "buy", units: 2, amount: -30 },
+      { kind: "dividend", units: 2, amount: 5 },
+      { kind: "fee", units: 2, amount: -5 },
+    );
+    expect(r.positionTimeline.get(A)?.map((c) => [c.units, c.costBasis])).toEqual([
+      [0, 0],
+      [2, 30],
+      [2, 30],
+      [2, 30],
+    ]);
+  });
+
+  it("counts a cost given later in full, and books a balance as neither income nor expense", () => {
+    const r = fold(
+      { kind: "opening", units: 10, amount: -500 },
+      { kind: "snapshot", units: 10, pricePerUnit: 50, amount: -500 },
+    );
+    expect(last(r)?.netInvested).toBe(500);
+    expect(r.income).toEqual([]);
+    expect(r.expenses).toEqual([]);
+  });
+
+  it("keeps an unknown cost unknown when cash is added, until the cash balance is set", () => {
+    const rows = [
+      { kind: "opening", units: 10, amount: 0 },
+      { kind: "deposit", units: 5, amount: -5 },
+    ] as const;
+    const r = fold(...rows);
+    expect(r.positionsByBucket).toEqual([
+      { bucketId: "", ticker: A, units: 15, costBasis: null, avgCost: null },
+    ]);
+    expect(last(r)?.costBasis).toBe(0);
+    const set = fold(...rows, { kind: "cash_balance", units: 20, amount: 0 });
+    expect(set.positions).toEqual([{ ticker: A, units: 20, costBasis: 20, avgCost: 1 }]);
+    const costed = fold(...rows, { kind: "snapshot", units: 10, pricePerUnit: 50, amount: 0 });
+    expect(last(costed)?.netInvested).toBe(500);
+  });
+
+  it("ignores a split with nothing held", () => {
+    const r = fold({ kind: "split", units: 2, amount: 0 }, { kind: "buy", units: 2, amount: -30 });
+    expect(r.positions).toEqual([{ ticker: A, units: 2, costBasis: 30, avgCost: 15 }]);
+  });
+
+  it("treats float dust after a full exit as zero, but keeps a small holding", () => {
+    // 0.1 + 0.2 leaves 0.30000000000000004 units.
+    const exit = fold(
+      { kind: "buy", units: 0.1, amount: -1 },
+      { kind: "buy", units: 0.2, amount: -2 },
+      { kind: "sell", units: 0.3, amount: 5 },
+    );
+    expect(exit.positions).toEqual([]);
+    expect(exit.warnings).toEqual([]);
+    expect(exit.positionTimeline.get(A)?.at(-1)).toMatchObject({ units: 0, costBasis: 0 });
+    // 0.8 − 0.1 leaves 0.7000000000000001, so the dust comes from the sells here.
+    const other = fold(
+      { kind: "buy", units: 0.8, amount: -8 },
+      { kind: "sell", units: 0.1, amount: 1 },
+      { kind: "sell", units: 0.7, amount: 7 },
+      { kind: "buy", units: 1, amount: -20 },
+    );
+    expect(other.positions).toEqual([{ ticker: A, units: 1, costBasis: 20, avgCost: 20 }]);
+
+    const small = fold({ kind: "buy", units: 0.0005, amount: -1 });
+    expect(small.positions).toEqual([{ ticker: A, units: 0.0005, costBasis: 1, avgCost: 2000 }]);
+  });
+
+  it.each([
+    undefined,
+    null,
+    0,
+    -30,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+  ])("values cash at face when its rate is %s", (fxToThb) => {
+    const r = fold({ kind: "deposit", units: 10, amount: -10, fxToThb });
+    expect(r.positions).toEqual([{ ticker: A, units: 10, costBasis: 10, avgCost: 1 }]);
+  });
+
+  it("flags withdrawing more cash than is held and books no gain", () => {
+    const r = fold(
+      { kind: "deposit", units: 10, amount: -10 },
+      { kind: "withdraw", units: 15, amount: 15 },
+    );
+    expect(r.warnings).toEqual([
+      {
+        code: "oversell",
+        ticker: A,
+        tradeDate: "2024-01-02",
+        detail: "sold 15 units but only 10 held",
+      },
+    ]);
+    expect(r.positions).toEqual([]);
+    expect(r.realized).toEqual([]);
+  });
+
+  it("lists positions by ticker, whatever order they were opened in", () => {
+    const C = "EXAMPLE-FUND-C";
+    for (const order of [
+      [C, A, B],
+      [B, C, A],
+      [A, B, C],
+    ]) {
+      const r = fold(
+        ...order.map((ticker) => ({ ticker, kind: "buy", units: 1, amount: -1 }) as const),
+      );
+      expect(r.positions.map((p) => p.ticker)).toEqual([A, B, C]);
+    }
+  });
+
+  it("folds rows without a portfolio together with those of the unnamed one", () => {
+    const r = fold(
+      { kind: "buy", units: 1, amount: -1 },
+      { bucketId: "", kind: "buy", units: 1, amount: -3 },
+    );
+    expect(r.positionsByBucket).toEqual([
+      { bucketId: "", ticker: A, units: 2, costBasis: 4, avgCost: 2 },
+    ]);
+  });
+
+  it("folds spellings of one ticker into one position", () => {
+    const r = fold(
+      { ticker: "example-fund-a", kind: "buy", units: 1, amount: -1 },
+      { ticker: A, kind: "buy", units: 1, amount: -3 },
+    );
+    expect(r.positions).toEqual([{ ticker: A, units: 2, costBasis: 4, avgCost: 2 }]);
+  });
+});
+
+describe("reduceLots — FIFO lots", () => {
+  it("is not the default method", () => {
+    expect(reduceLots([]).method).toBe("average");
+  });
+
+  it("sells through several lots, oldest first, and starts over after an exit", () => {
+    const r = reduceLots(
+      daily(
+        { kind: "buy", units: 2, amount: -20 },
+        { kind: "buy", units: 3, amount: -60 },
+        { kind: "buy", units: 5, amount: -150 },
+        { kind: "sell", units: 6, amount: 240 },
+        { kind: "sell", units: 4, amount: 160 },
+        { kind: "buy", units: 1, amount: -50 },
+      ),
+      "fifo",
+    );
+    // 2 @ 10 + 3 @ 20 + 1 @ 30, then the 4 left @ 30.
+    expect(r.realized.map((e) => e.costRemoved)).toEqual([110, 120]);
+    expect(r.positionTimeline.get(A)?.map((c) => [c.units, c.costBasis])).toEqual([
+      [2, 20],
+      [5, 80],
+      [10, 230],
+      [4, 120],
+      [0, 0],
+      [1, 50],
+    ]);
+    expect(r.basisTimeline.map((p) => p.costBasis)).toEqual([20, 80, 230, 120, 0, 50]);
+  });
+});
+
+describe("compareTxns", () => {
+  const order = (a: Partial<LedgerTxn>, b: Partial<LedgerTxn>) => {
+    const [x, y] = [a, b].map((r) => tx({ kind: "buy", amount: 0, ...r }));
+    return [Math.sign(compareTxns(x, y)), Math.sign(compareTxns(y, x))];
+  };
+  const early = "2024-05-01 08:00:00";
+  const late = "2024-05-01 09:00:00";
+
+  it("orders by trade date, then entry time, then id", () => {
+    expect(
+      order(
+        { tradeDate: "2024-01-01", createdAt: late, id: 9 },
+        { tradeDate: "2024-01-02", createdAt: early, id: 1 },
+      ),
+    ).toEqual([-1, 1]);
+    expect(order({ createdAt: early, id: 9 }, { createdAt: late, id: 1 })).toEqual([-1, 1]);
+    expect(order({ createdAt: early, id: 1 }, { createdAt: early, id: 9 })).toEqual([-1, 1]);
+    expect(order({ createdAt: early, id: 1 }, { createdAt: early, id: 1 })).toEqual([0, 0]);
+  });
+
+  it("puts a row without an entry time or id first", () => {
+    expect(order({ id: 9 }, { createdAt: early, id: 1 })).toEqual([-1, 1]);
+    expect(order({}, { id: 1 })).toEqual([-1, 1]);
+  });
+
+  it("decides whether a same-day buy is averaged into a sell", () => {
+    const buy = tx({ id: 1, kind: "buy", units: 1, amount: -10, tradeDate: "2024-01-01" });
+    const more = tx({ id: 3, kind: "buy", units: 1, amount: -30, createdAt: early });
+    const sell = tx({ id: 2, kind: "sell", units: 1, amount: 50, createdAt: late });
+    const gain = (...rows: LedgerTxn[]) => reduceLots(rows).realizedTotal;
+    expect(gain(sell, more, buy)).toBe(30);
+    expect(gain(sell, { ...more, createdAt: late }, buy)).toBe(40);
+  });
+});
+
+describe("foldTickerCase", () => {
+  const row = (ticker: string, tradeDate: string) => ({ ticker, tradeDate });
+  const names = (...rows: ReturnType<typeof row>[]) => foldTickerCase(rows).map((r) => r.ticker);
+
+  it("uses the spelling of the latest trade date, in any row order", () => {
+    const [jan, feb, mar] = [
+      row("abc", "2024-01-01"),
+      row("Abc", "2024-02-01"),
+      row("ABC", "2024-03-01"),
+    ];
+    for (const rows of [
+      [jan, feb, mar],
+      [mar, feb, jan],
+      [feb, mar, jan],
+      [mar, jan, feb],
+    ])
+      expect(names(...rows)).toEqual(["ABC", "ABC", "ABC"]);
+  });
+
+  it("uses the last row's spelling on a same-date tie", () => {
+    expect(names(row("ABC", "2024-01-01"), row("abc", "2024-01-01"))).toEqual(["abc", "abc"]);
+    expect(names(row("abc", "2024-01-01"), row("ABC", "2024-01-01"))).toEqual(["ABC", "ABC"]);
+  });
+
+  it("ignores surrounding spaces and leaves other tickers and blanks alone", () => {
+    expect(
+      names(
+        row(" abc ", "2024-01-01"),
+        row("ABC", "2024-01-02"),
+        row("xyz", "2024-01-03"),
+        row("", "2024-01-04"),
+      ),
+    ).toEqual(["ABC", "ABC", "xyz", ""]);
+    expect(names(row("abc", "2024-01-01"), row(" ABC ", "2024-01-02"))).toEqual([" ABC ", " ABC "]);
+  });
+
+  it("changes only the ticker, and returns unchanged rows as they are", () => {
+    const rows = [
+      { ...row("abc", "2024-01-01"), note: "kept" },
+      { ...row("ABC", "2024-01-02"), note: "same" },
+    ];
+    const out = foldTickerCase(rows);
+    expect(out[0]).toEqual({ ticker: "ABC", tradeDate: "2024-01-01", note: "kept" });
+    expect(out[1]).toBe(rows[1]);
+  });
+});
+
+describe("sumPositions", () => {
+  const pos = (units: number, costBasis: number | null) => ({
+    ticker: A,
+    units,
+    costBasis,
+    avgCost: costBasis === null ? null : costBasis / units,
+  });
+
+  it("adds units and cost, and averages over the total", () => {
+    expect(sumPositions([pos(1, 10), pos(3, 90)])).toEqual({
+      ticker: A,
+      units: 4,
+      costBasis: 100,
+      avgCost: 25,
+    });
+    expect(sumPositions([pos(0.5, 10)])).toEqual(pos(0.5, 10));
+  });
+
+  it("has no cost as soon as one part's is unknown", () => {
+    const unknown = { ticker: A, units: 4, costBasis: null, avgCost: null };
+    expect(sumPositions([pos(1, 10), pos(3, null)])).toEqual(unknown);
+    expect(sumPositions([pos(3, null), pos(1, 10)])).toEqual(unknown);
+  });
+
+  it("is empty for no positions", () => {
+    expect(sumPositions([])).toEqual({ ticker: "", units: 0, costBasis: 0, avgCost: null });
+  });
+});
+
+describe("reduceLots — known errors", () => {
+  // The buy already counted its 500, then the costed balance counts it again: 2000.
+  it.fails("counts a buy onto an unknown cost once when the cost is given later", () => {
+    const r = reduceLots(
+      daily(
+        { kind: "opening", units: 100, amount: 0 },
+        { kind: "buy", units: 50, amount: -500 },
+        { kind: "snapshot", units: 150, pricePerUnit: 10, amount: 0 },
+      ),
+    );
+    expect(r.basisTimeline.at(-1)).toMatchObject({ costBasis: 1500, netInvested: 1500 });
+  });
+
+  // Above about 8.4 million units, float rounding exceeds the dust limit: 1.9e-9 stay held.
+  it.fails("closes a position of millions of units on a full exit", () => {
+    const r = reduceLots(
+      daily(
+        { kind: "deposit", units: 2_121_232.93, amount: -2_121_232.93 },
+        { kind: "deposit", units: 6_267_540.36, amount: -6_267_540.36 },
+        { kind: "withdraw", units: 8_388_773.29, amount: 8_388_773.29 },
+      ),
+    );
+    expect(r.positions).toEqual([]);
   });
 });
