@@ -25,7 +25,7 @@ export const MAX_TICKER_LENGTH = 64;
 export const MAX_EXTERNAL_ID_LENGTH = 512;
 /** Importable order rows in one sync (years of history across many plans is a
  *  few thousand). */
-export const MAX_SYNC_ROWS = 50_000;
+export const MAX_SYNC_ROWS = 20_000;
 /** Request body size. Exports carry the broker's raw order objects, so a long
  *  history runs to a few megabytes. */
 export const MAX_SYNC_BODY_BYTES = 25 * 1024 * 1024;

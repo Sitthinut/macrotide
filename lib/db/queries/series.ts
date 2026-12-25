@@ -1,5 +1,6 @@
 import "server-only";
 import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { nextTurn } from "@/lib/api/work-turns";
 import { BASE_CURRENCY, inferHoldingCurrency } from "@/lib/market/currency";
 import { buildFxConverter, fxRatesForHoldings } from "@/lib/market/fx";
 import { quoteCacheKey, tickerKey } from "@/lib/market/sources";
@@ -498,14 +499,10 @@ export async function getPortfolioSeries(
   // no rates; the converter degrades gracefully if a rate is cold (rateOn →
   // null) and reports which currencies failed via `missing`.
   const fx = await buildFxConverter(currencies, range, dates);
+  await nextTurn();
 
   const filled = new Map<string, Map<string, number>>();
   for (const [key, byDate] of rowsByKey) filled.set(key, forwardFill(byDate, dates));
-  // A date is estimate-priced for a key until its first CACHED nav lands.
-  const isEstimated = (key: string, d: string): boolean => {
-    const first = firstCachedByKey.get(key);
-    return first === undefined || d < first;
-  };
 
   const perBucket: Record<string, SeriesPoint[]> = {};
   const netInvestedByBucket: Record<string, SeriesPoint[]> = {};
@@ -542,10 +539,22 @@ export async function getPortfolioSeries(
       costBySellId,
     );
 
-    const tickerWalkers: [string, (d: string) => PositionCheckpoint | null][] = [];
-    for (const [ticker, checkpoints] of positionTimeline) {
-      tickerWalkers.push([ticker, stepWalker(checkpoints)]);
-    }
+    // Everything about a position that doesn't change by date is looked up here, once.
+    const walkers = [...positionTimeline].map(([ticker, checkpoints]) => {
+      const key = keyByBucketTicker.get(navTickerKey(bucketId, ticker));
+      const isCash = key !== undefined && keyMeta.get(key)?.quoteSource === "cash";
+      return {
+        ticker,
+        at: stepWalker<PositionCheckpoint>(checkpoints),
+        isCash,
+        isReserved: isCash && !!reservedAccounts?.has(cashAccountKey(bucketId, ticker)),
+        navs: key === undefined ? undefined : filled.get(key),
+        firstCached: key === undefined ? undefined : firstCachedByKey.get(key),
+        currency: isCash
+          ? (cashCurrency.get(navTickerKey(bucketId, ticker)) ?? BASE_CURRENCY)
+          : ((key === undefined ? undefined : currencyByKey.get(key)) ?? "USD"),
+      };
+    });
     const cashAt = stepWalker<CashPoint>(cashTimeline);
     let running = 0;
     const contributions = externalFlows.map((f) => {
@@ -605,41 +614,39 @@ export async function getPortfolioSeries(
       // below); reserved tracked apart so the pill can carve either slice.
       let heldCashThb = 0;
       let reservedCashThb = 0;
-      for (const [ticker, at] of tickerWalkers) {
-        const cp = at(d);
+      for (const w of walkers) {
+        const cp = w.at(d);
         if (!cp || cp.units <= UNIT_EPSILON) continue;
-        const key = keyByBucketTicker.get(`${bucketId} ${tickerKey(ticker)}`);
         // Cash: priced EXACTLY at 1.0 in its currency (no NAV), converted to THB.
         // A null rate (cold FX) drops it, reported via missingFx; never estimated.
-        if (key !== undefined && keyMeta.get(key)?.quoteSource === "cash") {
-          const rate = fx.rateOn(
-            cashCurrency.get(navTickerKey(bucketId, ticker)) ?? BASE_CURRENCY,
-            d,
-          );
+        if (w.isCash) {
+          const rate = fx.rateOn(w.currency, d);
           if (rate === null) continue;
           const thb = cp.units * rate;
           value += thb;
           heldCashThb += thb;
-          if (reservedAccounts?.has(cashAccountKey(bucketId, ticker))) reservedCashThb += thb;
+          if (w.isReserved) reservedCashThb += thb;
           continue;
         }
-        const nav = key === undefined ? undefined : filled.get(key)?.get(d);
-        if (nav !== undefined && key !== undefined) {
+        const nav = w.navs?.get(d);
+        if (nav !== undefined) {
           // Convert native value → THB at this date's rate. A null rate (cold
           // FX cache) drops the holding from the total rather than summing raw
           // foreign NAV as if it were baht — reported via missingFx below.
-          const rate = fx.rateOn(currencyByKey.get(key) ?? "USD", d);
+          const rate = fx.rateOn(w.currency, d);
           if (rate === null) continue;
           const thb = cp.units * nav * rate;
           value += thb;
-          if (isEstimated(key, d)) estimatedByDate.set(d, (estimatedByDate.get(d) ?? 0) + thb);
+          // Estimated until the first CACHED nav lands.
+          if (w.firstCached === undefined || d < w.firstCached)
+            estimatedByDate.set(d, (estimatedByDate.get(d) ?? 0) + thb);
         } else if (cp.costBasis !== null && cp.costBasis > 0) {
           // Held but unpriceable on this date: carry at remaining cost (THB) —
           // contribution-without-growth beats vanishing from the chart.
           value += cp.costBasis;
           estimatedByDate.set(d, (estimatedByDate.get(d) ?? 0) + cp.costBasis);
         } else {
-          unpriced.add(ticker);
+          unpriced.add(w.ticker);
         }
       }
       series.push({ date: d, value });
@@ -878,6 +885,7 @@ export async function getHoldingValueSeries(
   if (dates.length === 0) return EMPTY_HOLDING_SERIES;
 
   const fx = await buildFxConverter(new Set(parts.map((p) => p.currency)), range, dates);
+  await nextTurn();
   const filled = new Map(keys.map((k) => [k, forwardFill(rowsByKey.get(k) ?? new Map(), dates)]));
   const isEstimated = (key: string, d: string): boolean => {
     const first = firstCached.get(key);

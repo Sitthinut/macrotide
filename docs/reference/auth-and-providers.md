@@ -298,9 +298,16 @@ Some ceilings are shared by everyone, and each caller has a smaller part of them
 | 600 token calls a minute | 60 a minute per user | Only grants this server issued |
 | 60 requests a minute naming an app nobody has approved yet (its metadata document is fetched) | 10 a minute per address, 20 per app host | Approved apps never count, so they keep working |
 | 200 demo messages an hour | 40 an hour per address (four whole demos) | Only messages that can be answered |
+| 500 price series an hour fetched from a provider for demos | 100 an hour per address (a signed-in user: 500 an hour of their own) | Only series nobody has fetched that day; past it, cached prices are served |
 | 60 screenshot model calls a minute (`OCR_GLOBAL_LIMIT_PER_MIN`) | Twice that in ten minutes per user (60 screenshots by default) | Only readable images |
 
-The demo-message and screenshot ones bound real spending. The OAuth ones are in [lib/mcp/oauth-limits.ts](../../lib/mcp/oauth-limits.ts), the others in [lib/api/rate-limit.ts](../../lib/api/rate-limit.ts).
+The demo-message and screenshot ones bound real spending. The OAuth ones are in [lib/mcp/oauth-limits.ts](../../lib/mcp/oauth-limits.ts), price fetches in [lib/market/lookup-limit.ts](../../lib/market/lookup-limit.ts), the others in [lib/api/rate-limit.ts](../../lib/api/rate-limit.ts).
+
+### Fair turns
+
+The app is one process, and SQLite reads and the math on them run to the end before anything else can. So each caller's database work goes one block at a time, with other people's requests let in between ([lib/api/work-turns.ts](../../lib/api/work-turns.ts)). After 2 seconds of work in a minute a caller's blocks are spaced out to leave others half the time; after **20 seconds** (5 for a demo session), or with 100 requests already waiting, they get 429 `busy` with `Retry-After` until the minute is over. `withDb`, the broker import token and every MCP tool take turns, and code that goes on to heavy work after waiting for something calls `nextTurn()`. There is no limit on how many people are signed in or use the app at once.
+
+Bodies over 2 MB (a sync, a chat with pictures) are held in memory while they arrive: **3** at once per caller, 20 in all, and none may take longer than 2 minutes (408 `too_slow`).
 
 ## Accounts and storage
 

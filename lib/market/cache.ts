@@ -2,6 +2,7 @@ import "server-only";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { getMarketDb } from "@/lib/db/context";
 import { fundQuotes, fundShareClasses, navHistory } from "@/lib/db/schema";
+import { mayFetchMarketData } from "./lookup-limit";
 import { primeFundResolution, SEC_THAILAND_SOURCE } from "./providers/sec-thailand";
 import { rangeStartDate, type SeriesInterval, type SeriesRange } from "./providers/types";
 import { resolveProviderChain } from "./registry";
@@ -27,6 +28,7 @@ const RETIRED_FAIL_BACKOFF_MS = 7 * 24 * 60 * 60_000;
 // 429'd symbol from being re-hit on every page load — that hammer-loop is what
 // provokes more 429s. Process-local; resets on restart, which is fine.
 const recentFailures = new Map<string, number>();
+const MAX_FAILURES = 10_000;
 
 // The cache table (fund_quotes / nav_history) is keyed by a single TEXT column
 // called `ticker` for historical reasons. We namespace inserts by combining
@@ -133,7 +135,7 @@ export async function getCachedSeries(
   const backoffMs = retired ? RETIRED_FAIL_BACKOFF_MS : FAIL_BACKOFF_MS;
   const backingOff = lastFail !== undefined && Date.now() - lastFail < backoffMs;
 
-  if (!backingOff) {
+  if (!backingOff && mayFetchMarketData()) {
     // Try each matching provider in preference order — keyed source first,
     // keyless fallback next — so one upstream's outage (e.g. Yahoo 429) doesn't
     // blank the symbol when another source can serve it.
@@ -166,6 +168,8 @@ export async function getCachedSeries(
     }
     // Every provider failed. Back off this key, then serve the last good values
     // rather than blanking the symbol; only surface the error on a cold cache.
+    if (recentFailures.size >= MAX_FAILURES)
+      recentFailures.delete(recentFailures.keys().next().value ?? key); // the oldest
     recentFailures.set(key, Date.now());
     // A retired class's full history is all there will ever be: once a full fetch
     // has come back EMPTY, record it as attempted so no later read (a page load,

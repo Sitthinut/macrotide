@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { isRateLimited, rateLimit } from "@/lib/api/rate-limit";
+import { BusyError } from "@/lib/api/work-turns";
 import { getAppDb } from "@/lib/db/context";
 import { type Bucket, listBuckets } from "@/lib/db/queries/buckets";
 import { fundLinkText } from "@/lib/db/queries/fund-links";
@@ -244,7 +245,7 @@ export function makeWriter(w: WriteContext) {
           resetsAt: e.refusal.resetsAt.toISOString(),
         });
       }
-      if (e instanceof ToolInputError) return fail(e.message);
+      if (e instanceof ToolInputError || e instanceof BusyError) return fail(e.message);
       const noRoom = storageRefusalOf(e);
       if (noRoom) return fail(STORAGE_MESSAGES[noRoom], { error: noRoom });
       // Anything else is ours, not the caller's: don't hand internals to the model.

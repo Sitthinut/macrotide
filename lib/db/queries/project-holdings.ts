@@ -21,7 +21,7 @@ import {
 import type { Holding, HoldingRow } from "./holdings";
 import { foldableEvents, heldEvents } from "./resolve-derived-units";
 import type { Transaction, TransactionInsert } from "./transactions";
-import { getUsSecurityFigi, resolveUsHolding } from "./us-securities";
+import { getUsSecurityFigi, resolveUsHolding, usSecuritiesByKey } from "./us-securities";
 
 /** Case-insensitive ticker match for a WHERE clause (#235): tickers are stored in
  * official catalog case, so a cascade/lookup must fold case to stay correct even
@@ -243,10 +243,10 @@ function reconcileRows(
   // for one key (a case drift, "voo" + "VOO"), keep the first and DROP the rest, or
   // both would overlay the one folded position and double-count it.
   const byKey = new Map<string, (typeof existing)[number]>();
-  const dupIds: number[] = [];
+  const dupIds = new Set<number>();
   for (const h of existing) {
     if (!h.positionKey) continue;
-    if (byKey.has(h.positionKey)) dupIds.push(h.id);
+    if (byKey.has(h.positionKey)) dupIds.add(h.id);
     else byKey.set(h.positionKey, h);
   }
   const now = new Date().toISOString();
@@ -279,11 +279,27 @@ function reconcileRows(
   });
   const claimed = new Set<number>();
   const rowOf = new Map<string, (typeof existing)[number]>();
-  const unclaimed = (h: (typeof existing)[number]) => !claimed.has(h.id) && !dupIds.includes(h.id);
+  const unclaimed = (h: (typeof existing)[number]) => !claimed.has(h.id) && !dupIds.has(h.id);
   const free = (h: (typeof existing)[number], fund: (typeof want)[number]["fund"]) =>
     unclaimed(h) && (!fund || !h.catalogProjId || h.catalogProjId === fund.projId);
-  const showsCode = (h: (typeof existing)[number], w: (typeof want)[number]) =>
-    w.codes.some((c) => tickerKey(c) === tickerKey(h.ticker));
+  // Rows by the code they show and by the class they are anchored to, each in the
+  // rows' own order, so a pass looks at the few that can match and not at every row.
+  const order = new Map(existing.map((h, i) => [h.id, i]));
+  const rowsBy = (keyOf: (h: (typeof existing)[number]) => string) => {
+    const groups = new Map<string, typeof existing>();
+    for (const h of existing) {
+      const group = groups.get(keyOf(h));
+      if (group) group.push(h);
+      else groups.set(keyOf(h), [h]);
+    }
+    return groups;
+  };
+  const byCode = rowsBy((h) => tickerKey(h.ticker));
+  const byAnchor = rowsBy((h) => `${h.catalogProjId}\n${h.catalogClassName}`);
+  const showing = (w: (typeof want)[number]) =>
+    [...new Set(w.codes.map(tickerKey))]
+      .flatMap((code) => byCode.get(code) ?? [])
+      .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
   const passes: ((w: (typeof want)[number]) => (typeof existing)[number] | undefined)[] = [
     (w) => {
       const keyed = byKey.get(w.key);
@@ -291,15 +307,10 @@ function reconcileRows(
     },
     (w) =>
       w.fund
-        ? existing.find(
-            (h) =>
-              h.catalogProjId === w.fund?.projId &&
-              h.catalogClassName === w.fund?.className &&
-              free(h, w.fund),
-          )
+        ? byAnchor.get(`${w.fund.projId}\n${w.fund.className}`)?.find((h) => free(h, w.fund))
         : undefined,
-    (w) => existing.find((h) => free(h, w.fund) && showsCode(h, w)),
-    (w) => existing.find((h) => !h.positionKey && unclaimed(h) && showsCode(h, w)),
+    (w) => showing(w).find((h) => free(h, w.fund)),
+    (w) => showing(w).find((h) => !h.positionKey && unclaimed(h)),
   ];
   for (const pass of passes)
     for (const w of want) {
@@ -321,6 +332,9 @@ function reconcileRows(
     else if (h.positionKey && h.positionKey !== key)
       tx.update(holdings).set({ positionKey: null }).where(eq(holdings.id, h.id)).run();
   }
+  const usByKey = usSecuritiesByKey(
+    positions.filter((p) => p.quoteSource === "market").map((p) => p.ticker),
+  );
   for (const p of positions) {
     const key = storedKey(p.ticker);
     const f = facts.get(key);
@@ -352,7 +366,8 @@ function reconcileRows(
     // US (`market`) holdings anchor on the rename-persistent FIGI from the US
     // catalog (null until the symbol is FIGI-enriched, then the bare ticker
     // anchors — like a Thai class with no ISIN).
-    const usFigi = p.quoteSource === "market" ? getUsSecurityFigi(p.ticker) : null;
+    const usFigi =
+      p.quoteSource === "market" ? (usByKey.get(tickerKey(p.ticker))?.figi ?? null) : null;
     if (prev) {
       // Refresh only the ledger-carried identity; leave metadata untouched. No
       // position columns to write — units/avgCost are folded on read.

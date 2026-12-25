@@ -91,6 +91,9 @@ and opens an `AsyncLocalStorage` scope so every `getDb()` call inside it routes
 to the right app.db automatically. **Any route that queries must run inside
 `withDb`**, or demo writes would leak into the owner DB.
 
+It is also where a request waits for its caller's turn, so one person's heavy
+requests don't hold up everyone on the one thread ([fair turns](../reference/auth-and-providers.md#fair-turns)).
+
 The subtle case: `streamText`'s `onFinish` callback fires *after* `withDb`
 returns, so the chat route captures the context and re-enters it with
 `runWithDbContext`. This pattern is mandatory for any deferred write — the

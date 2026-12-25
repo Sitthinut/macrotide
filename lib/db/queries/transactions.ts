@@ -111,9 +111,21 @@ export function insertTransactionsDeduped(rows: TransactionInsert[]): {
   const skipped = rows.length - toInsert.length;
   if (toInsert.length === 0) return { inserted: [], skipped };
 
-  const inserted = db.transaction((tx) =>
-    toInsert.map((r) => tx.insert(transactions).values(r).returning().get()),
-  );
+  // Many rows to a statement: a long history has thousands, and a statement each would
+  // take most of the time. Ids are handed out in order, so sorting restores the rows'.
+  const inserted = db.transaction((tx) => {
+    const out: Transaction[] = [];
+    for (let i = 0; i < toInsert.length; i += 200)
+      out.push(
+        ...tx
+          .insert(transactions)
+          .values(toInsert.slice(i, i + 200))
+          .returning()
+          .all()
+          .sort((a, b) => a.id - b.id),
+      );
+    return out;
+  });
   rebuildHoldingsForBuckets(toInsert.map((r) => r.bucketId));
   return { inserted, skipped };
 }

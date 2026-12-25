@@ -7,7 +7,7 @@ import { getDb, getMarketDb } from "../context";
 import { fundCatalog, fundShareClasses, transactions } from "../schema";
 import { listFundsUnderCode, navTickerFor, resolveCatalogSymbol } from "./funds";
 import type { Holding } from "./holdings";
-import { resolveUsHolding } from "./us-securities";
+import { resolveUsHoldings } from "./us-securities";
 
 export interface CatalogHoldingMetadata {
   thaiName: string | null;
@@ -291,12 +291,15 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
   const boundMetadata = catalogMetadataForClasses(
     thai.flatMap((r) => (r.sym && isBound(r.h) ? [r.sym] : [])),
   );
+  const usHoldings = holdings.filter((h) => h.quoteSource === "market");
+  const usRows = resolveUsHoldings(usHoldings);
+  const usOf = new Map(usHoldings.map((h, i) => [h, usRows[i]]));
   return resolved.map(({ h, sym }) => withEvidencedEnd(enrichOne(h, sym)));
 
   function enrichOne(h: T, sym: (typeof resolved)[number]["sym"]): T {
     if (h.quoteSource === "cash") return h;
     if (h.quoteSource === "market") {
-      const us = resolveUsHolding({ ticker: h.ticker, catalogFigi: h.catalogFigi });
+      const us = usOf.get(h);
       if (!us) return h;
       // Catalog owns the name; keep a non-null asset class the catalog lacks, and
       // overlay the CURRENT symbol after a rename (ledger keeps the old code).

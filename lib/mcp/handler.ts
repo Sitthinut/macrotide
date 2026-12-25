@@ -21,6 +21,7 @@ import { requireMcpAuth } from "@better-auth/mcp";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { clientIp, type RateLimitConfig, rateLimit } from "@/lib/api/rate-limit";
 import { readJsonBody } from "@/lib/api/read-json-body";
+import { SlowBodyError } from "@/lib/api/work-turns";
 import { auth } from "@/lib/auth";
 import { baseURL, mcpEnabled, mcpResource } from "@/lib/auth/base-url";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
@@ -101,7 +102,11 @@ export async function serveForPrincipal(req: Request, principal: McpPrincipal): 
   if (!principal.userId) return invalidToken("The credential names no user.");
   if (!principal.scopes.has(MCP_READ_SCOPE)) return insufficientScope(MCP_READ_SCOPE);
   noteRequestUser(principal.userId);
-  const body = await readJsonBody(req, MAX_MCP_BODY_BYTES);
+  const body = await readJsonBody(req, MAX_MCP_BODY_BYTES).catch((e) => {
+    if (e instanceof SlowBodyError) return e;
+    throw e;
+  });
+  if (body instanceof SlowBodyError) return jsonRpcError(408, body.message);
   if (!body.ok) {
     return body.reason === "too_large"
       ? jsonRpcError(413, "The request is too large.")

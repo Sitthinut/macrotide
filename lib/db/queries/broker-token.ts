@@ -1,7 +1,7 @@
 import "server-only";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { getUserId } from "../context";
-import { getSetting, listSettings, setSetting } from "./settings";
+import { getSetting, listSettingsUnder, setSetting } from "./settings";
 
 /**
  * Constant-time string equality, so token verification doesn't leak a
@@ -65,13 +65,8 @@ export function rotateBrokerImportToken(): string {
  */
 export function resolveBrokerImportTokenUser(token: string): string | null | undefined {
   if (!token) return undefined;
-  for (const row of listSettings()) {
-    if (
-      typeof row.key === "string" &&
-      row.key.startsWith(PREFIX) &&
-      typeof row.value === "string" &&
-      constantTimeEqual(row.value, token)
-    ) {
+  for (const row of listSettingsUnder(PREFIX)) {
+    if (typeof row.value === "string" && constantTimeEqual(row.value, token)) {
       const suffix = row.key.slice(PREFIX.length);
       return suffix === "owner" ? null : suffix;
     }

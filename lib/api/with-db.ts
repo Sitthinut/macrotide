@@ -2,6 +2,7 @@ import "server-only";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { storageErrorResponse } from "@/lib/api/storage-response";
+import { refusedResponse, takeTurn } from "@/lib/api/work-turns";
 import { requireUser } from "@/lib/auth/require-user";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import { type DbContext, runWithDbContext } from "@/lib/db/context";
@@ -155,8 +156,11 @@ export async function withDb<T>(
   }
 
   try {
+    await takeTurn(ctx);
     return await runWithDbContext(ctx, async () => fn(ctx));
   } catch (e) {
+    const refused = refusedResponse(e);
+    if (refused) return refused as T;
     // A demo's database has a size limit (lib/db/demo.ts); what didn't fit isn't kept.
     if (ctx.isDemo && (e as { code?: unknown } | null)?.code === "SQLITE_FULL") {
       return NextResponse.json({ error: "demo_full" }, { status: 413 }) as T;

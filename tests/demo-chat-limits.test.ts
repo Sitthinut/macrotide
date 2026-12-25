@@ -193,16 +193,19 @@ describe("the turns all demos share", () => {
   it("leave most to others when one address takes all it can", async () => {
     const session = demo();
     const limits = globalThis as { __macrotideRateBuckets?: Map<string, unknown> };
+    const work = globalThis as { __macrotideWork?: Map<string, unknown> };
     let answered = 0;
     for (let i = 0; i < 60; i++) {
       limits.__macrotideRateBuckets?.delete("chat:203.0.113.9"); // the per-minute limit
       session.chatTurnsUsed = 0;
+      work.__macrotideWork?.clear();
       const text = await (await chat(say("hello"), "203.0.113.9")).text();
       if (!text.includes(BUSY)) answered += 1;
     }
     expect(answered).toBe(40);
     for (let i = 0; i < 160; i++) {
       session.chatTurnsUsed = 0;
+      work.__macrotideWork?.clear(); // nor the time they take together
       expect(await (await chat(say("hello"))).text(), String(i)).not.toContain(BUSY);
     }
     session.chatTurnsUsed = 0;

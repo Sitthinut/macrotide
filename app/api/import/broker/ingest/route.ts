@@ -4,6 +4,7 @@ import { withImportToken } from "@/lib/api/broker-token-auth";
 import { readJsonBody } from "@/lib/api/read-json-body";
 import { foreignWriteRefusal } from "@/lib/api/same-origin";
 import { withDb } from "@/lib/api/with-db";
+import { nextTurn } from "@/lib/api/work-turns";
 import { getDb } from "@/lib/db/context";
 import {
   brokerConnectionKey,
@@ -333,6 +334,7 @@ async function sync(req: Request): Promise<NextResponse> {
       ? (exportData as { source: string }).source.trim() || undefined
       : undefined;
   const connectors = await getConnectors();
+  await nextTurn(); // parsing and saving a long history is the heaviest thing here
   const matched = exportSource ? connectors.find((c) => c.sourceTag === exportSource) : undefined;
   // The source keys per-user settings rows, so only a configured connector's
   // tag is accepted.

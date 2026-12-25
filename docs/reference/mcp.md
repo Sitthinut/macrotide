@@ -105,7 +105,7 @@ can't reach the endpoint.
 | 401 `invalid_token` | Bad, expired or revoked token; unknown, revoked or expired API key; grant disconnected |
 | 403 `insufficient_scope` | Token or key lacks `macrotide:read` |
 | 429 + `Retry-After` | Over the per-user rate limit, or one more failed credential from an address over its limit |
-| Tool result with `isError` | `storage_full` or `database_full`: there is no room to save it, and nothing was saved. |
+| Tool result with `isError` | `storage_full` or `database_full`: there is no room to save it, and nothing was saved. Or the user's apps and pages asked for too much at once: retry in a minute |
 
 ### API keys
 

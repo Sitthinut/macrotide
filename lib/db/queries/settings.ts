@@ -1,5 +1,5 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { and, eq, gte, lt } from "drizzle-orm";
 import { getDb, getUserId } from "../context";
 import { settings } from "../schema";
 
@@ -19,8 +19,13 @@ export function setSetting(key: string, value: unknown): void {
     .run();
 }
 
-export function listSettings(): Array<{ key: string; value: unknown }> {
-  return getDb().select().from(settings).all();
+/** The settings whose key starts with `prefix`, without reading any other. */
+export function listSettingsUnder(prefix: string): Array<{ key: string; value: unknown }> {
+  return getDb()
+    .select()
+    .from(settings)
+    .where(and(gte(settings.key, prefix), lt(settings.key, `${prefix}\uffff`)))
+    .all();
 }
 
 export function deleteSetting(key: string): void {

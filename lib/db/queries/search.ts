@@ -95,21 +95,21 @@ export function searchThreads(query: string, opts: SearchThreadsOptions = {}): T
   const deletedClause = opts.includeDeleted ? "" : "AND t.deleted_at IS NULL";
   const owner = ownerScope();
 
-  // Message-body matches, one row per matching message ordered best-first by
-  // bm25 (lower = more relevant). FTS5 auxiliary functions (bm25/snippet) can't
-  // be wrapped in a GROUP BY aggregate, so we dedupe to the strongest hit per
-  // thread in JS below.
-  const messageRows = sqlite
+  // Message-body matches, best first by bm25 (lower = more relevant); the first of a
+  // thread is its strongest. A common word matches most of a long history, so only the
+  // thread and rank are read for each, and excerpts are cut just for the threads shown.
+  const bestMessage = new Map<string, number>();
+  for (const r of sqlite
     .prepare(
-      `SELECT t.*,
-              snippet(chat_messages_fts, 0, '[', ']', '…', 10) AS snippet
+      `SELECT m.id, m.thread_id AS threadId
        FROM chat_messages_fts
        JOIN chat_messages m ON m.id = chat_messages_fts.rowid
        JOIN chat_threads t ON t.id = m.thread_id
        WHERE chat_messages_fts MATCH ? AND m.role != 'summary' ${deletedClause} ${owner.clause}
        ORDER BY bm25(chat_messages_fts)`,
     )
-    .all(match, ...owner.params) as Array<ThreadRowRaw & { snippet: string | null }>;
+    .all(match, ...owner.params) as { id: number; threadId: string }[])
+    if (!bestMessage.has(r.threadId)) bestMessage.set(r.threadId, r.id);
 
   // Title matches: one LIKE per token, all required (AND).
   const titleTokens = trimmed.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -124,22 +124,28 @@ export function searchThreads(query: string, opts: SearchThreadsOptions = {}): T
           .all(...titleTokens.map((t) => `%${t}%`), ...owner.params) as ThreadRowRaw[]);
 
   // Merge by thread id. A thread matched on body, title, or both.
-  const hits = new Map<string, ThreadSearchHit>();
-  for (const r of messageRows) {
-    // messageRows is ordered best-first; keep the strongest snippet per thread.
-    if (hits.has(r.id)) continue;
-    hits.set(r.id, { thread: hydrateThread(r), snippet: r.snippet, matchedOn: "message" });
-  }
-  for (const r of titleRows) {
-    const existing = hits.get(r.id);
-    if (existing) {
-      existing.matchedOn = "both";
-    } else {
-      hits.set(r.id, { thread: hydrateThread(r), snippet: null, matchedOn: "title" });
-    }
-  }
+  const titled = new Set(titleRows.map((r) => r.id));
+  const threads = [...titleRows];
+  const readThread = sqlite.prepare("SELECT * FROM chat_threads WHERE id = ?");
+  for (const id of bestMessage.keys())
+    if (!titled.has(id)) threads.push(readThread.get(id) as ThreadRowRaw);
 
-  return Array.from(hits.values())
-    .sort((a, b) => b.thread.updatedAt.localeCompare(a.thread.updatedAt))
-    .slice(0, limit);
+  const snippet = sqlite
+    .prepare(
+      `SELECT snippet(chat_messages_fts, 0, '[', ']', '…', 10) FROM chat_messages_fts
+       WHERE chat_messages_fts MATCH ? AND rowid = ?`,
+    )
+    .pluck();
+  return threads
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+    .slice(0, limit)
+    .map((r) => {
+      const messageId = bestMessage.get(r.id);
+      return {
+        thread: hydrateThread(r),
+        snippet:
+          messageId === undefined ? null : ((snippet.get(match, messageId) as string) ?? null),
+        matchedOn: messageId === undefined ? "title" : titled.has(r.id) ? "both" : "message",
+      };
+    });
 }

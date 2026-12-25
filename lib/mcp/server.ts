@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { createAdvisorTools } from "@/lib/advisor/tools";
+import { BusyError, takeTurn } from "@/lib/api/work-turns";
 import { type DbContext, runWithDbContext } from "@/lib/db/context";
 import { listBuckets } from "@/lib/db/queries/buckets";
 import { withFundReads } from "@/lib/db/queries/fund-links";
@@ -110,6 +111,7 @@ function withNext(text: string, next: string[]): string {
 
 function errorResult(e: unknown): ToolResult {
   const message = e instanceof Error ? e.message : String(e);
+  if (e instanceof BusyError) return { isError: true, content: [{ type: "text", text: message }] };
   return {
     isError: true,
     content: [
@@ -292,7 +294,10 @@ export function buildMcpServer(principal: McpPrincipal, ctx: DbContext): McpServ
       }`,
     },
   );
-  const inCtx = <T>(fn: () => T | Promise<T>) => runWithDbContext(ctx, fn) as Promise<T>;
+  const inCtx = async <T>(fn: () => T | Promise<T>): Promise<T> => {
+    await takeTurn(ctx);
+    return await runWithDbContext(ctx, fn);
+  };
   const advisor = createAdvisorTools({ userId: principal.userId }) as unknown as Record<
     string,
     AdvisorTool

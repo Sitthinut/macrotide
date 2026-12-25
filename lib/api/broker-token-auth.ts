@@ -1,5 +1,6 @@
 import "server-only";
 import { storageErrorResponse } from "@/lib/api/storage-response";
+import { refusedResponse, takeTurn } from "@/lib/api/work-turns";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import { type DbContext, runWithDbContext } from "@/lib/db/context";
 import { resolveBrokerImportTokenUser } from "@/lib/db/queries/broker-token";
@@ -35,10 +36,11 @@ export async function withImportToken<T>(
   if (userId) noteRequestUser(userId);
   try {
     const ctx = { ...base, userId };
+    await takeTurn(ctx);
     return { ok: true, value: await runWithDbContext(ctx, async () => fn()) };
   } catch (e) {
     // A route returns this as its response, like withDb's.
-    const noRoom = storageErrorResponse(e);
+    const noRoom = refusedResponse(e) ?? storageErrorResponse(e);
     if (noRoom) return { ok: true, value: noRoom as T };
     throw e;
   }

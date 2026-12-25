@@ -11,6 +11,7 @@ import { NextResponse } from "next/server";
 import { withDb } from "@/lib/api/with-db";
 import { bumpUsSymbolDemand } from "@/lib/db/queries/us-securities";
 import { warmUsSecurity } from "@/lib/jobs/warm-us-security";
+import { mayFetchMarketData } from "@/lib/market/lookup-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +25,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ symbol
     bumpUsSymbolDemand(symbol);
     // Stale-gated: a no-op once warm. The client doesn't await this POST, so the
     // fetch latency on a cold ticker doesn't block the UI.
-    await warmUsSecurity(symbol);
+    if (mayFetchMarketData()) await warmUsSecurity(symbol);
     return NextResponse.json({ ok: true });
   });
 }

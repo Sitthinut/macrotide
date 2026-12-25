@@ -153,9 +153,9 @@ describe("no API route exposes the settings table", () => {
     expect(existsSync(join(ROOT, "app/api/settings/route.ts"))).toBe(false);
   });
 
-  it("only the broker-token module lists every settings row", () => {
+  it("only the broker-token module reads other users' settings rows", () => {
     const users = [...walk(join(ROOT, "app")), ...walk(join(ROOT, "lib"))]
-      .filter((f) => /\blistSettings\b/.test(readFileSync(f, "utf8")))
+      .filter((f) => /\blistSettings/.test(readFileSync(f, "utf8")))
       .map((f) => relative(ROOT, f))
       .sort();
     expect(users).toEqual(["lib/db/queries/broker-token.ts", "lib/db/queries/settings.ts"]);

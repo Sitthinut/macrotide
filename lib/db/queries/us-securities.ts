@@ -304,17 +304,6 @@ export function listSymbolsMissingFigi(limit: number): string[] {
     .map((r) => r.symbol);
 }
 
-/** Current active catalog symbol for a composite FIGI — the rename resolution. */
-export function resolveUsSecurityByFigi(figi: string): UsSecurity | undefined {
-  const f = figi.trim();
-  if (!f) return undefined;
-  return getMarketDb()
-    .select()
-    .from(usSecurities)
-    .where(and(eq(usSecurities.figi, f), eq(usSecurities.status, "active")))
-    .get();
-}
-
 /** A symbol's stored FIGI (lets anchor-binding reuse the catalog over an API call). */
 export function getUsSecurityFigi(symbol: string): string | null {
   return getUsSecurity(symbol)?.figi ?? null;
@@ -380,22 +369,50 @@ export interface UsHoldingResolution {
  * ticker that was renamed still resolves once its old symbol left the catalog),
  * falling back to a bare-ticker match for holdings without a bound FIGI.
  */
-export function resolveUsHolding(input: {
+export function resolveUsHolding(input: UsHoldingRef): UsHoldingResolution | null {
+  return resolveUsHoldings([input])[0];
+}
+
+export interface UsHoldingRef {
   ticker: string;
   catalogFigi?: string | null;
-}): UsHoldingResolution | null {
-  const row =
-    (input.catalogFigi ? resolveUsSecurityByFigi(input.catalogFigi) : undefined) ??
-    getUsSecurity(input.ticker);
-  if (!row) return null;
-  return {
-    currentSymbol: row.symbol,
-    name: row.name,
-    assetClass: row.assetClass,
-    ter: row.ter,
-    securityType: row.securityType,
-    exposureRegion: row.exposureRegion,
-  };
+}
+
+/** {@link resolveUsHolding} for many at once, in two queries however many there are. */
+export function resolveUsHoldings(inputs: UsHoldingRef[]): (UsHoldingResolution | null)[] {
+  const figis = [...new Set(inputs.map((i) => i.catalogFigi?.trim()).filter((f) => !!f))];
+  const byFigi = new Map<string, UsSecurity>();
+  if (figis.length > 0)
+    for (const row of getMarketDb()
+      .select()
+      .from(usSecurities)
+      .where(and(inArray(usSecurities.figi, figis as string[]), eq(usSecurities.status, "active")))
+      .all())
+      if (row.figi && !byFigi.has(row.figi)) byFigi.set(row.figi, row);
+  const anchored = (i: UsHoldingRef) => byFigi.get(i.catalogFigi?.trim() ?? "");
+  const bySymbol = usSecuritiesByKey(inputs.filter((i) => !anchored(i)).map((i) => i.ticker));
+  return inputs.map((input) => {
+    const row = anchored(input) ?? bySymbol.get(tickerKey(input.ticker));
+    if (!row) return null;
+    return {
+      currentSymbol: row.symbol,
+      name: row.name,
+      assetClass: row.assetClass,
+      ter: row.ter,
+      securityType: row.securityType,
+      exposureRegion: row.exposureRegion,
+    };
+  });
+}
+
+/** The catalog rows for these symbols, by `tickerKey`. */
+export function usSecuritiesByKey(symbols: string[]): Map<string, UsSecurity> {
+  const out = new Map<string, UsSecurity>();
+  for (const row of getUsSecuritiesBySymbols(symbols)) {
+    const key = tickerKey(row.symbol);
+    if (!out.has(key)) out.set(key, row);
+  }
+  return out;
 }
 
 // ─── detail enrichment (profile + fundamentals + ratios; see lib/market/edgar.ts) ───
