@@ -31,6 +31,10 @@ function defaultToTemp(envVar: "DB_PATH" | "MARKET_DB_PATH", name: string): void
 defaultToTemp("DB_PATH", "app");
 defaultToTemp("MARKET_DB_PATH", "market");
 
+// Suites that make many accounts aren't about how fast accounts may be made; the one
+// that is sets its own limit.
+process.env.MAX_SIGNUPS_PER_HOUR ??= "0";
+
 // Remove the per-worker temp DBs (and their WAL sidecars — journal_mode=WAL is
 // set in lib/db/client.ts) when the worker process exits, so repeated local
 // runs don't accumulate stale files in the OS temp dir.

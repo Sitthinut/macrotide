@@ -5,6 +5,7 @@ import { requestInfo } from "./request-info";
 
 export type SecurityEvent =
   | "account_created"
+  | "sign_up_refused"
   | "sign_in"
   | "sign_out_everywhere"
   | "passkey_added"

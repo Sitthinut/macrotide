@@ -97,11 +97,13 @@ TRUSTED_TIER_MODELS=openrouter/free,openrouter/auto
 # DAILY_TOKEN_BUDGET_PUBLIC=20000
 # DAILY_CENTS_BUDGET_PUBLIC=50
 # MODEL_PRICES={"google/gemini-2.5-flash":{"in":0.3,"out":2.5}}
-# Storage limits (defaults shown; 0 = off). Set DATABASE_LIMIT_MB with the
+# Storage and account limits (defaults shown; 0 = off). Set DATABASE_LIMIT_MB with the
 # disk in mind: data/backups/ keeps up to 30 daily copies of app.db beside it.
 # USER_STORAGE_LIMIT_MB=50
 # DATABASE_LIMIT_MB=2048
 # MIN_FREE_DISK_MB=1024
+# MAX_ACCOUNTS=10000
+# MAX_SIGNUPS_PER_HOUR=60
 # Separate key so demo traffic never burns the owner quota (hardening item):
 DEMO_OPENROUTER_API_KEY=sk-or-...
 SEC_API_KEY=...     # same subscription key works in every environment

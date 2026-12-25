@@ -1,4 +1,5 @@
 import { OTHER_ACCOUNT_CODE } from "./confirming";
+import { isSignUpRefusal, SIGN_UP_MESSAGES } from "./sign-up-messages";
 
 /**
  * Map a better-auth OAuth `?error=<code>` redirect to friendly copy. The codes
@@ -12,6 +13,7 @@ import { OTHER_ACCOUNT_CODE } from "./confirming";
  */
 export function oauthErrorMessage(code: string | null): string | null {
   if (!code) return null;
+  if (isSignUpRefusal(code)) return SIGN_UP_MESSAGES[code];
   switch (code) {
     case "account_not_linked":
     case "unable_to_link_account":

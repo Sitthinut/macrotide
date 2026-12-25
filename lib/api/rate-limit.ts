@@ -105,7 +105,7 @@ export function isRateLimited(key: string, cfg: RateLimitConfig, cost = 1): bool
  * a generic value when none are present. Trusts only the first hop — we
  * assume Caddy/nginx in front when deployed.
  */
-export function clientAddress(req: Request): string {
+export function clientAddress(req: Pick<Request, "headers">): string {
   const cf = req.headers.get("cf-connecting-ip");
   if (cf) return cf;
   const xfwd = req.headers.get("x-forwarded-for");
@@ -135,7 +135,7 @@ function ipv6Groups(address: string): number[] | null {
  * /64 and can send from any address in it, so it counts as one; an IPv4 address
  * written as IPv6 (`::ffff:192.0.2.1`) counts as that IPv4 address.
  */
-export function clientIp(req: Request): string {
+export function clientIp(req: Pick<Request, "headers">): string {
   const address = clientAddress(req);
   const groups = ipv6Groups(address);
   if (!groups) return address;

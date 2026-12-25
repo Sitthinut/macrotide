@@ -8,6 +8,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { jwt } from "better-auth/plugins";
 import { and, eq, inArray } from "drizzle-orm";
+import { clientIp } from "@/lib/api/rate-limit";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import { runWithDbContext } from "@/lib/db/context";
 import {
@@ -34,6 +35,16 @@ import { idTokenEmail } from "./id-token";
 import { isMintedPlaceholder, isPlaceholderEmail, placeholderEmail } from "./placeholder-email";
 import { socialProvidersConfig } from "./providers";
 import { provisionNewUser } from "./provision";
+import {
+  endOldestSessions,
+  MAX_NAME_LENGTH,
+  MAX_PASSKEYS,
+  sweepExpiredSignIns,
+  trimProfile,
+  trimUserAgent,
+} from "./session-limits";
+import { signUpRefusal } from "./sign-up-limits";
+import { SIGN_UP_MESSAGES } from "./sign-up-messages";
 
 const SOCIAL_PROVIDERS = ["google"];
 
@@ -315,6 +326,26 @@ export const auth = betterAuth({
           message: "Create an account with a passkey or with Google.",
         });
       }
+      if (ctx.path === "/passkey/verify-registration" || ctx.path === "/passkey/update-passkey") {
+        const { name } = (ctx.body ?? {}) as { name?: unknown };
+        if (typeof name === "string" && name.trim().length > MAX_NAME_LENGTH) {
+          throw new APIError("BAD_REQUEST", {
+            code: "NAME_TOO_LONG",
+            message: `Use a name of up to ${MAX_NAME_LENGTH} characters.`,
+          });
+        }
+        const current = await getSessionFromCtx(ctx);
+        if (
+          ctx.path === "/passkey/verify-registration" &&
+          current &&
+          passkeyIds(current.user.id).length >= MAX_PASSKEYS
+        ) {
+          throw new APIError("BAD_REQUEST", {
+            code: "TOO_MANY_PASSKEYS",
+            message: `You have ${MAX_PASSKEYS} passkeys. Remove one you no longer use first.`,
+          });
+        }
+      }
       // better-auth asks for a recent sign-in itself when a passkey is added or a
       // provider unlinked. These give, or take away, a way in just the same. The app
       // never calls `continue`, which carries on with a signed request that may have
@@ -435,6 +466,22 @@ export const auth = betterAuth({
   databaseHooks: {
     user: {
       create: {
+        // Every way to sign up creates its account here, so the limits on that are here.
+        before: async (newUser, ctx) => {
+          const headers = ctx?.request?.headers ?? ctx?.headers ?? new Headers();
+          const refusal = signUpRefusal(clientIp({ headers }));
+          if (refusal) {
+            logSecurityEvent("sign_up_refused", { outcome: "failed", detail: refusal });
+            throw new APIError(
+              refusal === "sign_ups_busy" ? "TOO_MANY_REQUESTS" : "SERVICE_UNAVAILABLE",
+              {
+                code: refusal,
+                message: SIGN_UP_MESSAGES[refusal],
+              },
+            );
+          }
+          return { data: { ...newUser, ...trimProfile(newUser) } };
+        },
         after: async (newUser: { id: string }) => {
           await runWithDbContext(
             {
@@ -450,12 +497,29 @@ export const auth = betterAuth({
           );
         },
       },
+      update: {
+        before: async (patch) => ({
+          data: { ...patch, ...trimProfile(patch) },
+        }),
+      },
+    },
+    session: {
+      create: {
+        before: async (newSession) => ({
+          data: { ...newSession, userAgent: trimUserAgent(newSession.userAgent) },
+        }),
+        after: async (newSession: { userId: string }) => {
+          endOldestSessions(newSession.userId);
+          sweepExpiredSignIns();
+        },
+      },
     },
     // Every authorization code passes here, whichever endpoint issued it.
     verification: {
       create: {
         after: async (verification: { value: string }, ctx) => {
           logCodeWithoutConsent(verification, ctx?.request);
+          sweepExpiredSignIns();
         },
       },
     },

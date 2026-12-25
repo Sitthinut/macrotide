@@ -300,9 +300,11 @@ Some ceilings are shared by everyone, and each caller has a smaller part of them
 | 200 demo messages an hour | 40 an hour per address (four whole demos) | Only messages that can be answered |
 | 60 screenshot model calls a minute (`OCR_GLOBAL_LIMIT_PER_MIN`) | Twice that in ten minutes per user (60 screenshots by default) | Only readable images |
 
-The OAuth ones are in [lib/mcp/oauth-limits.ts](../../lib/mcp/oauth-limits.ts), the others in [lib/api/rate-limit.ts](../../lib/api/rate-limit.ts).
+The demo-message and screenshot ones bound real spending. The OAuth ones are in [lib/mcp/oauth-limits.ts](../../lib/mcp/oauth-limits.ts), the others in [lib/api/rate-limit.ts](../../lib/api/rate-limit.ts).
 
-## Storage
+## Accounts and storage
+
+New accounts, by passkey or Google, stop at `MAX_ACCOUNTS` in all and `MAX_SIGNUPS_PER_HOUR` across every address, and while the database is closed to new data. The check is where the user row is created, so no way to sign up skips it, and signing in never reaches it. An account holds at most 50 passkeys and 100 sessions; a new sign-in past that ends the oldest. Expired sessions and sign-in codes are deleted.
 
 What each account stores is counted by triggers in app.db, so every write is covered whichever route, tool or job makes it, and requests sent together can't pass the limit. See [data-model.md § Storage limits](./data-model.md#storage-limits) for what counts, and [configuration.md](./configuration.md#environment-variables) for the settings.
 ## Where the data lives
