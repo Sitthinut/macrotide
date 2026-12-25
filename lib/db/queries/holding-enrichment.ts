@@ -1,5 +1,6 @@
 import "server-only";
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { ownFee, publishedFee } from "../../market/share-class-select";
 import { cleanUsSecurityName } from "../../market/us-security-name";
 import { type FundClosure, fundClosure } from "../../portfolio/fund-closure";
 import { translateThaiPolicy } from "../../portfolio/holding-taxonomy";
@@ -73,6 +74,8 @@ export function catalogMetadataForHoldings(tickers: string[]): Map<string, Catal
       riskSpectrum: fundCatalog.riskSpectrum,
       shareTer: fundShareClasses.currentTer,
       fundTer: fundCatalog.currentTer,
+      classCount: sql<number>`(SELECT count(*) FROM ${fundShareClasses} c
+        WHERE c.proj_id = ${fundCatalog.projId} AND c.ticker IS NOT NULL)`,
       status: fundCatalog.status,
       secStatus: fundCatalog.secStatus,
       cancelDate: fundCatalog.cancelDate,
@@ -92,7 +95,7 @@ export function catalogMetadataForHoldings(tickers: string[]): Map<string, Catal
       category: r.policyDescTh ?? r.policyDesc ?? r.fundType,
       assetClass: r.assetClass,
       region: displayRegion(r.investRegion),
-      ter: r.shareTer ?? r.fundTer,
+      ter: ownFee(r.fundTer, r.shareTer, r.classCount),
       riskSpectrum: r.riskSpectrum,
       fundClosure: fundClosure(r),
     });
@@ -204,29 +207,34 @@ function catalogMetadataForClasses(
       .all()
       .map((f) => [f.projId, f]),
   );
-  const classTer = new Map(
-    db
-      .select({
-        projId: fundShareClasses.projId,
-        className: fundShareClasses.className,
-        ter: fundShareClasses.currentTer,
-      })
-      .from(fundShareClasses)
-      .where(inArray(fundShareClasses.projId, projIds))
-      .all()
-      .map((c) => [classKey(c.projId, c.className), c.ter]),
-  );
+  const listed = db
+    .select({
+      projId: fundShareClasses.projId,
+      className: fundShareClasses.className,
+      ticker: fundShareClasses.ticker,
+      ter: fundShareClasses.currentTer,
+    })
+    .from(fundShareClasses)
+    .where(inArray(fundShareClasses.projId, projIds))
+    .all();
+  const classOf = new Map(listed.map((c) => [classKey(c.projId, c.className), c]));
+  const liveCount = new Map<string, number>();
+  for (const c of listed) if (c.ticker) liveCount.set(c.projId, (liveCount.get(c.projId) ?? 0) + 1);
   for (const { projId, className } of classes) {
     const fund = funds.get(projId);
     if (!fund) continue;
     const key = classKey(projId, className);
+    const cls = classOf.get(key);
     out.set(key, {
       thaiName: fund.thaiName,
       englishName: fund.englishName,
       category: fund.policyDescTh ?? fund.policyDesc ?? fund.fundType,
       assetClass: fund.assetClass,
       region: displayRegion(fund.investRegion),
-      ter: classTer.get(key) ?? fund.currentTer,
+      // A class the catalog hasn't listed yet takes the fund's fee.
+      ter: cls
+        ? ownFee(fund.currentTer, cls.ter, liveCount.get(projId) ?? 0)
+        : publishedFee(fund.currentTer),
       riskSpectrum: fund.riskSpectrum,
       fundClosure: fundClosure(fund),
     });
@@ -342,6 +350,8 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
       return classifyMixed({
         ...h,
         ...Object.fromEntries(known),
+        // The stored fee may be a copy of another class's, so unknown wins over it.
+        ...(own ? { ter: own.ter } : {}),
         englishName: (nameUnknown && own?.englishName) || h.englishName,
         navTicker,
         ...(recordedPrice ? { recordedPrice } : {}),

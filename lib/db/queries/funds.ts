@@ -36,7 +36,12 @@ import {
   type RetailTier,
   retailTier,
 } from "../../market/retail-tier";
-import { compareClassesForList, pickDefaultClass } from "../../market/share-class-select";
+import {
+  compareClassesForList,
+  ownFee,
+  pickDefaultClass,
+  publishedFee,
+} from "../../market/share-class-select";
 import {
   type QuoteSource,
   quoteCacheKey,
@@ -232,10 +237,6 @@ export function upsertFundFees(rows: FundFeeInsert[]): void {
 }
 
 // ─── read side (fund tools, fee check, Select UI) ─────────────────────────────────
-
-/** A fee the SEC has published, else null. A rate of 0 means "no data", never "free". */
-const publishedFee = (ter: number | null | undefined): number | null =>
-  ter != null && ter > 0 ? ter : null;
 
 // The screener/finder never reads the fund's long-form policy text, so its
 // catalog query omits `investment_policy_desc` (a ~5KB HTML blob per row). For
@@ -486,10 +487,7 @@ export interface ShareClassListItem {
   classDetailTh: string | null;
   /** 'SSF' | 'SSFX' | 'RMF' | 'ThaiESG' | 'ThaiESGX' | null (per class, see {@link taxWrapperOf}). */
   taxIncentiveType: string | null;
-  /**
-   * Per-class TER. The Explore list falls back to the parent's derived TER; the
-   * fund tools get the class's own published fee or null (see {@link ownFee}).
-   */
+  /** The class's own published fee; null = not published (see {@link ownFee}). */
   ter: number | null;
   /**
    * Investor-eligibility tier (from the parent's SEC `proj_retail_type`):
@@ -531,16 +529,6 @@ type ClassFacts = Pick<
   | "taxIncentiveType"
   | "currentTer"
 >;
-
-/**
- * The fee that belongs to this class alone. A multi-class fund's classes charge
- * different fees, so one with no published fee stays unknown and never takes the
- * parent's. A single-class fund IS its class, so there the fund's fee is its own.
- */
-function ownFee(fund: FundWithTer, cls: ClassFacts, classCount: number): number | null {
-  const own = publishedFee(cls.currentTer);
-  return classCount === 1 ? (publishedFee(fund.ter) ?? own) : own;
-}
 
 /** One share class as a list row: class facts + parent metadata, quotes not attached. */
 function toListItem(p: FundWithTer, c: ClassFacts, ter: number | null): ShareClassListItem {
@@ -660,9 +648,9 @@ export function findShareClasses(filter: FindFundsFilter & { access?: AccessTier
 /**
  * Every eligible class for a filter, ranked; callers window or fold the result.
  *
- * `strict` is for callers that state facts about a class instead of listing it: the
- * fee is the class's own or null (see {@link ownFee}), and a fund whose classes
- * aren't enumerated yet is listed under its own code (see {@link unlistedClasses}).
+ * `strict` is for callers that state facts about a class instead of listing it: a fund
+ * whose classes aren't enumerated yet is listed under its own code (see
+ * {@link unlistedClasses}).
  *
  * `sizes: false` leaves quotes and fund sizes out of a browse, so equal fees aren't in
  * their final order: the caller settles the few ties it needs with {@link rankBySize}.
@@ -712,9 +700,7 @@ function rankShareClasses(
     const alone = unlisted.get(p.projId);
     const all: ClassFacts[] = classesByProj.get(p.projId) ?? (alone ? [alone] : []);
     const items = all
-      .map((c) =>
-        toListItem(p, c, strict ? ownFee(p, c, all.length) : (c.currentTer ?? p.ter ?? null)),
-      )
+      .map((c) => toListItem(p, c, ownFee(p.ter, c.currentTer, all.length)))
       .filter((c) => {
         if (taxIncentive && c.taxIncentiveType !== taxIncentive) return false;
         // Browse hides classes an individual genuinely can't buy directly —
@@ -966,7 +952,9 @@ export function resolveFundClass(
 
   let classes: ClassFacts[] = listShareClassesByProj(fund.projId);
   if (classes.length === 0) classes = [...unlistedClasses([fund]).values()];
-  const items = classes.map((c) => toListItem(fund, c, ownFee(fund, c, classes.length)));
+  const items = classes.map((c) =>
+    toListItem(fund, c, ownFee(fund.ter, c.currentTer, classes.length)),
+  );
   if (items.length === 0) return null;
   if (items.length === 1) return { item: items[0], assumed: false };
   const exact = items.find((c) => c.className === sym?.className);

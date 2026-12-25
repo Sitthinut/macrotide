@@ -49,7 +49,12 @@ import { cleanUsSecurityName } from "../market/us-security-name";
 import { adaptModelPortfolio, adaptPortfolios } from "../portfolio/adapter";
 import { deriveRowsWithNav } from "../portfolio/derive-rows";
 import { cashAccountKey, reservedAccountKeys } from "../portfolio/earmarks";
-import { assessConcentration, computeHealth, summarizeHealth } from "../portfolio/health";
+import {
+  assessConcentration,
+  computeHealth,
+  type HealthSignals,
+  summarizeHealth,
+} from "../portfolio/health";
 import { computeLookThrough } from "../portfolio/look-through";
 import { isMixComplete, mixTotal } from "../portfolio/model-figures";
 import type { ExtractedRow } from "../portfolio/ocr";
@@ -224,6 +229,21 @@ function cashAccounts(portfolios: Portfolio[], earmarks: Earmark[]): CashAccount
   );
 }
 
+/** The blended fee, and how much of the money it speaks for when some fees are unknown. */
+function feeFigures(health: HealthSignals) {
+  return {
+    blendedTer: health.blendedTer == null ? null : round(health.blendedTer, 3),
+    ...(health.unknownTerCount > 0
+      ? {
+          unknownFees: {
+            holdings: health.unknownTerCount,
+            coveredPct: Math.floor(health.terCoveragePct),
+          },
+        }
+      : {}),
+  };
+}
+
 interface ReadoutArgs {
   holdings: AdapterHolding[];
   /** What is marked "No target" in this scope, for the readout's `withoutTarget.items`. */
@@ -345,7 +365,7 @@ async function buildReadout(
     ...(reservedCash ? { reservedCash } : {}),
     ...(args.cashAccounts?.length ? { cashAccounts: args.cashAccounts } : {}),
     ...(health.scope.nothingCounts ? { nothingToScore: true as const } : {}),
-    blendedTer: round(health.blendedTer, 3),
+    ...feeFigures(health),
     targetTer: health.targetTer,
     concentration: {
       top: health.concentration.top
@@ -423,7 +443,7 @@ async function buildBucketSummary(
       ? { label: health.byClass[0].label, pct: round(health.byClass[0].pct, 1) }
       : null,
     trackingGapPp: target ? health.trackingGapPp : null,
-    blendedTer: round(health.blendedTer, 3),
+    ...feeFigures(health),
     topHolding: health.concentration.top
       ? { ticker: health.concentration.top.ticker, pct: round(health.concentration.top.pct, 1) }
       : null,

@@ -44,7 +44,8 @@ export interface BucketSummary {
   targetModel: string | null;
   topClass: { label: string; pct: number } | null;
   trackingGapPp: number | null;
-  blendedTer: number;
+  blendedTer: number | null;
+  unknownFees?: UnknownFees;
   topHolding: { ticker: string; pct: number } | null;
   cashPct: number;
   /** Present when the whole portfolio is "No target": its own target is ignored. */
@@ -54,6 +55,12 @@ export interface BucketSummary {
   realized: number | null;
   irrPct: number | null;
   irrUnavailable: string | null;
+}
+
+/** Holdings with no published fee, and how much of the fund money the blended fee covers. */
+export interface UnknownFees {
+  holdings: number;
+  coveredPct: number;
 }
 
 /** Money outside the target: its value in baht and its share of the portfolio(s) read. */
@@ -131,7 +138,8 @@ export interface PortfolioOutput {
   cashAccounts?: CashAccount[];
   /** Everything read is no-target money or reserved cash, so drift can't be scored. */
   nothingToScore?: true;
-  blendedTer: number;
+  blendedTer: number | null;
+  unknownFees?: UnknownFees;
   targetTer: number | null;
   concentration: {
     top: { ticker: string; label: string; pct: number } | null;
@@ -196,7 +204,7 @@ export function portfolioModelText(o: PortfolioOutput): string {
     driftLine(o),
     setAsideLines(o),
     cashAccountsLine(o.cashAccounts),
-    `Blended fee ${o.blendedTer}%${o.targetTer != null ? ` (target ${o.targetTer}%)` : ""}.`,
+    `Blended fee ${feeText(o)}${o.targetTer != null ? ` (target ${o.targetTer}%)` : ""}.`,
     `Concentration: ${top ? `largest ${top.ticker} ${top.pct}%` : "n/a"}, top-3 ${o.concentration.top3Pct}%, ${o.concentration.holdingCount} holdings; ${cashText(o)}.`,
     concentrationLine(o.concentration),
     ledgerLine(o.ledger),
@@ -208,6 +216,14 @@ export function portfolioModelText(o: PortfolioOutput): string {
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+/** "0.5%", with what it leaves out, or why there is no figure. Never 0% for unknown. */
+function feeText(o: { blendedTer: number | null; unknownFees?: UnknownFees }): string {
+  const missing = o.unknownFees;
+  if (o.blendedTer == null) return missing ? "not published" : "none (no funds)";
+  if (!missing) return `${o.blendedTer}%`;
+  return `${o.blendedTer}% on the ${missing.coveredPct}% of fund money with a published fee (${missing.holdings} holding${missing.holdings === 1 ? "" : "s"}: fee not published)`;
 }
 
 /**
@@ -303,7 +319,7 @@ function byBucketLines(rows: BucketSummary[] | undefined): string | null {
       b.withoutTarget && !b.noTarget ? `, marked "no target" ${b.withoutTarget.pct}%` : "",
       b.reservedCash ? `, reserved cash ${b.reservedCash.pct}%` : "",
     ].join("");
-    return `- ${b.name}${b.typeLabel ? ` (${b.typeLabel})` : ""}: ฿${b.totalValue.toLocaleString()} (${b.pctOfTotal}% of total), ${ret}; ${cls}${gap}, fee ${b.blendedTer}%, ${cashText(b)}${aside}.`;
+    return `- ${b.name}${b.typeLabel ? ` (${b.typeLabel})` : ""}: ฿${b.totalValue.toLocaleString()} (${b.pctOfTotal}% of total), ${ret}; ${cls}${gap}, fee ${feeText(b)}, ${cashText(b)}${aside}.`;
   });
   return `Per-portfolio breakdown:\n${lines.join("\n")}`;
 }

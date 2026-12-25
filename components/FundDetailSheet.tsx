@@ -37,6 +37,7 @@ import {
   perfTypeLabel,
   periodSortKey,
 } from "@/lib/fund-detail-format";
+import { ownFee } from "@/lib/market/share-class-select";
 import { fundLookupId } from "@/lib/market/sources";
 import { NAV_CHART_HEIGHT, seriesReturnPct } from "@/lib/portfolio/adapter";
 import { fundClosure } from "@/lib/portfolio/fund-closure";
@@ -1226,10 +1227,10 @@ function FundHeader({
   const amc = fund.amcName;
   const multi = shareClasses.length > 1;
 
-  // Per-class facts: TER and distribution come from the selected class, falling
-  // back to the parent's derived TER for single-class funds.
+  // Per-class facts come from the selected class. The fund's own fee stands in only
+  // where there is one class: with several it belongs to another of them.
   const selected = shareClasses.find((c) => c.ticker === selectedTicker) ?? null;
-  const ter = selected?.currentTer ?? fund.ter;
+  const ter = ownFee(fund.ter, selected?.currentTer, selected ? shareClasses.length : 1);
   const dist = selected?.distributionPolicy;
   // Status is fund-level: every class of a closed fund is closed with it.
   const closure = fundClosure(fund);
@@ -1279,6 +1280,9 @@ function FundHeader({
           >
             TER {ter.toFixed(2)}%
           </span>
+        )}
+        {ter == null && (
+          <span style={{ fontSize: 11.5, color: "var(--muted)" }}>TER not published</span>
         )}
         {dist && (
           <span style={{ fontSize: 11.5, color: "var(--muted)" }}>

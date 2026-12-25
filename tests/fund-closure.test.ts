@@ -286,11 +286,12 @@ describe("closed held funds", () => {
       seedFund("P-OLDCAT", "OWNCLASS", CLOSED, []);
       seedFund("P-OWNCLASS", "OWNCLASS", { currentTer: 1.5 }, [
         { className: "main", ticker: "OWNCLASS" },
+        { className: "B", ticker: "OWNCLASS-B" },
       ]);
       ctx()
         .marketDb.update(fundShareClasses)
         .set({ currentTer: 0.25 })
-        .where(eq(fundShareClasses.projId, "P-OWNCLASS"))
+        .where(eq(fundShareClasses.ticker, "OWNCLASS"))
         .run();
       hold("OWNCLASS");
       ctx().appDb.update(holdingsTable).set({ catalogProjId: null, catalogClassName: null }).run();

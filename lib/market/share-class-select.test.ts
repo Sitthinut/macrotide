@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { compareClassesForList, pickDefaultClass, type RankableClass } from "./share-class-select";
+import {
+  compareClassesForList,
+  ownFee,
+  pickDefaultClass,
+  type RankableClass,
+} from "./share-class-select";
 
 const cls = (over: Partial<RankableClass> & { ticker: string }): RankableClass => ({
   className: over.ticker,
@@ -90,5 +95,18 @@ describe("pickDefaultClass (unchanged)", () => {
       cls({ ticker: "FUND", distributionPolicy: "dividend" }),
     ];
     expect(pickDefaultClass(list, "FUND")?.ticker).toBe("FUND");
+  });
+});
+
+describe("ownFee", () => {
+  it("never gives a class of a multi-class fund the fund's fee", () => {
+    expect(ownFee(1.5, null, 2)).toBeNull();
+    expect(ownFee(1.5, 0, 2)).toBeNull();
+    expect(ownFee(1.5, 0.4, 2)).toBe(0.4);
+  });
+  it("is the fund's fee when the fund has one class", () => {
+    expect(ownFee(1.5, null, 1)).toBe(1.5);
+    expect(ownFee(null, 0.4, 1)).toBe(0.4);
+    expect(ownFee(0, null, 1)).toBeNull();
   });
 });

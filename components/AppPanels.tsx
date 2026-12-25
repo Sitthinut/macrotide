@@ -436,7 +436,13 @@ export function PlanPanel({
           },
         ]
       : []),
-    { label: "Blended fee", value: `${health.blendedTer.toFixed(2)}%` },
+    {
+      label:
+        health.blendedTer != null && health.unknownTerCount > 0
+          ? `Fee (${Math.floor(health.terCoveragePct)}% known)`
+          : "Blended fee",
+      value: health.blendedTer == null ? "—" : `${health.blendedTer.toFixed(2)}%`,
+    },
     {
       label: "Top holding",
       value: health.concentration.top ? `${health.concentration.top.pct.toFixed(0)}%` : "—",

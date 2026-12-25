@@ -87,7 +87,7 @@ function portfolioPrompts(
     const what = health.cashSetAside ? "investable cash" : "cash";
     out.push(`I'm holding ${cashPct.toFixed(0)}% ${what} — should I put it to work?`);
   }
-  if (blendedTer > HIGH_FEE_PCT) {
+  if (blendedTer != null && blendedTer > HIGH_FEE_PCT) {
     out.push(`My blended fee is ${blendedTer.toFixed(2)}% — where could I cut costs?`);
   }
   // Always-useful book-level questions so an on-track portfolio still gets

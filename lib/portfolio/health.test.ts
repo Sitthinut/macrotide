@@ -12,6 +12,7 @@ import {
   type LookThrough,
   rebalanceHint,
   summarizeHealth,
+  terCoveragePct,
   trackingGap,
   unknownTerCount,
 } from "./health";
@@ -166,8 +167,8 @@ describe("blendedTer", () => {
     // (600*0.4 + 200*0.45 + 150*0.2 + 50*0.1)/1000 = 365/1000 = 0.365
     expect(blendedTer(holdings, TOTAL)).toBeCloseTo(0.365);
   });
-  it("returns 0 for empty portfolio", () => {
-    expect(blendedTer([], 0)).toBe(0);
+  it("is unknown, not 0, for an empty portfolio", () => {
+    expect(blendedTer([], 0)).toBeNull();
   });
 
   it("weights only over holdings with a KNOWN ter — unknowns don't drag it to 0", () => {
@@ -180,12 +181,12 @@ describe("blendedTer", () => {
     expect(blendedTer(mixed, 1000)).toBeCloseTo(0.4);
   });
 
-  it("returns 0 when no holding has a known ter", () => {
+  it("is unknown, not 0, when no holding has a known ter", () => {
     const allUnknown = [
       holding({ ticker: "A", value: 500, ter: null }),
       holding({ ticker: "B", value: 500, ter: null }),
     ];
-    expect(blendedTer(allUnknown, 1000)).toBe(0);
+    expect(blendedTer(allUnknown, 1000)).toBeNull();
   });
 });
 
@@ -197,6 +198,16 @@ describe("unknownTerCount", () => {
       holding({ ticker: "C", value: 100, ter: null }),
     ];
     expect(unknownTerCount(mixed)).toBe(2);
+    expect(terCoveragePct(mixed)).toBeCloseTo(33.3, 1);
+  });
+  it("misses nothing for a cash account or a stock, which have no expense ratio", () => {
+    const none = [
+      holding({ ticker: "A", value: 100, ter: 0.4 }),
+      { ...holding({ ticker: "Savings", value: 900, ter: null }), quoteSource: "cash" },
+      { ...holding({ ticker: "EXMPL", value: 900, ter: null }), instrumentType: "stock" },
+    ] as Holding[];
+    expect(unknownTerCount(none)).toBe(0);
+    expect(terCoveragePct(none)).toBe(100);
   });
   it("is 0 when every ter is known (including an explicit 0)", () => {
     const known = [
@@ -357,6 +368,17 @@ describe("rebalanceHint", () => {
 });
 
 describe("summarizeHealth", () => {
+  it("says how many holdings a fee headline leaves out, and drops it when none is known", () => {
+    const held = (ter: number | null) =>
+      [1, 2, 3].map((i) =>
+        holding({ ticker: `EXAMPLE-FUND-${i}`, value: 300, ter: i < 3 ? ter : null }),
+      );
+    const part = summarizeHealth(computeHealth(held(0.3), 900, null), null);
+    expect(part.title).toBe("Blended fee of 0.30% per year");
+    expect(part.body).toContain("This leaves out 1 holding with no published fee.");
+    expect(summarizeHealth(computeHealth(held(null), 900, null), null).title).not.toMatch(/fee/i);
+  });
+
   it("flags large drift first, with rebalance moves in the body", () => {
     const h = computeHealth(holdings, TOTAL, targetMix);
     const s = summarizeHealth(h, "Balanced");

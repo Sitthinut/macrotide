@@ -3,8 +3,10 @@
 // every returned code is a priceable class with that class's own fee, tax wrapper
 // and distribution policy. Synthetic funds only.
 import { describe, expect, it } from "vitest";
+import { portfolioModelText } from "@/lib/advisor/shape";
 import { createAdvisorTools } from "@/lib/advisor/tools";
-import { type DbContext, runWithDbContext } from "@/lib/db/context";
+import { type DbContext, getAppDb, runWithDbContext } from "@/lib/db/context";
+import { createBucket } from "@/lib/db/queries/buckets";
 import {
   type FundInsert,
   findShareClasses,
@@ -13,6 +15,8 @@ import {
   upsertFund,
   upsertFundFees,
 } from "@/lib/db/queries/funds";
+import { listHoldings } from "@/lib/db/queries/holdings";
+import { estimateMix } from "@/lib/db/queries/models";
 import { createHoldingViaLedger } from "@/lib/db/queries/project-holdings";
 import { type ShareClassInsert, upsertShareClasses } from "@/lib/db/queries/share-classes";
 import * as schema from "@/lib/db/schema";
@@ -533,11 +537,80 @@ describe("a held class code reaches its fund", () => {
 });
 
 describe("Explore keeps its own list", () => {
-  it("still lists every class with the parent's fee as a stand-in", () =>
+  it("lists every class, one with no published fee last and never with the fund's", () =>
     inDb(() => {
       seedFamily();
       const items = findShareClasses({ trackingIndex: "S&P 500" }).items;
-      expect(items.find((c) => c.ticker === "EX500-R")?.ter).toBe(1.11);
+      expect(items.find((c) => c.ticker === "EX500-R")?.ter).toBeNull();
+      const fees = items.map((c) => c.ter);
+      expect(fees.slice(fees.indexOf(null)).every((f) => f === null)).toBe(true);
       expect(items.map((c) => c.ticker)).toContain("EX500-P");
+    }));
+});
+
+describe("a held class with no published fee", () => {
+  const hold = (ticker: string) =>
+    createHoldingViaLedger({
+      bucketId: "b1",
+      ticker,
+      englishName: ticker,
+      quoteSource: "thai_mutual_fund",
+      units: 10,
+      avgCost: 10,
+      ter: 1.5, // copied from the fund when the holding was made
+    });
+  const setup = () => {
+    createBucket({ id: "b1", name: "Core", brokerage: "Example" });
+    seed("MANY", { "EX-A": { ter: 0.9 }, "EX-B": { ter: null } }, { parentTer: 1.5 });
+    seed("ONE", { "EX-ONE": { ter: null } }, { parentTer: 0.7 });
+    // Registered since the classes were last refreshed.
+    seed("NEW", {}, { parentTer: 0.6, abbrName: "EX-NEW" });
+    for (const t of ["EX-A", "EX-B", "EX-ONE", "EX-NEW"]) hold(t);
+  };
+  const EXPECTED = { "EX-A": 0.9, "EX-B": null, "EX-ONE": 0.7, "EX-NEW": 0.6 };
+  const fees = () => Object.fromEntries(listHoldings("b1").map((h) => [h.ticker, h.ter]));
+
+  it("reads as unknown, whether the holding is bound to its fund or goes by its code", () =>
+    inDb(() => {
+      setup();
+      expect(fees()).toEqual(EXPECTED);
+      getAppDb()
+        .update(schema.holdings)
+        .set({ catalogProjId: null, catalogClassName: null, catalogIsin: null })
+        .run();
+      expect(fees()).toEqual(EXPECTED);
+    }));
+
+  it("takes the fund's fee when held under a code no class has", () =>
+    inDb(() => {
+      setup();
+      hold("MANYFUND"); // the fund's own code, not one of its classes'
+      expect(fees()).toMatchObject({ MANYFUND: 1.5, "EX-B": null });
+    }));
+
+  it("is left out of a template's fee", () =>
+    inDb(() => {
+      setup();
+      const mix = (...tickers: string[]) =>
+        estimateMix(tickers.map((ticker) => ({ label: ticker, ticker, pct: 50, color: "#000" })));
+      expect(mix("EX-A", "EX-B")).toMatchObject({ ter: 0.9, terCoverage: 50 });
+      expect(mix("EX-B", "EX-B").ter).toBeNull();
+    }));
+
+  it("reaches the Advisor as not published, never as 0", () =>
+    inDb(async () => {
+      createBucket({ id: "b1", name: "Core", brokerage: "Example" });
+      seed("MANY", { "EX-A": { ter: 0.9 }, "EX-B": { ter: null } }, { parentTer: 1.5 });
+      hold("EX-B");
+      const read = () =>
+        createAdvisorTools({ userId: null }).read_portfolio.execute?.(
+          {},
+          {} as never,
+        ) as unknown as Promise<Parameters<typeof portfolioModelText>[0]>;
+      expect(portfolioModelText(await read())).toContain("Blended fee not published.");
+      hold("EX-A");
+      expect(portfolioModelText(await read())).toContain(
+        "Blended fee 0.9% on the 50% of fund money with a published fee (1 holding: fee not published).",
+      );
     }));
 });

@@ -59,10 +59,8 @@ function driftCheck(health: HealthSignals, targetName: string | null): NamedChec
 }
 
 function feesCheck(health: HealthSignals): NamedCheck {
-  const { blendedTer: ter, unknownTerCount, concentration } = health;
-  const allUnknown =
-    concentration.holdingCount > 0 && unknownTerCount >= concentration.holdingCount;
-  if (allUnknown) {
+  const { blendedTer: ter, unknownTerCount } = health;
+  if (ter == null) {
     // Unknown fee data must not read as "0% — index-grade". Say it's unknown.
     return {
       key: "fees",

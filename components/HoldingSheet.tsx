@@ -27,7 +27,8 @@ export interface HoldingFormValues {
   region: string;
   units: number;
   avgCost: number;
-  ter: number;
+  /** Null = no published fee. 0 is a real answer: the holding charges none. */
+  ter: number | null;
   source: string;
   /** Which provider serves this holding's NAV/price. */
   quoteSource: QuoteSource;
@@ -592,9 +593,11 @@ export function HoldingSheet({
                     className="sheet-input"
                     type="number"
                     step="0.01"
-                    value={Number.isFinite(values.ter) ? values.ter : ""}
-                    onChange={(e) => update({ ter: Number.parseFloat(e.target.value) || 0 })}
-                    placeholder="0.45"
+                    value={values.ter ?? ""}
+                    onChange={(e) =>
+                      update({ ter: e.target.value === "" ? null : Number(e.target.value) })
+                    }
+                    placeholder={known ? "Not published" : "0.45"}
                     disabled={known}
                   />
                 </FormRow>

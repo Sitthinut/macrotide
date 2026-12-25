@@ -79,3 +79,22 @@ export function pickDefaultClass<T extends ClassLike>(
     pool[0]
   );
 }
+
+/** A fee as published: 0 means the SEC has no figure, never that the fund is free. */
+export const publishedFee = (ter: number | null | undefined): number | null =>
+  ter != null && ter > 0 ? ter : null;
+
+/**
+ * The fee that belongs to this class alone. A multi-class fund's classes charge
+ * different fees, so one with no published fee stays unknown (null) and never takes the
+ * fund's, which is another class's. A single-class fund IS its class, so there the
+ * fund's fee is its own. `classCount` counts the classes that still have a code.
+ */
+export function ownFee(
+  fundTer: number | null | undefined,
+  classTer: number | null | undefined,
+  classCount: number,
+): number | null {
+  const own = publishedFee(classTer);
+  return classCount > 1 ? own : (publishedFee(fundTer) ?? own);
+}

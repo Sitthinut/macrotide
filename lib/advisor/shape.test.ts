@@ -55,6 +55,20 @@ const PORTFOLIO: PortfolioOutput = {
 };
 
 describe("portfolioModelText", () => {
+  it("never states an unknown fee as 0, and says what a partly known one covers", () => {
+    const fee = (over: Partial<PortfolioOutput>) =>
+      portfolioModelText({ ...PORTFOLIO, targetTer: null, ...over })
+        .split("\n")
+        .find((l) => l.startsWith("Blended fee"));
+    expect(fee({ blendedTer: null, unknownFees: { holdings: 3, coveredPct: 0 } })).toBe(
+      "Blended fee not published.",
+    );
+    expect(fee({ unknownFees: { holdings: 2, coveredPct: 40 } })).toBe(
+      "Blended fee 0.585% on the 40% of fund money with a published fee (2 holdings: fee not published).",
+    );
+    expect(fee({})).toBe("Blended fee 0.585%.");
+  });
+
   it("keeps the headline facts an answer needs", () => {
     const t = portfolioModelText(PORTFOLIO);
     expect(t).toContain("EXAMPLE-FUND-A");

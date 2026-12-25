@@ -17,7 +17,8 @@
 // full marks (which would inflate the headline by rewarding the absence of a
 // plan). The same applies when everything is no-target money or reserved cash, so nothing counts
 // toward the target. The remaining 70 points (fees 25 + concentration 25 + cash 20) are
-// renormalised onto a 0–100 scale so the headline stays comparable.
+// renormalised onto a 0–100 scale so the headline stays comparable. Fees are left out the
+// same way when no holding publishes one: unknown is not free.
 //
 // NOTE: this composite is no longer the user's headline (the Portfolio screen
 // leads with a plain-language headline + named checks). It is kept for the
@@ -118,7 +119,16 @@ function driftScore(trackingGapPp: number | null, hasTarget: boolean): ScoreComp
  *   TER = 1.00% → ~18 pts
  *   TER ≥ 2.00% →  0 pts
  */
-function feeScore(ter: number, unknownCount: number): ScoreComponent {
+function feeScore(ter: number | null, unknownCount: number): ScoreComponent {
+  if (ter == null)
+    // Not scored at all — excluded from the composite (see scorePortfolio).
+    return {
+      key: "fees",
+      label: "Blended fees",
+      score: 0,
+      max: FEE_MAX,
+      detail: "Not scored: no holding has a published fee.",
+    };
   const score = ter <= 0.2 ? FEE_MAX : Math.max(0, Math.round(FEE_MAX * (1 - (ter - 0.2) / 1.8)));
   const base =
     ter <= 0.2
@@ -195,7 +205,8 @@ function cashScore(cashPct: number): ScoreComponent {
  * and the remaining three components (fees + concentration + cash, max 70) are
  * renormalised onto a 0–100 scale: `total = round(rawSum / 70 × 100)`. The drift
  * component is still returned (score 0, with a "set a target" CTA detail) so the
- * UI can render the full breakdown, but it does not contribute to the total.
+ * UI can render the full breakdown, but it does not contribute to the total. Fees are
+ * excluded the same way when no holding has a published one.
  *
  * @example
  * const health = computeHealth(holdings, totalValue, targetMix, targetTer);
@@ -212,16 +223,13 @@ export function scorePortfolio(health: HealthSignals, targetSet: boolean): Portf
     cashScore(health.cashPct),
   ];
 
-  let total: number;
-  if (hasTarget) {
-    total = components.reduce((s, c) => s + c.score, 0);
-  } else {
-    // Exclude drift; renormalise the remaining 70 points onto 0–100 so the
-    // headline stays comparable and isn't inflated by an auto-awarded drift.
-    const scored = components.filter((c) => c.key !== "drift");
-    const rawSum = scored.reduce((s, c) => s + c.score, 0);
-    const rawMax = scored.reduce((s, c) => s + c.max, 0);
-    total = rawMax > 0 ? Math.round((rawSum / rawMax) * 100) : 0;
-  }
+  // Exclude what can't be measured and renormalise the rest onto 0–100, so the headline
+  // stays comparable and isn't inflated by points for missing data.
+  const scored = components.filter(
+    (c) => (c.key !== "drift" || hasTarget) && (c.key !== "fees" || health.blendedTer != null),
+  );
+  const rawSum = scored.reduce((s, c) => s + c.score, 0);
+  const rawMax = scored.reduce((s, c) => s + c.max, 0);
+  const total = Math.round((rawSum / rawMax) * 100);
   return { total, components, hasTarget };
 }

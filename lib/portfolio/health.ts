@@ -104,9 +104,12 @@ export interface HealthSignals {
   trackingGapPp: number | null;
   /** How the scope splits into counted, no-target and reserved money. */
   scope: TargetScope;
-  blendedTer: number;
-  /** Number of holdings whose TER is unknown (null). Fee scoring ignores them. */
+  /** Over the holdings with a published fee; null when none has one. */
+  blendedTer: number | null;
+  /** Holdings that charge a fee nobody published. The blended rate leaves them out. */
   unknownTerCount: number;
+  /** How much of the fee-charging money `blendedTer` covers, in % of its value. */
+  terCoveragePct: number;
   targetTer: number | null;
   concentration: ConcentrationSignal;
   /**
@@ -267,19 +270,30 @@ export function trackingGap(drift: SleeveDrift[]): number {
  * KNOWN ter only. Holdings with `ter == null` are excluded from both the
  * numerator and the denominator, so missing fee data neither inflates nor
  * deflates the blended rate (vs. the old `ter ?? 0`, which scored unknowns as
- * free). Returns 0 when no holding has a known ter.
+ * free). Null when no holding has a known ter.
  */
-export function blendedTer(holdings: Holding[], _totalValue: number): number {
+export function blendedTer(holdings: Holding[], _totalValue: number): number | null {
   const known = holdings.filter((h) => h.ter != null);
   const knownValue = known.reduce((s, h) => s + h.value, 0);
-  if (knownValue <= 0) return 0;
+  if (knownValue <= 0) return null;
   const weighted = known.reduce((s, h) => s + h.value * (h.ter as number), 0);
   return weighted / knownValue;
 }
 
+/** A cash account or a single stock has no expense ratio, so none is missing. */
+const chargesFee = (h: Holding) => h.quoteSource !== "cash" && h.instrumentType !== "stock";
+
 /** Count of holdings whose TER is unknown (null) — excluded from fee scoring. */
 export function unknownTerCount(holdings: Holding[]): number {
-  return holdings.filter((h) => h.ter == null).length;
+  return holdings.filter((h) => h.ter == null && chargesFee(h)).length;
+}
+
+/** Share (%) of the fee-charging value whose fee is known; 100 when nothing charges one. */
+export function terCoveragePct(holdings: Holding[]): number {
+  const value = (hs: Holding[]) => hs.reduce((s, h) => s + h.value, 0);
+  const known = value(holdings.filter((h) => h.ter != null));
+  const unknown = value(holdings.filter((h) => h.ter == null && chargesFee(h)));
+  return known + unknown > 0 ? (known / (known + unknown)) * 100 : 100;
 }
 
 export function concentration(
@@ -577,14 +591,21 @@ export function summarizeHealth(health: HealthSignals, targetName: string | null
     };
   }
 
-  if (ter > 0) {
+  if (ter != null && ter > 0) {
     const good = ter <= 0.75;
+    const missing = health.unknownTerCount;
+    const partial =
+      missing > 0
+        ? ` This leaves out ${missing} holding${missing === 1 ? "" : "s"} with no published fee.`
+        : "";
     return {
       tone: good ? "good" : "watch",
       title: `Blended fee of ${ter.toFixed(2)}% per year`,
-      body: good
-        ? "Your index-heavy mix keeps costs low — fees compound against you, so this is a real edge."
-        : "On the higher side for an index investor. Cheaper index funds covering the same exposure could lift net returns.",
+      body:
+        (good
+          ? "Your index-heavy mix keeps costs low — fees compound against you, so this is a real edge."
+          : "On the higher side for an index investor. Cheaper index funds covering the same exposure could lift net returns.") +
+        partial,
       prompt: `My blended expense ratio is ${ter.toFixed(2)}%. Is that reasonable, and where could I cut fees?`,
     };
   }
@@ -619,7 +640,9 @@ export function computeHealth(
     scope,
     blendedTer: blendedTer(holdings, totalValue),
     unknownTerCount: unknownTerCount(holdings),
-    targetTer,
+    terCoveragePct: terCoveragePct(holdings),
+    // A template with no known fee carries 0.
+    targetTer: targetTer || null,
     concentration: concentration(holdings, totalValue, lookThrough),
     topCounted: topCounted(holdings, totalValue),
     cashSetAside: holdings.some((h) => h.class === "cash" && holdingParts(h).counted < h.value),

@@ -51,11 +51,12 @@ describe("scorePortfolio — empty portfolio", () => {
     const conc = score.components.find((c) => c.key === "concentration");
     expect(conc?.score).toBe(25);
 
-    // Fees: TER = 0 → 25 pts
+    // Fees: nothing charges one → NOT scored, like drift
     const fees = score.components.find((c) => c.key === "fees");
-    expect(fees?.score).toBe(25);
+    expect(fees?.score).toBe(0);
+    expect(fees?.detail).toContain("Not scored");
 
-    // total = renormalise(fees 25 + conc 25 + cash 20 = 70 of 65 max) → 100.
+    // total = renormalise(conc 25 + cash 20 = 45 of 45 max) → 100.
     // (An empty book has nothing to penalise on the scored axes → 100.)
     expect(score.total).toBe(100);
   });
@@ -201,6 +202,27 @@ describe("scorePortfolio — unknown TER (null)", () => {
     expect(fees?.score).toBe(4);
     // and the component flags the incomplete data.
     expect(fees?.detail).toContain("Fee data incomplete for 1 holding");
+  });
+
+  it("leaves fees out of the total when none is published, with a target or without", () => {
+    const at = (ter: number | null, targeted: boolean) => {
+      const held = [holding({ ticker: "EXAMPLE-FUND-A", value: 1000, ter })];
+      const mix = targeted
+        ? [{ label: "Equity", pct: 100, ticker: "EXAMPLE-FUND-A", color: "#000" }]
+        : null;
+      return scorePortfolio(computeHealth(held, 1000, mix), targeted);
+    };
+    for (const targeted of [true, false]) {
+      const unknown = at(null, targeted);
+      expect(unknown.components.find((c) => c.key === "fees")?.score).toBe(0);
+      // The others' share of their own points: what they'd be with fees taken away.
+      const rest = unknown.components.filter(
+        (c) => c.key !== "fees" && (targeted || c.key !== "drift"),
+      );
+      const sum = (k: "score" | "max") => rest.reduce((s, c) => s + c[k], 0);
+      expect(unknown.total).toBe(Math.round((sum("score") / sum("max")) * 100));
+      expect(at(0, targeted).components.find((c) => c.key === "fees")?.score).toBe(25);
+    }
   });
 
   it("treats an explicit 0% TER as known (index-grade), not unknown", () => {

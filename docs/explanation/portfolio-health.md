@@ -73,7 +73,8 @@ short reason string. Two correctness invariants hold across all of them:
 
 - **Missing data never fakes a score.** A holding with no published fee is
   excluded from the blended rate (numerator *and* denominator), not counted as
-  0%.[^fee] Look-through we don't have is treated as unknown, never as "clean"
+  0%, and the rate says how many it leaves out. With no known fee there is no rate,
+  and the composite leaves the fee component out.[^fee] Look-through we don't have is treated as unknown, never as "clean"
   (see [Diversification](#diversification-the-hard-one)).
 - **The absence of a plan is not a perfect score.** With no target model, drift
   is *undefined*, so it is excluded — not awarded full marks. Rewarding the
@@ -82,7 +83,7 @@ short reason string. Two correctness invariants hold across all of them:
 | Check | Value shown | Good / watch / act on… |
 | --- | --- | --- |
 | **Drift** | pp off your target mix | tracking gap vs the target model: under 5pp good, 5 to under 10pp watch (a small rebalance), 10pp and up act (a significant gap to review before trading); no target → a "set a target" prompt, not a grade |
-| **Fees** | blended TER % | weighted expense ratio vs index-grade bands; unknown-fee holdings flagged, not scored |
+| **Fees** | blended TER % | weighted expense ratio vs index-grade bands, over the holdings with a published fee; the others are counted in a note, and with none published it reads "Not published", not 0% |
 | **Diversification** | top fund % · top 3 % | single-fund size + underlying look-through (below) |
 | **Cash** | cash % | investable cash as a drag on long-term returns, over everything that isn't reserved |
 

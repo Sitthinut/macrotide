@@ -98,8 +98,7 @@ function holdingToFormValues(h: Holding, fallbackBucketId: string): HoldingFormV
     region: h.region,
     units: h.units,
     avgCost: h.units > 0 ? h.cost / h.units : 0,
-    // The edit form represents an unknown fee as 0 (the field starts blank).
-    ter: h.ter ?? 0,
+    ter: h.ter,
     source: h.source,
     quoteSource: isQuoteSource(h.quoteSource) ? h.quoteSource : DEFAULT_QUOTE_SOURCE,
     noTarget: h.noTargetBy === "holding",
@@ -2696,7 +2695,7 @@ function PortfolioScreenInner({
                 region: "",
                 units: 0,
                 avgCost: 0,
-                ter: 0,
+                ter: null,
                 source: "",
                 quoteSource: DEFAULT_QUOTE_SOURCE,
                 noTarget: false,
