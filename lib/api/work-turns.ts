@@ -11,8 +11,11 @@ import { clientIp } from "./rate-limit";
 const WINDOW_MS = 60_000;
 /** Working time one user may take in a minute. Opening the app on a very large ledger takes about two seconds. */
 export const USER_WORK_MS = 20_000;
-/** The same for a demo session, whose data is small. */
-export const DEMO_WORK_MS = 5_000;
+/**
+ * The same for a demo session. Its data is small, but opening the app takes seconds of
+ * work while the server's caches are cold, whoever comes first.
+ */
+export const DEMO_WORK_MS = 20_000;
 /** Past this much in a minute, a caller's next block waits as long as the last one ran, leaving others half the time. */
 const PACE_AFTER_MS = 2_000;
 /** Blocks one caller may have waiting. A page asks for about twenty things at once. */

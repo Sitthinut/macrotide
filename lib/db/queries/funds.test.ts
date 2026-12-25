@@ -11,7 +11,9 @@ import { describe, expect, it } from "vitest";
 import { freshMarketDb } from "@/tests/db-helpers";
 import { type DbContext, getMarketDb, runWithDbContext } from "../context";
 import * as schema from "../schema";
+import { navHistory } from "../schema";
 import {
+  alternativesPool,
   catalogQuoteSource,
   type FundFeeInsert,
   type FundInsert,
@@ -418,6 +420,47 @@ describe("getCheaperAlternatives", () => {
       ]);
       const alts = cheaperThan("HELD").map((f) => f.projId);
       expect(alts).toEqual(["CHEAPEST", "CHEAPER"]);
+    });
+  });
+
+  it("settles equal fees by fund size, though the pool itself carries none", () => {
+    withDb(() => {
+      for (const id of ["HELD", "A-SMALL", "B-LARGE", "C-MIDDLE", "D-DEARER"]) upsertFund(fund(id));
+      upsertFundFees([
+        ter("HELD", 1),
+        ter("A-SMALL", 0.4),
+        ter("B-LARGE", 0.4),
+        ter("C-MIDDLE", 0.4),
+        ter("D-DEARER", 0.6),
+      ]);
+      const sizes = { "A-SMALL": 1e6, "B-LARGE": 3e6, "C-MIDDLE": 2e6, "D-DEARER": 9e6 };
+      getMarketDb()
+        .insert(navHistory)
+        .values(
+          Object.entries(sizes).map(([t, netAsset]) => ({
+            ticker: `thai_mutual_fund:${t}`,
+            date: "2024-01-02",
+            nav: 10,
+            netAsset,
+          })),
+        )
+        .run();
+      // Reading every class's size is what makes a first request slow.
+      const pool = alternativesPool("equity");
+      expect(pool.map((c) => c.aum)).toEqual(pool.map(() => null));
+
+      const held = resolveFundClass({ ticker: "HELD" })?.item;
+      if (!held) throw new Error("held fund not found");
+      expect(getCheaperAlternatives(held, 2, pool).map((c) => c.projId)).toEqual([
+        "B-LARGE",
+        "C-MIDDLE",
+      ]);
+      expect(getCheaperAlternatives(held, 4, pool).map((c) => c.projId)).toEqual([
+        "B-LARGE",
+        "C-MIDDLE",
+        "A-SMALL",
+        "D-DEARER",
+      ]);
     });
   });
 

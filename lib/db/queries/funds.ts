@@ -663,10 +663,14 @@ export function findShareClasses(filter: FindFundsFilter & { access?: AccessTier
  * `strict` is for callers that state facts about a class instead of listing it: the
  * fee is the class's own or null (see {@link ownFee}), and a fund whose classes
  * aren't enumerated yet is listed under its own code (see {@link unlistedClasses}).
+ *
+ * `sizes: false` leaves quotes and fund sizes out of a browse, so equal fees aren't in
+ * their final order: the caller settles the few ties it needs with {@link rankBySize}.
+ * Reading every class's size takes seconds from a cold disk.
  */
 function rankShareClasses(
   filter: FindFundsFilter & { access?: AccessTier },
-  { strict = false }: { strict?: boolean } = {},
+  { strict = false, sizes = true }: { strict?: boolean; sizes?: boolean } = {},
 ): ShareClassListItem[] {
   const { limit = 50, taxIncentive, access, ...rest } = filter;
   const hasQuery = !!filter.query?.trim();
@@ -797,23 +801,31 @@ function rankShareClasses(
   // "Load more" list would no longer be a strict superset (rank 100 would change
   // funds when you load 200). So attach quotes/AUM to the full set, then sort, then
   // slice — the slice is a stable prefix at every limit.
-  attachQuotesAndAum(out);
-  const audienceTier = (c: ShareClassListItem) =>
-    c.investorType === "retail" ? 0 : c.investorType == null ? 1 : 2;
-  out.sort((a, b) => {
-    const ta = publishedFee(a.ter);
-    const tb = publishedFee(b.ter);
-    if (ta == null && tb != null) return 1; // null/zero TER last
-    if (ta != null && tb == null) return -1;
-    if (ta != null && tb != null && ta !== tb) return ta - tb; // cheaper class first
-    const aa = a.aum ?? -1;
-    const ab = b.aum ?? -1;
-    if (aa !== ab) return ab - aa; // larger AUM first
-    const at = audienceTier(a) - audienceTier(b);
-    if (at !== 0) return at; // retail before restricted
-    return a.ticker.localeCompare(b.ticker);
-  });
-  return out;
+  return sizes ? rankBySize(out) : out.sort(byFeeThenSize);
+}
+
+const audienceTier = (c: ShareClassListItem) =>
+  c.investorType === "retail" ? 0 : c.investorType == null ? 1 : 2;
+
+/** The browse order: cheapest first, then the larger fund, then the wider audience. */
+function byFeeThenSize(a: ShareClassListItem, b: ShareClassListItem): number {
+  const ta = publishedFee(a.ter);
+  const tb = publishedFee(b.ter);
+  if (ta == null && tb != null) return 1; // null/zero TER last
+  if (ta != null && tb == null) return -1;
+  if (ta != null && tb != null && ta !== tb) return ta - tb; // cheaper class first
+  const aa = a.aum ?? -1;
+  const ab = b.aum ?? -1;
+  if (aa !== ab) return ab - aa; // larger AUM first
+  const at = audienceTier(a) - audienceTier(b);
+  if (at !== 0) return at; // retail before restricted
+  return a.ticker.localeCompare(b.ticker);
+}
+
+/** Look up each class's quote and size, and put them in the browse order. */
+function rankBySize(items: ShareClassListItem[]): ShareClassListItem[] {
+  attachQuotesAndAum(items);
+  return items.sort(byFeeThenSize);
 }
 
 /** A class sold to the public as far as the SEC data says (an unstated audience counts). */
@@ -976,12 +988,14 @@ export function resolveFundClass(
  * The classes {@link getCheaperAlternatives} may suggest for an asset class: on the
  * retail buy list, sold to the public, with a published fee, cheapest first. Split out
  * so a caller with many holdings builds it once per asset class. For null it spans
- * every asset class, and getCheaperAlternatives drops the ones that have one.
+ * every asset class, and getCheaperAlternatives drops the ones that have one. Equal
+ * fees are in no meaningful order, as sizes aren't looked up for a pool this wide.
  */
 export function alternativesPool(assetClass: string | null): ShareClassListItem[] {
-  return rankShareClasses({ assetClass: assetClass ?? undefined }, { strict: true }).filter(
-    (c) => c.ter != null && isPublicClass(c),
-  );
+  return rankShareClasses(
+    { assetClass: assetClass ?? undefined },
+    { strict: true, sizes: false },
+  ).filter((c) => c.ter != null && isPublicClass(c));
 }
 
 /**
@@ -1024,10 +1038,8 @@ export function getCheaperAlternatives(
   if (refTer == null) return [];
   const regionCompatible = (a: string | null, b: string | null) =>
     a == null || b == null || a === b;
-  const seen = new Set<string>();
-  const cheaper = pool.filter((c) => {
+  const comparable = pool.filter((c) => {
     if (
-      seen.has(c.projId) ||
       c.ter == null ||
       c.ter >= refTer ||
       c.assetClass !== ref.assetClass ||
@@ -1038,9 +1050,23 @@ export function getCheaperAlternatives(
       c.sectorFocus !== ref.sectorFocus
     )
       return false;
-    seen.add(c.projId);
     return true;
   });
+  // The pool is cheapest first, so past the fee that fills the last place nothing can
+  // earn one but the held fund. Only what is left needs a size to settle equal fees.
+  const funds = new Set<string>();
+  let lastFee = Number.POSITIVE_INFINITY;
+  for (const c of comparable) {
+    funds.add(c.projId);
+    if (funds.size < limit) continue;
+    lastFee = c.ter as number;
+    break;
+  }
+  const contenders = rankBySize(
+    comparable.filter((c) => (c.ter as number) <= lastFee || c.projId === ref.projId),
+  );
+  const seen = new Set<string>();
+  const cheaper = contenders.filter((c) => !seen.has(c.projId) && seen.add(c.projId));
   const top = cheaper.slice(0, limit);
   const own = cheaper.find((c) => c.projId === ref.projId);
   if (own && limit > 1 && !top.includes(own)) top[top.length - 1] = own;

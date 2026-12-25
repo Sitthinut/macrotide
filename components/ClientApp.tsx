@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { SWRConfig } from "swr";
+import { retryWhenAsked } from "@/lib/fetchers/swr";
 
 // The App reads window.innerWidth and switches between mobile / tablet / desktop
 // shells. Skipping SSR keeps the viewport hook and SVG gradient ids simple and
@@ -21,6 +22,7 @@ const App = dynamic(() => import("@/components/App").then((m) => m.App), {
 const swrConfig = {
   focusThrottleInterval: 5 * 60_000,
   dedupingInterval: 10_000,
+  onErrorRetry: retryWhenAsked,
 };
 
 // A demo session ends after an idle hour or a server restart. Then "/" shows the

@@ -137,6 +137,29 @@ describe("demo sessions at one address", () => {
   });
 });
 
+describe("a demo's minute", () => {
+  /** Open the app: a screen's requests sent together, taking `ms` of work in all. */
+  const open = (ms: number) =>
+    Promise.all(Array.from({ length: 17 }, () => refusal(work(demo("one"), ms / 17))));
+  /** Run it to the end, however long the spacing makes it. */
+  const done = async (page: Promise<unknown[]>) => {
+    for (let i = 0; i < 40; i++) await settle(250);
+    return (await page).filter((r) => r !== null);
+  };
+
+  it("has room for a first load with cold caches and several reloads", async () => {
+    expect(await done(open(8000))).toEqual([]);
+    for (let i = 0; i < 4; i++) expect(await done(open(1700))).toEqual([]);
+  });
+
+  it("still runs out for a flood", async () => {
+    const pages = Array.from({ length: 5 }, () => open(8000));
+    for (let i = 0; i < 100; i++) await settle(500);
+    const refused = (await Promise.all(pages)).flat().filter((r) => r instanceof BusyError);
+    expect(refused.length).toBeGreaterThan(30);
+  });
+});
+
 describe("the answer", () => {
   it("says what to do and when", async () => {
     const res = refusedResponse(new BusyError(42_100));

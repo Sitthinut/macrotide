@@ -1,16 +1,38 @@
 "use client";
 
-import useSWR, { mutate as globalMutate, preload, type SWRConfiguration } from "swr";
+import useSWR, { mutate as globalMutate, preload, SWRConfig, type SWRConfiguration } from "swr";
 
-async function fetcher<T>(url: string): Promise<T> {
+/** A refused request: its status, and how long the server asked us to wait, if it did. */
+type RequestError = Error & { status?: number; retryAfterMs?: number };
+
+export async function fetcher<T>(url: string): Promise<T> {
   const res = await fetch(url);
   if (!res.ok) {
-    const err = new Error(`Request failed: ${res.status}`);
-    (err as Error & { status?: number }).status = res.status;
+    const err: RequestError = new Error(`Request failed: ${res.status}`);
+    err.status = res.status;
+    const seconds = Number(res.headers.get("retry-after") ?? Number.NaN);
+    if (seconds >= 0) err.retryAfterMs = seconds * 1000;
     throw err;
   }
   return res.json();
 }
+
+/**
+ * SWR's own retry, except that a server that says when to come back (`Retry-After`) is
+ * asked again then and not before: earlier tries would only be refused. The extra
+ * second at most keeps a screen's requests from all returning in the same instant.
+ */
+export const retryWhenAsked: NonNullable<SWRConfiguration["onErrorRetry"]> = (
+  err,
+  key,
+  config,
+  revalidate,
+  opts,
+) => {
+  const wait = (err as RequestError | null)?.retryAfterMs;
+  if (wait == null) SWRConfig.defaultValue.onErrorRetry(err, key, config, revalidate, opts);
+  else setTimeout(revalidate, wait + Math.random() * 1000, opts);
+};
 
 export function useResource<T>(key: string | null, config?: SWRConfiguration<T>) {
   return useSWR<T>(key, fetcher, config);

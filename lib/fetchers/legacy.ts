@@ -25,6 +25,9 @@ import {
 } from "./portfolio";
 import { invalidate, useResource } from "./swr";
 
+/** The refreshed prices the charts were last reloaded for. */
+let seriesFilledFor: string | null = null;
+
 export function usePortfolioView(range: SeriesRange = "6mo") {
   const { data: buckets, error: e1 } = useBuckets();
   const { data: holdings, error: e2 } = useHoldings();
@@ -65,8 +68,8 @@ export function usePortfolioView(range: SeriesRange = "6mo") {
   // to as a side-effect. On a cold cache (e.g. a fresh demo session) the
   // series query lands before history exists, so SWR caches an empty result.
   // Re-invalidate once a refresh response arrives that wrote at least one
-  // new row, so the chart fills in without a manual page reload.
-  const invalidatedKey = useRef<string | null>(null);
+  // new row, so the chart fills in without a manual page reload. Once for all the
+  // views on screen: the charts are the costliest thing the app loads.
   useEffect(() => {
     if (!refreshed || refreshed.length === 0) return;
     const okKey = refreshed
@@ -74,8 +77,8 @@ export function usePortfolioView(range: SeriesRange = "6mo") {
       .map((r) => `${r.source}:${r.ticker}@${r.asOf ?? ""}`)
       .sort()
       .join(",");
-    if (!okKey || invalidatedKey.current === okKey) return;
-    invalidatedKey.current = okKey;
+    if (!okKey || seriesFilledFor === okKey) return;
+    seriesFilledFor = okKey;
     invalidate(/^\/api\/portfolios\/series/);
     // A baht-only trade in a closed fund is listed only once that fund's price is in.
     const listed = new Set(holdings?.map((h) => h.navTicker));
