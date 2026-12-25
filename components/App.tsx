@@ -1,5 +1,7 @@
 "use client";
 
+import { NoRoomDialog } from "@/components/NoRoomDialog";
+import { writeFetch } from "@/lib/fetchers/write";
 import "overlayscrollbars/overlayscrollbars.css";
 import { useOverlayScrollbars } from "overlayscrollbars-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -705,7 +707,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
   async function savePortfolio(values: PortfolioFormValues) {
     const isEdit = portfolioSheet?.mode === "edit";
     if (isEdit) {
-      const res = await fetch(`/api/buckets/${encodeURIComponent(values.id)}`, {
+      const res = await writeFetch(`/api/buckets/${encodeURIComponent(values.id)}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -719,7 +721,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
       });
       if (!res.ok) throw new Error(`Update failed (${res.status})`);
     } else {
-      const res = await fetch("/api/buckets", {
+      const res = await writeFetch("/api/buckets", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...values, targetModelId: values.targetModelId || null }),
@@ -950,7 +952,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
           onSelect={async (id) => {
             setSelectedModelOverride(id);
             try {
-              await fetch("/api/plan", {
+              await writeFetch("/api/plan", {
                 method: "PUT",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify({
@@ -1401,6 +1403,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
         )}
       {isWide ? wideShell : mobileShell}
       {sharedModals}
+      <NoRoomDialog />
     </>
   );
 }

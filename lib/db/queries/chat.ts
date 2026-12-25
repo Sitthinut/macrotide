@@ -309,20 +309,22 @@ export function listMessages(
  * summarization only ever compresses the model's *input view*.
  */
 export function upsertSummary(threadId: string, content: string): ChatMessage {
-  const db = getDb();
-  db.delete(chatMessages)
-    .where(and(eq(chatMessages.threadId, threadId), eq(chatMessages.role, SUMMARY_ROLE)))
-    .run();
-  return db
-    .insert(chatMessages)
-    .values({
-      threadId,
-      role: SUMMARY_ROLE,
-      content,
-      createdAt: new Date().toISOString(),
-    })
-    .returning()
-    .get();
+  // Together, so a new summary that can't be saved leaves the old one in place.
+  return getDb().transaction((tx) => {
+    tx.delete(chatMessages)
+      .where(and(eq(chatMessages.threadId, threadId), eq(chatMessages.role, SUMMARY_ROLE)))
+      .run();
+    return tx
+      .insert(chatMessages)
+      .values({
+        threadId,
+        role: SUMMARY_ROLE,
+        content,
+        createdAt: new Date().toISOString(),
+      })
+      .returning()
+      .get();
+  });
 }
 
 /** Latest stored context-compression summary for a thread, if any. */

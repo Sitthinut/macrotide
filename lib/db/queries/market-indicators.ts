@@ -37,14 +37,16 @@ export function setUserIndicatorSymbols(symbols: string[]): string[] {
     clean.push(s);
   }
 
-  const db = getDb();
   const uid = ownerId();
-  // Replace-all within the user's scope so order + membership are authoritative.
-  db.delete(userMarketIndicators).where(ownedBy(userMarketIndicators.userId)).run();
-  if (clean.length > 0) {
-    db.insert(userMarketIndicators)
-      .values(clean.map((symbol, i) => ({ userId: uid, symbol, position: i })))
-      .run();
-  }
+  // Replace-all within the user's scope so order + membership are authoritative. One
+  // transaction, so a list that can't be saved leaves the old one in place.
+  getDb().transaction((tx) => {
+    tx.delete(userMarketIndicators).where(ownedBy(userMarketIndicators.userId)).run();
+    if (clean.length > 0) {
+      tx.insert(userMarketIndicators)
+        .values(clean.map((symbol, i) => ({ userId: uid, symbol, position: i })))
+        .run();
+    }
+  });
   return clean.length > 0 ? clean : [...DEFAULT_INDICATOR_SYMBOLS];
 }

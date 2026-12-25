@@ -15,7 +15,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
-import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { migrateAppDb } from "../lib/db/migrate-app";
 import * as appSchema from "../lib/db/schema/app";
 import { ensureTemplatePresets } from "../lib/templates/ensure-presets";
 
@@ -28,7 +28,7 @@ function main(): void {
   const db = drizzle(sqlite, { schema: appSchema });
 
   if (existsSync(MIGRATIONS_DIR)) {
-    migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+    migrateAppDb(sqlite, db, MIGRATIONS_DIR);
   }
 
   const { inserted, version } = ensureTemplatePresets(db);

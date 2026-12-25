@@ -3,6 +3,7 @@ import { withDb } from "@/lib/api/with-db";
 import { getBucket } from "@/lib/db/queries/buckets";
 import { getHolding, listHoldings } from "@/lib/db/queries/holdings";
 import { createHoldingViaLedger, syncedBrokerForTicker } from "@/lib/db/queries/project-holdings";
+import { holdingTextTooLong } from "@/lib/portfolio/holding-input";
 
 export async function GET(req: Request) {
   const bucket = new URL(req.url).searchParams.get("bucket") ?? undefined;
@@ -29,6 +30,9 @@ export async function POST(req: Request) {
     const ticker = typeof body?.ticker === "string" ? body.ticker.trim() : "";
     if (!bucketId || !getBucket(bucketId)) {
       return NextResponse.json({ error: "bucket_not_found" }, { status: 404 });
+    }
+    if (holdingTextTooLong(body)) {
+      return NextResponse.json({ error: "field_too_long" }, { status: 400 });
     }
     if (!ticker) return NextResponse.json({ error: "ticker_required" }, { status: 400 });
 

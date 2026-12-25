@@ -81,3 +81,9 @@ export function fmtRelativeDate(iso: string, now: Date = new Date()): string {
   if (days < 60) return "1 month ago";
   return `${Math.floor(days / 30)} months ago`;
 }
+
+/** A size in whole megabytes ("12 MB"), or "Under 1 MB". */
+export function fmtMegabytes(bytes: number): string {
+  const mb = Math.round(bytes / (1024 * 1024));
+  return mb < 1 ? "Under 1 MB" : `${mb.toLocaleString("en-US")} MB`;
+}

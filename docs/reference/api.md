@@ -17,6 +17,14 @@ or rename a route.
 > exception: they resolve the user from the credential and enter that user's
 > owner context directly.
 
+Any route can also answer:
+
+| Status | `error` | When |
+|---|---|---|
+| 413 | `storage_full` | A write that would take the account past its storage limit. `message` says what to do |
+| 503 | `database_full` | A write while the server has no room for new data |
+
+
 ## Portfolio data
 
 | Route | Methods | Purpose |
@@ -116,7 +124,7 @@ See the [memory feature guide](../explanation/memory.md) for the model behind th
 |---|---|---|
 | `/api/auth/[...all]` | (better-auth) | All better-auth endpoints (sign-in, sign-up, passkey, OAuth callbacks) plus the OAuth authorization server for MCP clients (`/oauth2/authorize`, `/oauth2/token`, `/oauth2/consent`, `/oauth2/revoke`, `/jwks`); POSTs are IP-rate-limited via `AUTH_RATE_LIMIT`, except `/oauth2/token` and `/oauth2/revoke`, which get their own limits ([lib/mcp/oauth-limits.ts](../../lib/mcp/oauth-limits.ts)) per IP, per grant being redeemed and per user, since hosted clients call from shared server addresses; the OAuth plugin's own per-IP limits on those two paths are off. The JWT plugin's session-to-token `/token` route is disabled |
 | `/api/auth-config` | GET | Which auth methods are enabled (drives the `/login` UI; exposes the public Turnstile site key) |
-| `/api/account/usage` | GET | Per-user token usage against the daily budget |
+| `/api/account/usage` | GET | Per-user token usage against the daily budget, and `storage: { usedBytes, limitBytes }` (null without an account) |
 | `/api/demo` | POST, DELETE | Start / end a demo session (sets / clears the `macrotide_demo` cookie) |
 
 ## Connected apps (MCP)

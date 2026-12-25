@@ -282,6 +282,15 @@ row as it was, so undo restores it exactly. See [mcp.md](./mcp.md).
 | `usage` | Per-user daily token usage | Composite PK (`user_id`, `date`); `input_tokens`, `output_tokens` |
 | `account_tier` | Per-user tier gating | `tier` (`public`/`trusted`); public is pinned to the public model chain in code |
 
+### Storage limits
+
+| Table | Purpose | Notes |
+|---|---|---|
+| `user_storage` | What each account stores | `user_id`, `bytes`: the text in its rows plus a fixed amount per row for indexes and the rest |
+| `storage_guard` | The limits in force | One row: `max_user_bytes`, `closed` (set while the database or disk is too full), `version` of the triggers |
+
+Triggers on every table a user fills keep `user_storage` exact and refuse an insert, or an update that adds text, with `storage_full` or `database_full` ([lib/db/storage-limit.ts](../../lib/db/storage-limit.ts)). They are generated from one list of tables and put in place at startup, after migrations; a migration runs with them removed. A new app table must be added to that list or to the test's list of tables that don't count. Deleting, archiving and rebuilding `holdings` are never refused, and the undo record of a delete made by a connected app may go a tenth past the limit. Deleted chats count until they are deleted forever.
+
 ## Ownership & multi-user
 
 The persistent `app.db` is multi-user: most app tables carry a nullable

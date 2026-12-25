@@ -97,6 +97,11 @@ TRUSTED_TIER_MODELS=openrouter/free,openrouter/auto
 # DAILY_TOKEN_BUDGET_PUBLIC=20000
 # DAILY_CENTS_BUDGET_PUBLIC=50
 # MODEL_PRICES={"google/gemini-2.5-flash":{"in":0.3,"out":2.5}}
+# Storage limits (defaults shown; 0 = off). Set DATABASE_LIMIT_MB with the
+# disk in mind: data/backups/ keeps up to 30 daily copies of app.db beside it.
+# USER_STORAGE_LIMIT_MB=50
+# DATABASE_LIMIT_MB=2048
+# MIN_FREE_DISK_MB=1024
 # Separate key so demo traffic never burns the owner quota (hardening item):
 DEMO_OPENROUTER_API_KEY=sk-or-...
 SEC_API_KEY=...     # same subscription key works in every environment
@@ -438,7 +443,7 @@ The app is now reachable at `https://<machine>.<tailnet>.ts.net` from any tailne
 `data/market.db` is **regenerable** — re-crawled from the SEC + market sources —
 so it is deliberately **left out of the backup**; back up only app.db.
 
-Macrotide's runtime calls `backupIfStale()` on boot, snapshotting **app.db** to `data/backups/app-YYYY-MM-DDTHH-MM-SS.db` daily (keeps 30 days). For off-site backup, point restic / borg / rclone at the app.db snapshots once a day (the `data/backups/` glob already excludes market.db):
+Macrotide's runtime calls `backupIfStale()` on boot, snapshotting **app.db** to `data/backups/app-YYYY-MM-DDTHH-MM-SS.db` daily (keeps 30 days). A copy that would leave less than `MIN_FREE_DISK_MB` free is skipped, with a line in the log. For off-site backup, point restic / borg / rclone at the app.db snapshots once a day (the `data/backups/` glob already excludes market.db):
 
 ```sh
 # /etc/cron.d/macrotide-backup

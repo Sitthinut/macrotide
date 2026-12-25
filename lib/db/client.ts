@@ -6,8 +6,10 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { ensureTemplatePresets } from "../templates/ensure-presets";
 import { seedCodeClaims } from "./code-claims";
+import { migrateAppDb } from "./migrate-app";
 import * as appSchema from "./schema/app";
 import * as marketSchema from "./schema/market";
+import { watchDatabaseRoom } from "./storage-limit";
 
 // The database is split along a lifecycle boundary:
 //   - app.db    — system of record (accounts, buckets, holdings, plans, chat,
@@ -77,11 +79,19 @@ function initApp() {
   const db = drizzle(sqlite, { schema: appSchema });
 
   if (existsSync(APP_MIGRATIONS_DIR) && !BUILD_PHASE) {
-    migrate(db, { migrationsFolder: APP_MIGRATIONS_DIR });
+    migrateAppDb(sqlite, db, APP_MIGRATIONS_DIR);
+    // Stop taking new data before the file or its disk is full.
+    watchDatabaseRoom(sqlite);
     // Land any missing factory template presets (built-in model portfolios).
     // Additive + idempotent: never wipes or overwrites, so it's safe on every
     // boot against a DB full of real data. See lib/templates/ensure-presets.ts.
-    ensureTemplatePresets(db);
+    // Not worth failing start-up for: while the database takes no new data it can't add
+    // one, and everything already saved must still open. The next start tries again.
+    try {
+      ensureTemplatePresets(db);
+    } catch (err) {
+      console.error("[macrotide] template presets not added:", err);
+    }
   }
 
   // Back up app.db only — it is the precious system of record. market.db is

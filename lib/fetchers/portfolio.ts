@@ -11,6 +11,7 @@ import type { UsSecurityDetail } from "@/lib/db/queries/us-detail";
 import type { IndicatorDef } from "@/lib/market/indicators";
 import type { LookThrough } from "@/lib/portfolio/health";
 import { invalidate, useResource } from "./swr";
+import { writeFetch } from "./write";
 
 export type { Bucket, DbHolding, DbModelPortfolio, FundQuote, JournalEntry, Plan };
 
@@ -58,7 +59,7 @@ export async function saveEarmark(input: {
   purpose?: string | null;
 }): Promise<void> {
   const clear = input.role === "investable" && !(input.purpose ?? "").trim();
-  const res = await fetch("/api/earmarks", {
+  const res = await writeFetch("/api/earmarks", {
     method: clear ? "DELETE" : "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(
@@ -379,7 +380,7 @@ export async function mutateActionItemState(input: {
   savingsPp?: number | null;
   topic?: string | null;
 }): Promise<void> {
-  await fetch("/api/portfolio/action-items", {
+  await writeFetch("/api/portfolio/action-items", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(input),

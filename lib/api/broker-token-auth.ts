@@ -1,4 +1,5 @@
 import "server-only";
+import { storageErrorResponse } from "@/lib/api/storage-response";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import { type DbContext, runWithDbContext } from "@/lib/db/context";
 import { resolveBrokerImportTokenUser } from "@/lib/db/queries/broker-token";
@@ -32,6 +33,13 @@ export async function withImportToken<T>(
   const userId = await runWithDbContext(base, () => resolveBrokerImportTokenUser(token));
   if (userId === undefined) return { ok: false };
   if (userId) noteRequestUser(userId);
-  const value = await runWithDbContext({ ...base, userId }, async () => fn());
-  return { ok: true, value };
+  try {
+    const ctx = { ...base, userId };
+    return { ok: true, value: await runWithDbContext(ctx, async () => fn()) };
+  } catch (e) {
+    // A route returns this as its response, like withDb's.
+    const noRoom = storageErrorResponse(e);
+    if (noRoom) return { ok: true, value: noRoom as T };
+    throw e;
+  }
 }

@@ -26,6 +26,7 @@ import type { Transaction } from "@/lib/db/queries/transactions";
 import { useHoldings } from "@/lib/fetchers/portfolio";
 import { cachedQuoteSource, resolveQuoteSources } from "@/lib/fetchers/quote-source";
 import { invalidate, useResource } from "@/lib/fetchers/swr";
+import { writeFetch } from "@/lib/fetchers/write";
 import { fmtRatioPct, fmtTHBClean, fmtTHBSigned } from "@/lib/format";
 import { inPosition, type QuoteSource, tickerKey } from "@/lib/market/sources";
 import type { TxnKind } from "@/lib/portfolio/lots";
@@ -402,7 +403,7 @@ export function HistoryList({
 
       // A fund picked in the switch: "" sends null, back to the date rule.
       if (draft.fundPick !== undefined) payload.fundProjId = draft.fundPick || null;
-      const res = await fetch(`/api/transactions/${editing}`, {
+      const res = await writeFetch(`/api/transactions/${editing}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),

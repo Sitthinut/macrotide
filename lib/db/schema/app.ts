@@ -1004,6 +1004,29 @@ export const usage = sqliteTable(
   (table) => [primaryKey({ columns: [table.userId, table.date] })],
 );
 
+/**
+ * How much each account stores, in bytes. Triggers on the tables a user fills keep
+ * it exact and refuse a write past the limit (lib/db/storage-limit.ts), so no write
+ * path has to remember to check. Regenerable: a recount gives the same numbers.
+ */
+export const userStorage = sqliteTable("user_storage", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  bytes: integer("bytes").notNull().default(0),
+});
+
+/** What the storage triggers read: one row, written from the environment at start-up. */
+export const storageGuard = sqliteTable("storage_guard", {
+  id: integer("id").primaryKey(),
+  /** Bytes one account may store; 0 = no limit. */
+  maxUserBytes: integer("max_user_bytes").notNull().default(0),
+  /** Set while the whole database takes no new data (too big, or the disk is nearly full). */
+  closed: integer("closed", { mode: "boolean" }).notNull().default(false),
+  /** Which triggers are installed, so a changed set is replaced and recounted. */
+  version: text("version"),
+});
+
 // Tier gating: which OpenRouter model chain a user can hit.
 //   'public'  = the public-tier model chain only (zero cost to owner by default)
 //   'trusted' = full owner model chain (TRUSTED_TIER_MODELS env)

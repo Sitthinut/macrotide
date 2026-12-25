@@ -17,7 +17,7 @@ import { type LinkedAccount, unlinkTargetId } from "@/lib/auth/linked-accounts";
 import { LINK_ERROR_CALLBACK_URL } from "@/lib/auth/oauth-errors";
 import { isPlaceholderEmail } from "@/lib/auth/placeholder-email";
 import { useResource } from "@/lib/fetchers/swr";
-import { fmtTokens } from "@/lib/format";
+import { fmtMegabytes, fmtTokens } from "@/lib/format";
 import { clearPersonalLocalData } from "@/lib/stores/clear-local";
 import { CONNECTED_APPS_KEY, type ConnectedAppsData } from "./ConnectedAppsScreen";
 
@@ -26,6 +26,8 @@ import { CONNECTED_APPS_KEY, type ConnectedAppsData } from "./ConnectedAppsScree
 interface UsageData {
   inputTokens: number;
   outputTokens: number;
+  /** What the account stores; null without an account, `limitBytes` 0 = no limit. */
+  storage: { usedBytes: number; limitBytes: number } | null;
 }
 
 // Subset of /api/auth-config we need: which OAuth providers are configured.
@@ -171,6 +173,7 @@ export function AccountScreen({
   const inputTokens = usageData?.inputTokens ?? 0;
   const outputTokens = usageData?.outputTokens ?? 0;
   const totalTokens = inputTokens + outputTokens;
+  const storage = usageData?.storage;
 
   // ── Handlers ────────────────────────────────────────────────────────────────
 
@@ -946,6 +949,43 @@ export function AccountScreen({
           Resets at UTC midnight. Your tier determines which models you can access.
         </div>
       </div>
+
+      {/* ── Storage ── */}
+      {storage && storage.limitBytes > 0 && (
+        <div className="section">
+          <div className="section-header">
+            <h3>Storage</h3>
+          </div>
+          <div className="card" style={{ padding: 0 }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                padding: "12px 14px",
+              }}
+            >
+              <span style={{ fontSize: 12.5, color: "var(--muted)", fontWeight: 500 }}>
+                Portfolios, chats, journal and memories
+              </span>
+              <span style={{ fontSize: 13, fontFamily: "var(--font-mono)", color: "var(--ink)" }}>
+                {fmtMegabytes(storage.usedBytes)} of {fmtMegabytes(storage.limitBytes)}
+              </span>
+            </div>
+          </div>
+          <div
+            style={{
+              fontSize: 11.5,
+              color: "var(--muted)",
+              padding: "8px 4px 0",
+              lineHeight: 1.5,
+            }}
+          >
+            To make room, delete chats you no longer need, then choose Delete forever in Deleted
+            chats, or remove old journal entries.
+          </div>
+        </div>
+      )}
 
       {/* ── Sign out everywhere ── */}
       <div className="section" style={{ marginBottom: 32 }}>

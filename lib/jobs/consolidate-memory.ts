@@ -26,6 +26,7 @@ import {
   type PreferenceCategory,
   update,
 } from "../db/queries/preferences";
+import { storageRefusalOf } from "../db/storage-limit";
 import { type ConsolidationOp, proposeConsolidation } from "../memory/consolidate";
 
 export type ProposeFn = (
@@ -214,7 +215,14 @@ export async function consolidateMemory(
           }
           for (const op of ops) {
             if (applied >= maxOps) break;
-            const kind = applyOp(op, byId);
+            let kind: ReturnType<typeof applyOp>;
+            try {
+              kind = applyOp(op, byId);
+            } catch (e) {
+              // A full account keeps its memories as they are; the sweep goes on.
+              if (!storageRefusalOf(e)) throw e;
+              kind = null;
+            }
             if (kind === "merged") result.mergedCount++;
             else if (kind === "reshaped") result.reshapedCount++;
             else if (kind === "recategorized") result.recategorizedCount++;

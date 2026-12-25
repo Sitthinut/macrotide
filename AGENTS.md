@@ -268,6 +268,9 @@ GitHub Actions CI runs typecheck + lint + build. The build step needs
 - Migrations run on boot in [lib/db/client.ts](./lib/db/client.ts) for both
   handles. Demo DBs replay the APP baseline only on session create (market is
   the shared real DB).
+- Adding an app table that a user can fill? Add it to `COUNTED` in
+  [lib/db/storage-limit.ts](./lib/db/storage-limit.ts), or it is outside the
+  per-account storage limit (a test lists every table and fails until you decide).
 - Adding a column to an app table? Most app tables already carry a nullable
   `user_id` (app baseline + `0004`) for per-user scoping; design new ones the same way.
   (`0007` is the holdings→ledger backfill — see ADR 0004.)

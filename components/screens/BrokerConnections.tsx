@@ -18,6 +18,7 @@ import {
   useBuckets,
 } from "@/lib/fetchers/portfolio";
 import { invalidate, useResource } from "@/lib/fetchers/swr";
+import { writeFetch } from "@/lib/fetchers/write";
 import { fmtRelativeDate } from "@/lib/format";
 
 interface ConnectionRow {
@@ -245,7 +246,7 @@ function PortfolioRow({
   const patch = async (body: Record<string, unknown>) => {
     setBusy(true);
     try {
-      const res = await fetch(CONNECTIONS_KEY, {
+      const res = await writeFetch(CONNECTIONS_KEY, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ source: conn.source, accountCode: conn.accountCode, ...body }),

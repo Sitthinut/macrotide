@@ -16,6 +16,7 @@ import { FormRow } from "@/components/ui/FormRow";
 import { mergeWithHoldings, type TickerSuggestion } from "@/lib/data/known-holdings";
 import { useHoldings } from "@/lib/fetchers/portfolio";
 import { cachedQuoteSource, resolveQuoteSources } from "@/lib/fetchers/quote-source";
+import { writeFetch } from "@/lib/fetchers/write";
 import type { QuoteSource } from "@/lib/market/sources";
 import { isMixComplete, mixTotal } from "@/lib/portfolio/model-figures";
 import type { MixSlice, ModelPortfolio } from "@/lib/static/types";
@@ -229,7 +230,7 @@ export function TemplateSheet({ open, model, onClose, onSaved }: TemplateSheetPr
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch(
+      const res = await writeFetch(
         model ? `/api/models/${encodeURIComponent(model.id)}` : "/api/models",
         {
           method: model ? "PATCH" : "POST",

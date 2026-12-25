@@ -9,6 +9,7 @@ import { TemplateSheet } from "@/components/TemplateSheet";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { useModelPortfoliosView } from "@/lib/fetchers/legacy";
 import { invalidate } from "@/lib/fetchers/swr";
+import { writeFetch } from "@/lib/fetchers/write";
 import { modelPortfolioToInsert } from "@/lib/portfolio/adapter";
 import type { ModelPortfolio } from "@/lib/static/types";
 import { onActivate } from "@/lib/ui-events";
@@ -59,7 +60,7 @@ export function ModelPortfoliosScreen({
         name: `${m.name} (copy)`,
         isCustom: true,
       };
-      const res = await fetch("/api/models", {
+      const res = await writeFetch("/api/models", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(modelPortfolioToInsert(copy)),

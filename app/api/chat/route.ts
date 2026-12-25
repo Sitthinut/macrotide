@@ -83,6 +83,7 @@ import {
   isOverDailyCostCap,
   recordUsage,
 } from "@/lib/db/queries/usage";
+import { STORAGE_MESSAGES, storageRefusalFor } from "@/lib/db/storage-limit";
 import { buildMemoryBlock } from "@/lib/memory/inject";
 import { createMemoryTools } from "@/lib/memory/tools";
 
@@ -96,6 +97,9 @@ const MAX_CHAT_BODY_BYTES = 30 * 1024 * 1024;
 // Estimated input tokens of one turn after compression. The context budget is
 // 32k; anything near this is pasted bulk text, not a conversation.
 const MAX_TURN_INPUT_TOKENS = 48_000;
+
+// More than one reply takes to save, with its cards.
+const REPLY_ROOM_BYTES = 128 * 1024;
 
 interface IncomingPayload {
   messages: UIMessage[] | ModelMessage[];
@@ -691,6 +695,16 @@ async function answerTurn(req: Request, turn: Turn): Promise<Response> {
     // thread sends no threadId — we create one here and surface it in the
     // response headers so the client can attach to it for follow-up turns.
     const lastUserText = extractText(body.messages[body.messages.length - 1]);
+    // Both before anything is saved: a message too long to answer isn't kept, and a
+    // reply isn't paid for when there is no room left to keep it.
+    if (estimateTokens(lastUserText) > MAX_TURN_INPUT_TOKENS) return stubResponse(TOO_LONG_STUB);
+    const noRoom = storageRefusalFor(
+      ctx.appSqlite,
+      signedIn,
+      Buffer.byteLength(lastUserText) + REPLY_ROOM_BYTES,
+    );
+    if (noRoom) return stubResponse(STORAGE_MESSAGES[noRoom]);
+
     let threadId = body.threadId;
     if (threadId) {
       const existing = getThread(threadId);

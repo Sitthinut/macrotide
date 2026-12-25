@@ -10,6 +10,7 @@
 import { useState } from "react";
 import { Icon } from "@/components/Icon";
 import { invalidate } from "@/lib/fetchers/swr";
+import { writeFetch } from "@/lib/fetchers/write";
 import { fmtTHBClean } from "@/lib/format";
 import type { CashNudge } from "@/lib/portfolio/settlement-cash";
 
@@ -47,7 +48,7 @@ export function CashNudgeCard({ bucketId, nudge, onResolve }: CashNudgeCardProps
         fxToThb = body.rate;
         units = nudge.shortfall / fxToThb;
       }
-      const res = await fetch("/api/transactions", {
+      const res = await writeFetch("/api/transactions", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({

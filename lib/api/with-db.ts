@@ -1,6 +1,7 @@
 import "server-only";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { storageErrorResponse } from "@/lib/api/storage-response";
 import { requireUser } from "@/lib/auth/require-user";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import { type DbContext, runWithDbContext } from "@/lib/db/context";
@@ -160,6 +161,8 @@ export async function withDb<T>(
     if (ctx.isDemo && (e as { code?: unknown } | null)?.code === "SQLITE_FULL") {
       return NextResponse.json({ error: "demo_full" }, { status: 413 }) as T;
     }
+    const noRoom = storageErrorResponse(e);
+    if (noRoom) return noRoom as T;
     throw e;
   }
 }

@@ -17,6 +17,7 @@ import {
 } from "@/lib/fetchers/legacy";
 import { useBuckets } from "@/lib/fetchers/portfolio";
 import { invalidate, useResource } from "@/lib/fetchers/swr";
+import { writeFetch } from "@/lib/fetchers/write";
 import { localToday } from "@/lib/format";
 import { readExifCapture } from "@/lib/image-exif";
 import { normalizeImage } from "@/lib/image-normalize";
@@ -1731,7 +1732,7 @@ export function ChatScreen({
           if (res.ok || res.status === 404) void invalidate("/api/journal");
           return;
         }
-        const res = await fetch("/api/journal", {
+        const res = await writeFetch("/api/journal", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ kind: "note", body, source: "user_tool" }),
@@ -1846,7 +1847,7 @@ export function ChatScreen({
     try {
       // Single server round trip — the route reads the current plan, applies
       // the additive edit (applyPlanEdit), and upserts it, all per-user scoped.
-      const res = await fetch("/api/plan/edit", {
+      const res = await writeFetch("/api/plan/edit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1879,7 +1880,7 @@ export function ChatScreen({
   const applyTargetProposal = async (idx: number, proposal: TargetProposal) => {
     setMessages((prev) => prev.map((x, i) => (i === idx ? { ...x, targetApplied: true } : x)));
     try {
-      const res = await fetch("/api/targets/apply", {
+      const res = await writeFetch("/api/targets/apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1934,7 +1935,7 @@ export function ChatScreen({
       ),
     );
     try {
-      const res = await fetch("/api/holdings/propose", {
+      const res = await writeFetch("/api/holdings/propose", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

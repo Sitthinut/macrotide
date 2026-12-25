@@ -36,6 +36,7 @@ import {
 } from "@/lib/fetchers/portfolio";
 import { cachedQuoteSource, resolveQuoteSources } from "@/lib/fetchers/quote-source";
 import { invalidate, useResource } from "@/lib/fetchers/swr";
+import { writeFetch } from "@/lib/fetchers/write";
 import { fmtDate, fmtTHBClean } from "@/lib/format";
 import { readExifCapture } from "@/lib/image-exif";
 import { normalizeImage } from "@/lib/image-normalize";
@@ -1028,7 +1029,7 @@ export function RecordSheet({
           source: source.trim() || undefined,
         };
       });
-      const res = await fetch("/api/transactions", {
+      const res = await writeFetch("/api/transactions", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({

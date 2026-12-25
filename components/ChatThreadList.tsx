@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Icon } from "@/components/Icon";
 import { invalidate, useResource } from "@/lib/fetchers/swr";
+import { writeFetch } from "@/lib/fetchers/write";
 import { useOverlayScrollbar } from "@/lib/useOverlayScrollbar";
 
 interface ThreadRow {
@@ -174,7 +175,7 @@ export function ChatThreadList({
     const next = renameDraft.trim();
     setRenamingId(null);
     if (!next) return;
-    const res = await fetch(`/api/chat/threads/${encodeURIComponent(id)}`, {
+    const res = await writeFetch(`/api/chat/threads/${encodeURIComponent(id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title: next }),
@@ -199,7 +200,7 @@ export function ChatThreadList({
   };
 
   const restore = async (id: string) => {
-    const res = await fetch(`/api/chat/threads/${encodeURIComponent(id)}`, {
+    const res = await writeFetch(`/api/chat/threads/${encodeURIComponent(id)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ restore: true }),

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { invalidate, useResource } from "@/lib/fetchers/swr";
+import { writeFetch } from "@/lib/fetchers/write";
 
 // Mirrors `lib/db/queries/preferences.ts#Preference` for the slice of fields the
 // UI needs. Importing the type directly would pull server code into the client
@@ -110,7 +111,7 @@ export function MemoryNotes() {
   };
 
   const handleRestore = async (row: PreferenceRow) => {
-    const res = await fetch(`${MEMORY_KEY}/${row.id}`, { method: "POST" });
+    const res = await writeFetch(`${MEMORY_KEY}/${row.id}`, { method: "POST" });
     if (!res.ok) {
       window.alert(`Failed to restore memory (${res.status})`);
       return;

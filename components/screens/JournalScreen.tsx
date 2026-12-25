@@ -11,6 +11,7 @@ import { authClient } from "@/lib/auth/client";
 import { useJournalView, useModelPortfoliosView, useSelectedModelId } from "@/lib/fetchers/legacy";
 import { usePlan } from "@/lib/fetchers/portfolio";
 import { invalidate } from "@/lib/fetchers/swr";
+import { writeFetch } from "@/lib/fetchers/write";
 import { fmtRelativeDate } from "@/lib/format";
 import {
   parseBullets,
@@ -116,7 +117,7 @@ function JournalPlan({
   // Returns success so the editor can stay open (draft intact) on failure.
   const savePlan = async (md: string): Promise<boolean> => {
     try {
-      const res = await fetch("/api/plan", {
+      const res = await writeFetch("/api/plan", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ markdown: md, selectedModelId: plan?.selectedModelId ?? null }),

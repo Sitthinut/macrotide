@@ -20,6 +20,7 @@ import { fundLinkText } from "@/lib/db/queries/fund-links";
 import { createJournalEntry, JOURNAL_KINDS } from "@/lib/db/queries/journal";
 import { getPlan } from "@/lib/db/queries/plan";
 import { syncedBrokerForTicker } from "@/lib/db/queries/project-holdings";
+import { STORAGE_MESSAGES, storageRefusalOf } from "@/lib/db/storage-limit";
 import { persistPlanEdit } from "@/lib/portfolio/apply-plan-edit";
 import {
   cashTickerWarnings,
@@ -244,6 +245,8 @@ export function makeWriter(w: WriteContext) {
         });
       }
       if (e instanceof ToolInputError) return fail(e.message);
+      const noRoom = storageRefusalOf(e);
+      if (noRoom) return fail(STORAGE_MESSAGES[noRoom], { error: noRoom });
       // Anything else is ours, not the caller's: don't hand internals to the model.
       console.error(`[mcp] ${tool} failed:`, e);
       return fail(GENERIC_FAILURE);

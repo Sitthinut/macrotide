@@ -13,6 +13,7 @@ import type { DbContext } from "@/lib/db/context";
 import { runWithDbContext } from "@/lib/db/context";
 import * as appSchema from "@/lib/db/schema/app";
 import * as marketSchema from "@/lib/db/schema/market";
+import { installStorageLimit } from "@/lib/db/storage-limit";
 
 const APP_MIGRATIONS_DIR = resolve("lib/db/migrations/app");
 const MARKET_MIGRATIONS_DIR = resolve("lib/db/migrations/market");
@@ -42,6 +43,8 @@ export function freshAppDb(options: { foreignKeys?: boolean } = {}) {
   const sqlite = new Database(":memory:");
   sqlite.pragma("foreign_keys = ON");
   applyMigrations(sqlite, APP_MIGRATIONS_DIR);
+  // As the running app has it, so every test's writes go through the triggers.
+  installStorageLimit(sqlite);
   // Apply after migrations in case any migration re-enables the pragma.
   if (!foreignKeys) sqlite.pragma("foreign_keys = OFF");
   return { sqlite, db: drizzle(sqlite, { schema: appSchema }) };

@@ -4,6 +4,7 @@ import { getBucket } from "@/lib/db/queries/buckets";
 import { isCatalogHolding, stripCatalogOwnedFields } from "@/lib/db/queries/holding-enrichment";
 import { getHolding } from "@/lib/db/queries/holdings";
 import { deleteHoldingViaLedger, editHoldingViaLedger } from "@/lib/db/queries/project-holdings";
+import { holdingTextTooLong } from "@/lib/portfolio/holding-input";
 
 /** A holding is owned iff its parent bucket resolves under the user-scoped getBucket. */
 function ownsHolding(id: number): boolean {
@@ -28,6 +29,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   return withDb(() => {
     if (!ownsHolding(Number(id))) {
       return NextResponse.json({ error: "not_found" }, { status: 404 });
+    }
+    if (holdingTextTooLong(body)) {
+      return NextResponse.json({ error: "field_too_long" }, { status: 400 });
     }
     // Editing a holding is sugar over the ledger: position changes write events,
     // metadata updates the row (ADR 0004).

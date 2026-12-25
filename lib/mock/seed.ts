@@ -6,7 +6,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
-import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { migrateAppDb } from "../db/migrate-app";
 import {
   buckets,
   holdings,
@@ -51,7 +51,7 @@ async function main() {
   sqlite.pragma("foreign_keys = ON");
 
   const db = drizzle(sqlite);
-  migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+  migrateAppDb(sqlite, db, MIGRATIONS_DIR);
 
   // Wipe in FK-safe order. SQLite without DEFERRABLE FKs can be fussy here.
   // app.db tables only — the market cache lives in market.db.

@@ -42,6 +42,7 @@ import {
   useLookThrough,
 } from "@/lib/fetchers/portfolio";
 import { invalidate } from "@/lib/fetchers/swr";
+import { writeFetch } from "@/lib/fetchers/write";
 import { fmtPct } from "@/lib/format";
 import { BENCHMARK_TR_OPTIONS } from "@/lib/market/benchmark-options";
 import { DEFAULT_QUOTE_SOURCE, isQuoteSource, positionRef } from "@/lib/market/sources";
@@ -885,7 +886,7 @@ function PortfolioScreenInner({
       source: values.source || null,
       quoteSource: values.quoteSource,
     };
-    const res = await fetch(`/api/holdings/${id}`, {
+    const res = await writeFetch(`/api/holdings/${id}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),

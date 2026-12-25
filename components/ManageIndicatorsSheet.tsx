@@ -8,6 +8,7 @@ import { Icon } from "@/components/Icon";
 import { Modal } from "@/components/Modal";
 import { useMarketIndicatorPrefs } from "@/lib/fetchers/portfolio";
 import { invalidate } from "@/lib/fetchers/swr";
+import { writeFetch } from "@/lib/fetchers/write";
 import type { IndicatorDef, IndicatorGroup } from "@/lib/market/indicators";
 
 export interface ManageIndicatorsSheetProps {
@@ -103,7 +104,7 @@ export function ManageIndicatorsSheet({ open, onClose }: ManageIndicatorsSheetPr
   const save = async () => {
     setSaving(true);
     try {
-      await fetch("/api/market/indicators", {
+      await writeFetch("/api/market/indicators", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ symbols: working }),

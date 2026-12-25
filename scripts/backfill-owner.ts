@@ -27,7 +27,7 @@ import { resolve } from "node:path";
 import Database from "better-sqlite3";
 import { and, eq, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/better-sqlite3";
-import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { migrateAppDb } from "../lib/db/migrate-app";
 import {
   accountTier,
   buckets,
@@ -38,6 +38,7 @@ import {
   user,
   userPreferences,
 } from "../lib/db/schema";
+import { recountStorage } from "../lib/db/storage-limit";
 
 const DB_PATH = resolve(process.env.DB_PATH ?? "data/app.db");
 // Owner-backfill only touches app.db tables (user, buckets, plans, …).
@@ -59,7 +60,7 @@ function main(): void {
   const db = drizzle(sqlite, { schema: { user } });
 
   if (existsSync(MIGRATIONS_DIR)) {
-    migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+    migrateAppDb(sqlite, db, MIGRATIONS_DIR);
   }
 
   // 1. Find or create the owner user row.
@@ -123,6 +124,9 @@ function main(): void {
     .set({ userId: ownerId })
     .where(isNull(userPreferences.userId))
     .run().changes;
+
+  // The rows changed owner, so count what the owner stores again.
+  recountStorage(sqlite);
 
   // 3. Owner gets the 'trusted' tier (full model chain), idempotently.
   db.insert(accountTier)
