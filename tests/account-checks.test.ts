@@ -613,3 +613,41 @@ describe("whose checks", () => {
     expect(ctx.appDb.select().from(accountChecks).all()).toEqual([]);
   });
 });
+
+describe("a stock listed in Thailand", () => {
+  // Brokers show the plain code (EXTH); the ledger holds it as EXTH.BK.
+  it("matches the plain code the broker shows", () => {
+    record({ ticker: "EXTH.BK", units: 100 });
+    const r = compare([{ code: "EXTH", units: 100 }], { complete: true });
+    expect(r.matched.map((m) => m.name)).toEqual(["EXTH.BK"]);
+    expect([...r.missingInRecord, ...r.missingAtBroker]).toEqual([]);
+    save([{ code: "exth", units: 100 }], { complete: true });
+    expect(part("EXTH.BK")?.status).toBe("matched");
+  });
+
+  it("reads the plain code as the holding recorded under it, when there is one", () => {
+    record({ ticker: "EXTH", units: 40 }, { ticker: "EXTH.BK", units: 100 });
+    const r = compare([
+      { code: "EXTH", units: 40 },
+      { code: "EXTH.BK", units: 100 },
+    ]);
+    expect(r.matched.map((m) => m.name).sort()).toEqual(["EXTH", "EXTH.BK"]);
+  });
+
+  it("is refused when both codes are given for one holding", () => {
+    record({ ticker: "EXTH.BK", units: 100 });
+    expect(() =>
+      compare([
+        { code: "EXTH", units: 100 },
+        { code: "EXTH.BK", units: 100 },
+      ]),
+    ).toThrow(CheckInputError);
+  });
+
+  it("is found in another portfolio by its plain code", () => {
+    run(() => bucket("b-other", "Elsewhere"));
+    record({ bucketId: "b-other", ticker: "EXTH.BK", units: 100 });
+    const r = compare([{ code: "EXTH", units: 100 }]);
+    expect(causes(r.missingInRecord[0])).toContain("other_portfolio");
+  });
+});

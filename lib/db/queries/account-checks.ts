@@ -10,6 +10,7 @@ import "server-only";
 // a match without having to know that checks exist, and undoing the change restores it.
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
+import { setTickerOf } from "@/lib/market/set-symbols";
 import { parseRetiredClassTicker, tickerKey } from "@/lib/market/sources";
 import {
   type CheckItem,
@@ -220,6 +221,9 @@ function positionOf(
   // A stock or custom asset held under a code that a fund has carried too.
   const plain = parts.get(key);
   if (plain && !plain.projId) return { key, projId: null, undecided: false };
+  // A broker shows a SET stock's plain code (PTT); the ledger holds it as PTT.BK.
+  const listed = tickerKey(setTickerOf(code));
+  if (parts.has(listed)) return { key: listed, projId: null, undecided: false };
   // A code the portfolio shows for rows recorded under an older one.
   const held = heldLedgerCodes(bucketId).get(key);
   return held ? { ...found, key: tickerKey(held.ticker) } : found;
@@ -593,7 +597,7 @@ function explainUnknown(
         });
     }
     for (const o of others) {
-      const p = o.parts.get(tickerKey(u.code));
+      const p = o.parts.get(tickerKey(u.code)) ?? o.parts.get(tickerKey(setTickerOf(u.code)));
       if (p?.kind === "position" && unitsAt(p, asOf) > 0)
         found.push({
           cause: "other_portfolio",
