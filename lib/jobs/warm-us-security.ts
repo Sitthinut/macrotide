@@ -4,6 +4,7 @@
 // Stale-gated: only fetches what's missing/old, so a repeat open is a fast no-op.
 
 import "server-only";
+import { setFactsByTicker } from "../db/queries/set-securities";
 import { getUsSecurity } from "../db/queries/us-securities";
 import { enrichUsSecurities } from "./enrich-us-securities";
 import { ensureDividends } from "./refresh-dividends";
@@ -26,6 +27,11 @@ export async function warmUsSecurity(
   symbol: string,
   deps: Partial<WarmUsDeps> = {},
 ): Promise<void> {
+  // A SET stock (PTT.BK) has dividends to warm, and no US filings.
+  if (setFactsByTicker([symbol]).size > 0) {
+    await Promise.allSettled([(deps.ensureDivs ?? ensureDividends)(symbol)]);
+    return;
+  }
   const security = getUsSecurity(symbol);
   if (!security) return;
   const enrich = deps.enrich ?? enrichUsSecurities;

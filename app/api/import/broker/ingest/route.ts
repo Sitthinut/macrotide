@@ -18,6 +18,7 @@ import {
 import { listBuckets } from "@/lib/db/queries/buckets";
 import { type FundLink, withFundLinks } from "@/lib/db/queries/fund-links";
 import { canonicalTickerMap, catalogQuoteSource } from "@/lib/db/queries/funds";
+import { resolveListings } from "@/lib/db/queries/listed-codes";
 import {
   insertTransactionsDeduped,
   remapExternalAccountToBucket,
@@ -178,6 +179,9 @@ interface AccountResult {
   recordedUnder?: RecordedUnder[];
   /** The fund each new order's code is linked to, when more than one fund has used it. */
   linkedTo?: FundLink[];
+  /** Codes that a Thai stock shares with a US ticker or a Thai fund, and that the export
+   * doesn't settle: saved as the US ticker or fund, for the user to check. */
+  unclearCodes?: { code: string; choices: string[] }[];
 }
 
 /** Route + insert per broker account. Runs inside a DB context and transaction. */
@@ -233,10 +237,18 @@ function commit(
       bucketId = fallback;
     }
 
+    // A Thai stock's plain code goes under its .BK ticker.
+    const unclear = new Map<string, string[]>();
+    const listed = resolveListings(
+      bucketId,
+      toInsertRows(groupRows, bucketId, sourceLabel, catalogSources, canon, importBatchId),
+      (r) => isCashKind(r.kind) || r.quoteSource === "cash",
+      { onUnclear: (code, choices) => unclear.set(code, choices) },
+    );
     // A renamed fund's rows go under the code this portfolio holds it under.
     const { rows: insertRows, recordedUnder } = routeToLedgerCodes(
       bucketId,
-      toInsertRows(groupRows, bucketId, sourceLabel, catalogSources, canon, importBatchId),
+      listed.rows,
       (r) => isCashKind(r.kind) || r.quoteSource === "cash",
     );
     // The id dedupes a re-sync only while the broker keeps an order's shape; an
@@ -258,6 +270,9 @@ function commit(
     // A re-sync that adds nothing under a code has nothing new to report for it.
     const added = new Set(inserted.map((t) => tickerKey(t.ticker)));
     const linkedTo = links.filter((l) => added.has(tickerKey(l.ticker)));
+    const unclearCodes = [...unclear]
+      .filter(([code]) => added.has(code))
+      .map(([code, choices]) => ({ code, choices }));
     totalInserted += inserted.length;
     totalSkipped += skipped;
     results.push({
@@ -267,6 +282,7 @@ function commit(
       skipped,
       ...(recordedUnder.length > 0 ? { recordedUnder } : {}),
       ...(linkedTo.length > 0 ? { linkedTo } : {}),
+      ...(unclearCodes.length > 0 ? { unclearCodes } : {}),
     });
 
     if (account) {

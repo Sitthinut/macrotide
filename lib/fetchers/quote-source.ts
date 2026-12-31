@@ -10,12 +10,17 @@ import type { QuoteSource } from "@/lib/market/sources";
 // catalog code without picking it. Keyed by UPPER-CASED ticker.
 
 const cache = new Map<string, QuoteSource>();
+// Plain codes that can only be a stock listed in Thailand (PTT), priced in baht.
+const setCodes = new Set<string>();
 const norm = (ticker: string): string => ticker.trim().toUpperCase();
 
 /** The cached source for a ticker, or undefined if not yet resolved. */
 export function cachedQuoteSource(ticker: string): QuoteSource | undefined {
   return cache.get(norm(ticker));
 }
+
+/** Whether a resolved plain code can only be a stock listed in Thailand. */
+export const isSetCode = (ticker: string): boolean => setCodes.has(norm(ticker));
 
 /**
  * Resolve any not-yet-cached tickers against the catalog and populate the shared
@@ -29,10 +34,11 @@ export async function resolveQuoteSources(tickers: string[]): Promise<boolean> {
   try {
     const res = await fetch(`/api/quote-source?tickers=${encodeURIComponent(pending.join(","))}`);
     if (!res.ok) return false;
-    const map = (await res.json()) as Record<string, QuoteSource>;
+    const map = (await res.json()) as Record<string, QuoteSource | "market:SET">;
     let gained = false;
     for (const [t, s] of Object.entries(map)) {
-      cache.set(norm(t), s);
+      if (s === "market:SET") setCodes.add(norm(t));
+      cache.set(norm(t), s === "market:SET" ? "market" : s);
       gained = true;
     }
     return gained;

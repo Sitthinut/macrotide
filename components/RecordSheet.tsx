@@ -27,6 +27,7 @@ import { fxCurrency, useFxEntry } from "@/components/ui/useFxEntry";
 import { mergeCashPurposes } from "@/lib/data/cash-purposes";
 import { mergeWithHoldings, type TickerSuggestion } from "@/lib/data/known-holdings";
 import { mergeSourceSuggestions } from "@/lib/data/sources";
+import type { ListedOn } from "@/lib/db/queries/listed-codes";
 import {
   saveEarmark,
   useBrokerConnectors,
@@ -178,6 +179,8 @@ interface Row {
   /** True once the user explicitly flips the price-source badge — pins the badge
    * highlight and stops a ticker edit from re-inferring over the choice. */
   quoteSourceLocked?: boolean;
+  /** Which security was picked from the list, for a code that more than one uses. */
+  listedOn?: ListedOn;
   /** Origin — paste rows are owned by the textbox (re-derived on "Update
    * table"); manual / image rows are independent and survive a re-parse. */
   provenance?: "paste" | "manual" | "image";
@@ -1008,7 +1011,9 @@ export function RecordSheet({
         body: JSON.stringify({
           bucketId,
           // The fund picked for a shared code rides on each of its rows.
-          transactions: transactions.map((t, i) => {
+          transactions: transactions.map((given, i) => {
+            const { listedOn } = readyRows[i];
+            const t = listedOn ? { ...given, listedOn } : given;
             // Picks are kept under the code the row shows, not its saved ledger code.
             const key = tickerKey(readyRows[i].ticker);
             const pick = fundPicks[key];
@@ -1650,6 +1655,7 @@ function RowEditor({
                 onChange({
                   ticker: text,
                   englishName: undefined,
+                  listedOn: undefined,
                   // Editing the symbol re-infers the source unless the user pinned it.
                   ...(row.quoteSourceLocked ? {} : { quoteSource: undefined }),
                 })
@@ -1660,6 +1666,7 @@ function RowEditor({
                   englishName: s.name,
                   quoteSource: s.quoteSource,
                   quoteSourceLocked: false,
+                  listedOn: s.listedOn,
                 })
               }
               onToggleSource={() => {

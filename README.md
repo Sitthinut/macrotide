@@ -24,7 +24,7 @@ light/dark/system themes.
 
 **Agents**
 
-- **Connect your own agents** — let Claude, Claude Code, Codex or any MCP app read your portfolio, performance, plan and journal, and compare Thai funds on all-in cost, hedging, returns and risk, with your own sign-in; allow it to add or also edit if you choose, with every change logged and undoable
+- **Connect your own agents** — let Claude, Claude Code, Codex or any MCP app read your portfolio, performance, plan and journal, and compare Thai funds on all-in cost, hedging, returns and risk, and spot dividends you haven't recorded, with your own sign-in; allow it to add or also edit if you choose, with every change logged and undoable
 
 **Portfolio, ledger & analytics**
 

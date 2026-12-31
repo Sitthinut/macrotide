@@ -1,4 +1,5 @@
-// CLI entry point for the US dividend refresh job (Alpaca corporate actions).
+// CLI entry point for the dividend refresh job: every stock in a ledger (US and SET),
+// then the most popular US ones.
 //
 // Usage:
 //   npm run jobs:refresh-dividends [-- [--limit=N] [--symbols=A,B] [--stale-days=N]]
@@ -43,8 +44,8 @@ async function main() {
   const { limit, symbols, staleDays } = parseArgs(process.argv.slice(2));
   const staleBefore =
     staleDays != null ? new Date(Date.now() - staleDays * 86_400_000).toISOString() : undefined;
-  const scope = symbols ? `${symbols.length} explicit symbols` : `limit=${limit}`;
-  console.log(`Refreshing US dividends (${scope})…`);
+  const scope = symbols ? `${symbols.length} explicit symbols` : `held + top ${limit}`;
+  console.log(`Refreshing dividends (${scope})…`);
 
   const r = await refreshDividends({ limit, symbols, staleBefore });
   console.log("\nDone.");

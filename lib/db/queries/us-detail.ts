@@ -7,7 +7,8 @@ import "server-only";
 import { trailingYield } from "../../market/corporate-actions";
 import { quoteCacheKey } from "../../market/sources";
 import { navOnDate } from "./quotes";
-import { getDividends, type UsDividendRow } from "./us-dividends";
+import { setFactsByTicker } from "./set-securities";
+import { getDividends, getSplits, type UsDividendRow } from "./us-dividends";
 import {
   deriveExposure,
   type EtfExposure,
@@ -22,7 +23,7 @@ import { getUsSecurity, type UsSecurity } from "./us-securities";
 export interface UsSecurityDetail {
   /** Catalog row: profile, sector, ratios, TER, index membership, freshness. */
   security: UsSecurity;
-  /** Latest cached USD close (drives market cap + dividend yield); null if cold. */
+  /** Latest cached close in the listing currency (drives market cap + dividend yield); null if cold. */
   price: number | null;
   dividends: {
     items: UsDividendRow[];
@@ -137,11 +138,56 @@ export function mergeRelatedEtfs(usEtfs: RelatedEtf[], heldVia: HeldViaEtf[]): R
   return order.flatMap((g) => all.filter((r) => r.group === g).slice(0, GROUP_LIMIT[g]));
 }
 
+/** A SET listing as a catalog row, with only what its directory states: no profile,
+ * ratios or index membership. */
+function setListing(symbol: string): UsSecurity | undefined {
+  const [found] = setFactsByTicker([symbol]);
+  if (!found) return undefined;
+  const [ticker, facts] = found;
+  return {
+    symbol: ticker,
+    name: facts.name,
+    securityType: facts.instrumentType,
+    exchange: "SET",
+    currency: "THB",
+    status: "active",
+    figi: null,
+    assetClass: facts.assetClass,
+    exposureRegion: facts.region,
+    viewCount: 0,
+    lastViewedAt: null,
+    popularityScore: 0,
+    lastScoredAt: null,
+    cik: null,
+    sic: null,
+    industry: null,
+    gicsSector: null,
+    gicsSubIndustry: null,
+    indices: null,
+    tracksIndex: null,
+    sharesOutstanding: null,
+    marketCap: null,
+    epsDiluted: null,
+    peRatio: null,
+    pbRatio: null,
+    netMargin: null,
+    ter: null,
+    fundamentalsAsOf: null,
+    lastEnrichedAt: null,
+    holdingsAsOf: null,
+    holdingsFetchedAt: null,
+    holdingsCount: null,
+    dividendsFetchedAt: null,
+    createdAt: "",
+    updatedAt: "",
+  };
+}
+
 export function getUsSecurityDetail(
   symbol: string,
   opts: { today?: string } = {},
 ): UsSecurityDetail | null {
-  const security = getUsSecurity(symbol);
+  const security = setListing(symbol) ?? getUsSecurity(symbol);
   if (!security) return null;
   const today = opts.today ?? new Date().toISOString().slice(0, 10);
 
@@ -149,10 +195,19 @@ export function getUsSecurityDetail(
   const price = navOnDate([key], today).get(key) ?? null;
 
   const div = getDividends(security.symbol);
+  // Dividends are kept as declared; the yield compares them with a price per share of today.
+  const splits = getSplits(security.symbol);
+  const perShareNow = div.dividends.map((d) => ({
+    exDate: d.exDate,
+    cashAmount:
+      d.cashAmount == null
+        ? null
+        : splits.reduce((n, s) => (s.exDate > d.exDate ? n / s.ratio : n), d.cashAmount),
+  }));
   const dividends = {
     items: div.dividends,
     asOf: div.fetchedAt,
-    trailingYield: trailingYield(div.dividends, price, today),
+    trailingYield: trailingYield(perShareNow, price, today),
   };
 
   let holdings: UsSecurityDetail["holdings"] = null;

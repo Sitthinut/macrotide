@@ -62,6 +62,18 @@ describe("resolveProviderChain — key gating / graceful fallback", () => {
     expect(ids).toEqual(["eodhd", "twelvedata", "yahoo"]);
   });
 
+  it("routes a SET stock to Yahoo, then EODHD's backup, never the US-only sources", () => {
+    process.env.FMP_API_KEY = "k";
+    process.env.EODHD_API_KEY = "k";
+    process.env.TWELVE_DATA_API_KEY = "k";
+    process.env.ALPACA_API_KEY_ID = "k";
+    process.env.ALPACA_API_SECRET_KEY = "k";
+    const ids = resolveProviderChain("market", "PTT.BK").map((p) => p.id);
+    delete process.env.ALPACA_API_KEY_ID;
+    delete process.env.ALPACA_API_SECRET_KEY;
+    expect(ids).toEqual(["yahoo", "eodhd-set"]);
+  });
+
   it("serves benchmark_tr solely via the adjusted Twelve Data provider", () => {
     process.env.TWELVE_DATA_API_KEY = "k";
     const ids = resolveProviderChain(BENCHMARK_TR_SOURCE, "ACWI").map((p) => p.id);

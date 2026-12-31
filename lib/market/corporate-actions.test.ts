@@ -61,6 +61,7 @@ describe("fetchDividends", () => {
     expect(await fetchDividends("NVDA", { fetchImpl: f as unknown as typeof fetch })).toEqual({
       dividends: [],
       fetched: true,
+      splits: [],
     });
   });
 });

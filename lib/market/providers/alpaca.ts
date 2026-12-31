@@ -19,6 +19,7 @@
 // Endpoint: https://data.alpaca.markets/v2/stocks/{symbol}/bars?timeframe=1Day
 // Response: { bars: [{ t: "2026-05-01T04:00:00Z", c: 211.5, … }], symbol, next_page_token }
 
+import { isSetTicker } from "../set-symbols";
 import { providerFetch } from "./http";
 import {
   type Provider,
@@ -50,9 +51,10 @@ export function readAlpacaCreds(): AlpacaCreds | undefined {
 // Alpaca's stock-bars endpoint serves plain US-listed equities / ETFs. It does
 // NOT serve caret index levels (^GSPC) or Yahoo FX pairs (THB=X) — those stay
 // with the index providers and Frankfurter. Claim only equity-shaped tickers so
-// a fallback attempt never wastes a call on a symbol Alpaca can't price.
+// a fallback attempt never wastes a call on a symbol Alpaca can't price. Nor does it
+// serve stocks listed in Thailand.
 function isEquityTicker(ticker: string): boolean {
-  return !ticker.startsWith("^") && !ticker.includes("=");
+  return !ticker.startsWith("^") && !ticker.includes("=") && !isSetTicker(ticker);
 }
 
 const TIMEFRAME: Record<SeriesInterval, string> = {

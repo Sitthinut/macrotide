@@ -21,6 +21,7 @@
 //       free-tier-capped to ~1y and Yahoo 429s from datacenters, so neither is a
 //       usable fallback for a deep TR backfill.
 
+import { isSetTicker } from "../set-symbols";
 import { BENCHMARK_TR_SOURCE } from "../sources";
 import { providerFetch } from "./http";
 import {
@@ -186,9 +187,10 @@ async function fetchTwelveDataSeries(
 export const twelveDataProvider: Provider = {
   id: "twelvedata",
   // Owns the same logical sources as Yahoo (indices / stocks / FX), but only
-  // when a key is configured — otherwise it stays out of the chain entirely.
-  matches(source: string, _ticker: string): boolean {
-    return source === "market" && apiKey() !== undefined;
+  // when a key is configured — otherwise it stays out of the chain entirely. SET
+  // stocks need a paid plan, so asking would only spend a call.
+  matches(source: string, ticker: string): boolean {
+    return source === "market" && apiKey() !== undefined && !isSetTicker(ticker);
   },
   fetchSeries(ticker, range, interval) {
     return fetchTwelveDataSeries(ticker, range, interval, { adjusted: false });

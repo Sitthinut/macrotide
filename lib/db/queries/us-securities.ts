@@ -405,6 +405,14 @@ export function resolveUsHoldings(inputs: UsHoldingRef[]): (UsHoldingResolution 
   });
 }
 
+/** What each symbol trades as now, by `tickerKey`: a renamed one resolves to its current
+ * listing through its own FIGI. Symbols the catalog never had are absent. */
+export function currentUsListings(symbols: string[]): Map<string, UsHoldingResolution> {
+  const rows = [...usSecuritiesByKey(symbols)];
+  const now = resolveUsHoldings(rows.map(([, r]) => ({ ticker: r.symbol, catalogFigi: r.figi })));
+  return new Map(rows.flatMap(([key], i) => (now[i] ? [[key, now[i]] as const] : [])));
+}
+
 /** The catalog rows for these symbols, by `tickerKey`. */
 export function usSecuritiesByKey(symbols: string[]): Map<string, UsSecurity> {
   const out = new Map<string, UsSecurity>();

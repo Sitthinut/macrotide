@@ -990,8 +990,50 @@ export const securityIdMap = sqliteTable("security_id_map", {
   resolvedAt: text("resolved_at").notNull(),
 });
 
-// ── US dividend history (Alpaca corporate actions) — the detail page's dividend
-// list + trailing yield. Replaced wholesale per symbol on refresh. → market.db. ──
+// ── Stock Exchange of Thailand securities: shares, REITs, ETFs and depositary
+// receipts. Keyed by the plain code (PTT); a holding stores the ticker PTT.BK
+// (lib/market/set-symbols.ts). Names a holding and tells a code apart from a Thai
+// fund or US ticker spelled the same. Regenerable → market.db. ──
+export const setSecurities = sqliteTable(
+  "set_securities",
+  {
+    code: text("code").primaryKey(),
+    name: text("name").notNull(),
+    securityType: text("security_type", { enum: ["stock", "etf", "reit", "dr"] }).notNull(),
+    // 'delisted' = the latest directory no longer lists it; kept for held history.
+    status: text("status", { enum: ["active", "delisted"] })
+      .notNull()
+      .default("active"),
+    // 'yahoo' = the directory lacks it (infrastructure funds, for one) and the price
+    // feed confirmed it, so the directory's refresh must not delist it.
+    source: text("source", { enum: ["directory", "yahoo"] })
+      .notNull()
+      .default("directory"),
+    // When its dividends (us_dividends) and splits (stock_splits) were last fetched.
+    dividendsFetchedAt: text("dividends_fetched_at"),
+    createdAt: text("created_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
+    updatedAt: text("updated_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
+  },
+  (t) => [index("idx_set_securities_name").on(t.name)],
+);
+
+// ── Share splits of held stocks (US and SET), so a missing dividend can say when the
+// ledger lacks a split that changes the share count. Replaced per symbol on refresh,
+// beside its dividends. → market.db. ──
+export const stockSplits = sqliteTable(
+  "stock_splits",
+  {
+    symbol: text("symbol").notNull(),
+    exDate: text("ex_date").notNull(),
+    // New shares per old share, as a ledger `split` states it (10 = 10-for-1).
+    ratio: real("ratio").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.symbol, t.exDate] })],
+);
+
+// ── Dividend history: US stocks and ETFs (Alpaca corporate actions) under their
+// symbol, SET stocks (Yahoo) under their ticker (PTT.BK). Replaced wholesale per
+// symbol on refresh. → market.db. ──
 export const usDividends = sqliteTable(
   "us_dividends",
   {
@@ -1004,7 +1046,8 @@ export const usDividends = sqliteTable(
     exDate: text("ex_date").notNull(),
     payableDate: text("payable_date"),
     recordDate: text("record_date"),
-    // Cash per share (USD).
+    // Cash per share as declared on that ex-date, in the listing currency (USD, or
+    // THB for a SET ticker): never adjusted for a later split.
     cashAmount: real("cash_amount"),
     special: integer("special", { mode: "boolean" }).notNull().default(false),
   },

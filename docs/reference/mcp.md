@@ -143,13 +143,16 @@ All tools run on the caller's data only. The read tools are marked
 | `compare_funds` | One to eight share classes side by side ([below](#compare_funds)): cost, buy and sell fees, fee rank, hedging, returns, risk, size, age, minimums, and what differs in what they track or hold |
 | `find_cheaper_alternatives` | Share classes with a lower fee than the one held, in the same tax wrapper, including a cheaper class of the same fund. When the held fund's index is known, only funds tracking that exact index. Each says why it is comparable (`basis`, `comparableBecause`) and whether its whole cost is known to be lower (`cheaperInTotal`); those come first. Takes a class code, a fund's own code or an SEC project id |
 | `find_us_securities` | US stocks and ETFs by symbol or name, with an ETF's expense ratio where its prospectus figure is on file |
+| `read_missing_dividends` | Dividends the caller's US and SET stocks and ETFs should have received that their ledger doesn't hold, newest ex-date first, filtered by `portfolio`, `ticker`, `since`. Each has the ex-date, amount per share, shares held before it and gross amount; `unknown` lists what the market data can't say (`paymentDate`, `taxWithheld`, `exchangeRate`). `status` is `missing`, `unclear` (a row with another amount, only part of an ex-date's payments, or a split the ledger lacks: `reason` says which) or `not_paid_yet`; a recent one with no known payment date says `maybeNotPaid`. Ones already recorded are only counted. A `missing` one carries `toRecord`, a `record_transactions` row whose blanks (`null`) only the user can fill, unless a broker connection keeps the position (`syncedFrom`). `unchecked` names stocks with no dividend list. Writes nothing ([`lib/mcp/dividend-tools.ts`](../../lib/mcp/dividend-tools.ts), [how it decides](../explanation/balances-and-history.md#dividends-you-may-have-missed)) |
 | `read_target_models` | The caller's templates and the curated ones: id, name, mix, figures (marked when estimated from the mix) and which plan or portfolio each is the target of; plus `withoutTarget`, the portfolios and holdings marked "No target" |
 
 The tools are defined in [`lib/advisor/tools.ts`](../../lib/advisor/tools.ts) and served
 by [`lib/mcp/server.ts`](../../lib/mcp/server.ts), on the same calculations as the
 screens, so an agent sees the same figures the app shows. `read_journal`, `read_transactions` and
 `read_target_models` are MCP-native so they can page and return the ids the edit and delete tools take;
-`compare_funds` is too ([`lib/mcp/compare-tool.ts`](../../lib/mcp/compare-tool.ts)).
+`compare_funds` ([`lib/mcp/compare-tool.ts`](../../lib/mcp/compare-tool.ts)) and
+`read_missing_dividends` ([`lib/mcp/dividend-tools.ts`](../../lib/mcp/dividend-tools.ts)) are too.
+`read_transactions` and `read_portfolio` find a SET stock by its plain code as well as its `.BK` ticker.
 How the fund tools treat unpublished fees and classes not sold to the public:
 [data-model.md § Parent fund vs. share classes](./data-model.md#parent-fund-vs-share-classes).
 
@@ -235,6 +238,12 @@ itself, the row keeps the code it was given. Under a code more than one fund has
 used (a closed fund's code taken by a live one), a row is linked by its date: the
 closed fund for a date in its life, else the live fund. The result says which, and
 why (`linkedTo`, with the code's `otherFunds`); a row's `fundProjId` picks the other.
+A stock listed in Thailand is given by its plain code (`PTT`) and recorded as `PTT.BK`; the result says so
+(`listedAs`). A code that is also a US ticker or a Thai fund goes to the one the portfolio already holds, or, for
+a row not in baht, to the US one; otherwise nothing is recorded and the error names the choices, and the app
+passes the `.BK` ticker or `listedOn` (`SET`, `US`, `fund`) once the user has said. A dividend whose note carries
+an ex-date (`Ex-date 2025-10-01`, as `read_missing_dividends` gives it) is refused when that portfolio already
+has one for the same stock and ex-date, unless `allowDuplicate` is true.
 A pick that can't be recorded (a fund that never used the code, one held only under
 class codes, two funds for one code, or a fund other than the one the portfolio holds
 the code as) records nothing.
@@ -260,7 +269,7 @@ the caller's is reported as not found.
 
 | Tool | Does |
 |---|---|
-| `edit_transactions` | Changes fields of up to 50 ledger events by id (date, kind, ticker, units, amount, value, price, fee, note); unnamed fields stay |
+| `edit_transactions` | Changes fields of up to 50 ledger events by id (date, kind, ticker, units, amount, value, price, fee, note); unnamed fields stay. A new ticker that more than one security uses takes `listedOn`, as when recording |
 | `delete_transactions` | Deletes up to 10 ledger events by id |
 | `edit_journal_entry` | Changes one entry's kind, title, text, link or tags |
 | `delete_journal_entries` | Deletes up to 10 entries by id |
@@ -290,7 +299,7 @@ the caller's is reported as not found.
   in stay equal (a 0 beside the other figure counts as not given, as when
   recording). Moving a trade to another ticker clears its
   stored fund name and routes its prices by the new ticker (a catalogued Thai
-  fund, else market).
+  fund, else market), a SET stock's plain code becoming its `.BK` ticker as when recording.
 - **Balance rows.** A fund's first balance is its starting balance (`opening`,
   which carries the money first put in); later ones are restatements
   (`snapshot`). Balances keep their kind and ticker, and every edit, delete and

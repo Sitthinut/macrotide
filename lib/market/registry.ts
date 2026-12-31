@@ -16,7 +16,7 @@
 // analytics fold, never routed here.
 
 import { alpacaProvider } from "./providers/alpaca";
-import { eodhdProvider } from "./providers/eodhd";
+import { eodhdProvider, eodhdSetStockProvider } from "./providers/eodhd";
 import { fmpProvider } from "./providers/fmp";
 import { frankfurterProvider } from "./providers/frankfurter";
 import { secThailandProvider } from "./providers/sec-thailand";
@@ -46,6 +46,9 @@ import { yahooProvider } from "./providers/yahoo";
 // datacenter IPs); MSCI ACWI has no free real index and stays a Twelve Data ETF
 // proxy (ACWI); Gold stays the XAU/USD commodity (GC=F).
 //
+// SET-listed stocks (PTT.BK) skip the US-only sources: Yahoo → EODHD's small daily
+// share for them, the one provider behind Yahoo.
+//
 // The `benchmark_tr` source is served solely by twelveDataAdjustedProvider
 // (`adjust=all` total-return close); no other provider matches it, so its
 // position in this list relative to the `market` providers is irrelevant.
@@ -58,6 +61,7 @@ const providers: Provider[] = [
   twelveDataAdjustedProvider,
   frankfurterProvider,
   yahooProvider,
+  eodhdSetStockProvider,
 ];
 
 /**

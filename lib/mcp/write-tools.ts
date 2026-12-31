@@ -19,8 +19,17 @@ import { getAppDb } from "@/lib/db/context";
 import { type Bucket, listBuckets } from "@/lib/db/queries/buckets";
 import { fundLinkText } from "@/lib/db/queries/fund-links";
 import { createJournalEntry, JOURNAL_KINDS } from "@/lib/db/queries/journal";
+import {
+  ListingChoiceError,
+  learnSetCodes,
+  listingText,
+  resolveListings,
+  unlistedWarnings,
+} from "@/lib/db/queries/listed-codes";
+import { repeatedDividends } from "@/lib/db/queries/missing-dividends";
 import { getPlan } from "@/lib/db/queries/plan";
 import { syncedBrokerForTicker } from "@/lib/db/queries/project-holdings";
+import { listTransactionsByBucket } from "@/lib/db/queries/transactions";
 import { STORAGE_MESSAGES, storageRefusalOf } from "@/lib/db/storage-limit";
 import { persistPlanEdit } from "@/lib/portfolio/apply-plan-edit";
 import {
@@ -357,11 +366,17 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
         "a balance overrides the moves before it. If a later one doesn't include the move yet, date " +
         "the move after it. If one is on that very date, record both new balances as cash_balance " +
         "rows on it instead, since the withdraw would read as new money. " +
+        "Give a stock listed in Thailand by its plain code (PTT): it is recorded as PTT.BK, priced in " +
+        "baht. A code that is also a US ticker or a Thai fund (TOP, SMART) is refused with the " +
+        "choices unless the portfolio already holds one of them; ask the user which, then give the " +
+        ".BK ticker or listedOn. " +
         "When more than one fund has used a code (a closed fund's code taken by a live one), each " +
         "row is linked by its date and kind, and each fund is its own position; the result's " +
         "linkedTo says which fund and whether the dates couldn't decide (needsPick). Pass " +
         "fundProjId (from linkedTo.otherFunds or find_funds) only when the user says which fund; " +
         "a fund that wasn't open on the row's date is refused. " +
+        "A dividend's amount is the baht that reached the account after tax; for one from " +
+        "read_missing_dividends keep the note it gives. " +
         "Read the portfolio first " +
         "(read_portfolio) to avoid recording something twice. Applies immediately as one batch; " +
         "the user can undo the whole batch.",
@@ -382,7 +397,8 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     async ({ portfolio, transactions: given, allowDuplicate }) => {
-      // A foreign row without its rate gets that day's rate, looked up before the
+      // A code no catalog has is asked about, and a foreign row without its rate gets
+      // that day's rate, looked up before the
       // write's transaction (it may fetch) and only once the call passes the write
       // checks. The retry check keys on the call as given, so a repeat still
       // reads as a retry. A failed lookup counts as no rate, so the write refuses.
@@ -406,6 +422,22 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
             throw new ToolInputError(
               `No single portfolio matches "${portfolio}". The user's portfolios are: ${names}. Pass one of these names.`,
             );
+          }
+          let listedAs: ReturnType<typeof resolveListings>["listedAs"];
+          try {
+            const listed = resolveListings(bucket.id, transactions, isCashInput, {
+              stated: true,
+            });
+            transactions = listed.rows;
+            listedAs = listed.listedAs;
+          } catch (e) {
+            if (e instanceof FundChoiceError)
+              throw new ToolInputError(
+                [e.message, e instanceof ListingChoiceError && e.hint, "Nothing was recorded."]
+                  .filter(Boolean)
+                  .join(" "),
+              );
+            throw e;
           }
           // A broker connection already syncs these tickers into this portfolio:
           // recording them here would fold on top of the synced lots and count
@@ -434,6 +466,16 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
               `A broker connection already keeps ${list} up to date in "${bucket.name}". Recording them here would count them twice, so nothing was recorded.`,
             );
           }
+          // A dividend its note already ties to an ex-date is recorded once.
+          const repeated = allowDuplicate
+            ? []
+            : repeatedDividends(listTransactionsByBucket(bucket.id), routing.rows);
+          if (repeated.length > 0) {
+            const list = repeated.map((d) => `${d.ticker}, ex-date ${d.exDate}`).join("; ");
+            throw new ToolInputError(
+              `This dividend is already in "${bucket.name}" or twice in this call (${list}). Nothing was recorded. If the user really received a second payment for that ex-date, call again with allowDuplicate: true.`,
+            );
+          }
           // A pick is refused before the write, or after it (the holding kept its
           // fund), when the write is undone.
           let recorded: ReturnType<typeof recordTransactions>;
@@ -450,7 +492,7 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
             throw e;
           }
           const { inserted, importBatchId, recordedUnder, linkedTo } = recorded;
-          const warnings = cashTickerWarnings(transactions);
+          const warnings = [...cashTickerWarnings(transactions), ...unlistedWarnings(inserted)];
           const tickers = [...new Set(inserted.map((t) => t.ticker))];
           const summary = `Recorded ${inserted.length} transaction${inserted.length === 1 ? "" : "s"} in "${bucket.name}" (${tickers.slice(0, 5).join(", ")}${tickers.length > 5 ? ", …" : ""})`;
           const changeId = step.log(summary, {
@@ -469,13 +511,15 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
               ? `\nRecorded ${recordedUnder.map((m) => `${m.ticker} under ${m.recordedAs}`).join(", ")}: the code this portfolio holds that fund under (it was renamed).`
               : "";
           const linkText = linkedTo.length > 0 ? `\n${fundLinkText(linkedTo)}` : "";
-          return ok(`${summary}.${rateText}${movedText}${linkText}${warningText}`, {
+          const listedText = listedAs.length > 0 ? `\n${listingText(listedAs)}` : "";
+          return ok(`${summary}.${rateText}${movedText}${listedText}${linkText}${warningText}`, {
             portfolio: bucket.name,
             count: inserted.length,
             ids: inserted.map((t) => t.id),
             changeId,
             ...(filled.length > 0 ? { filledRates: filled } : {}),
             ...(recordedUnder.length > 0 ? { recordedUnder } : {}),
+            ...(listedAs.length > 0 ? { listedAs } : {}),
             ...(linkedTo.length > 0 ? { linkedTo } : {}),
             ...(warnings.length > 0 ? { warnings } : {}),
           });
@@ -487,6 +531,8 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
             .catch(() => ({ transactions: given, filled: [] as FilledRate[] }));
           transactions = r.transactions;
           filled = r.filled;
+          const codes = given.filter((t) => !isCashInput(t)).map((t) => t.ticker);
+          await w.inCtx(() => learnSetCodes(codes)).catch(() => {});
         },
       );
     },

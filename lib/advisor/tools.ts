@@ -41,6 +41,7 @@ import { classNote } from "../market/fund-classify";
 import { etfFeePct } from "../market/fund-figures";
 import { fxRatesForHoldings } from "../market/fx";
 import { RETAIL_TIER_AUDIENCE } from "../market/retail-tier";
+import { setTickerOf } from "../market/set-symbols";
 import { canonicalIndexName, sameIndex } from "../market/tracked-index";
 import { cleanUsSecurityName } from "../market/us-security-name";
 import { adaptModelPortfolio, adaptPortfolios } from "../portfolio/adapter";
@@ -388,7 +389,10 @@ async function buildReadout(
   let tickerNote = "";
   if (ticker) {
     const want = ticker.trim().toUpperCase();
-    const fundTxns = allTxns.filter((t) => t.ticker.toUpperCase() === want);
+    const under = (code: string) => allTxns.filter((t) => t.ticker.toUpperCase() === code);
+    // A SET stock is held under its .BK ticker; its plain code finds it too.
+    const plain = under(want);
+    const fundTxns = plain.length > 0 ? plain : under(setTickerOf(want));
     if (fundTxns.length > 0) {
       const a = await computeTransactionAnalytics(fundTxns, { method: "average", asOf });
       const units = a.positions.reduce((s, p) => s + (p.units > 0 ? p.units : 0), 0);

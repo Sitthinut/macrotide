@@ -151,6 +151,8 @@ FMP (keyed, REAL US indices)
     → Twelve Data (keyed, ETF proxies)
       → Frankfurter (keyless, FX only)
         → Yahoo (keyless)
+
+SET-listed stocks (PTT.BK):  Yahoo (keyless) → EODHD (keyed, a few calls a day)
 ```
 
 Every upstream fetch is bounded by a 10-second timeout
@@ -160,12 +162,22 @@ rather than stalling the request or the agent waiting on it.
 | Provider | Env var | Free tier | Serves |
 | --- | --- | --- | --- |
 | FMP (Financial Modeling Prep) | `FMP_API_KEY` | ≈ 250 req/day | REAL US index levels — `^GSPC` (S&P 500), `^NDX` (Nasdaq-100), `^DJI` (Dow) |
-| EODHD (EOD Historical Data) | `EODHD_API_KEY` | ≈ 20 req/day | REAL global index levels via `{CODE}.INDX` — incl. Nikkei (`N225.INDX`) and the Thai SET (`SET.INDX`) that FMP's free tier lacks |
+| EODHD (EOD Historical Data) | `EODHD_API_KEY` | ≈ 20 req/day | REAL global index levels via `{CODE}.INDX` — incl. Nikkei (`N225.INDX`) and the Thai SET (`SET.INDX`) that FMP's free tier lacks. Also the backup for SET-listed **stocks**: the last year of closes, at most 6 calls a day per process so the indices keep their share |
 | Twelve Data | `TWELVE_DATA_API_KEY` | ≈ 800 req/day | ETF proxies (SPY/QQQ/DIA/THD/…) for index symbols not on a free real-index plan, **and** arbitrary US stocks/ETFs (AAPL, VOO) |
 | Alpaca | `ALPACA_API_KEY_ID` + `ALPACA_API_SECRET_KEY` | ≈ 200 req/min | keyed fallback for arbitrary US stocks/ETFs (IEX daily bars, 7+ yr); datacenter-safe, no card/KYC, no personal-use clause; used after Twelve Data. Equity-shaped tickers only (skips caret indices + FX pairs) |
 | OpenFIGI | `OPENFIGI_API_KEY` (optional) | 25/min anon, 25/6s keyed | ticker → composite **FIGI** (rename-persistent US security id, MIT-licensed). Anchors a US holding so a renamed ticker still resolves; enriches `us_securities.figi` nightly. Works keyless |
 | Frankfurter | (none) | unmetered | FX only (USD/THB), ECB-backed; works with no key and no datacenter-IP block |
-| Yahoo | (none) | — | keyless fallback; hard-429s datacenter IPs, hence the keyed providers above |
+| Yahoo | (none) | — | keyless fallback, and the **only full source for SET-listed stocks**: daily prices, dividends and splits. It has refused datacenter IPs with 429, hence the keyed providers above |
+
+**SET-listed stocks lean on Yahoo.** When it refuses, a stock's last known price and
+its date stay, the daily job tries EODHD for a few of them, and dividends wait for the
+next night. Three habits of its chart endpoint are handled in
+[providers/yahoo.ts](../../lib/market/providers/yahoo.ts): `range=max` answers in
+monthly or quarterly bars, so a full history is asked for by dates; figures from before
+a split come divided by it, so a SET stock's are restored to what was quoted and paid;
+and one dividend is sometimes listed twice. EODHD's free plan also has SET dividends,
+but isn't used for them: it has been seen to state a wrong amount. A paid Twelve Data
+plan would be a full second price source for the SET.
 
 With **no keys** the chain is exactly Frankfurter (FX) → Yahoo; with **only**
 Twelve Data set you get the prior ETF-proxy behaviour. MSCI ACWI has no free

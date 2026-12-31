@@ -29,6 +29,7 @@ import {
   useUsSecuritySeries,
 } from "@/lib/fetchers/portfolio";
 import { fmtPct } from "@/lib/fund-detail-format";
+import { isSetTicker } from "@/lib/market/set-symbols";
 import { cleanUsSecurityName } from "@/lib/market/us-security-name";
 import type { DetailEntry } from "@/lib/nav/detail-stack";
 import { NAV_CHART_HEIGHT, seriesReturnPct } from "@/lib/portfolio/adapter";
@@ -43,6 +44,9 @@ const NAV_RANGES: { lbl: string; range: SeriesRange }[] = [
 
 const fmtUsd = (n: number) =>
   `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** A price in the security's own currency: baht for a SET stock, else dollars. */
+const fmtPrice = (n: number, currency: string) =>
+  currency === "THB" ? fmtUsd(n).replace("$", "฿") : fmtUsd(n);
 
 /** Compact USD for market cap: $3.28T, $1.2B, $740M. */
 function fmtCompactUsd(n: number | null): string | null {
@@ -118,7 +122,7 @@ function SectionHeader({ title, aside }: { title: string; aside?: string }) {
 
 // ─── price chart (own series endpoint, own range state) ──────────────────────
 
-function UsSecurityChart({ symbol }: { symbol: string }) {
+function UsSecurityChart({ symbol, currency }: { symbol: string; currency: string }) {
   const [range, setRange] = useState<SeriesRange>("1y");
   const { data, isLoading } = useUsSecuritySeries(symbol, range);
   const chartData = (data?.series ?? []).map((p) => ({ d: p.d, v: p.v }));
@@ -155,7 +159,7 @@ function UsSecurityChart({ symbol }: { symbol: string }) {
           data={chartData}
           height={NAV_CHART_HEIGHT}
           accent="var(--accent)"
-          valueFormatter={fmtUsd}
+          valueFormatter={(n) => fmtPrice(n, currency)}
           seriesLabel="Price"
           showReturnInTooltip
           emptyHint="Price history isn't available for this symbol yet."
@@ -185,7 +189,7 @@ function StatGrid({
 
   if (security.securityType === "etf") {
     // TER headlines next to the ticker (like the fund sheet), so it's not repeated here.
-    push("Price", price != null ? fmtUsd(price) : null);
+    push("Price", price != null ? fmtPrice(price, security.currency) : null);
     push("Dividend yield", fmtFracPct(trailingYield));
     push("Holdings", holdingCount != null ? String(holdingCount) : null);
   } else {
@@ -725,7 +729,7 @@ function ExposureBars({ title, slices }: { title: string; slices: ExposureSlice[
 
 // ─── dividends (compact, last-N + expand) ────────────────────────────────────
 
-function DividendsSection({ items }: { items: UsDividendRow[] }) {
+function DividendsSection({ items, currency }: { items: UsDividendRow[]; currency: string }) {
   const [expanded, setExpanded] = useState(false);
   if (items.length === 0) return null;
   const shown = expanded ? items.slice(0, 24) : items.slice(0, 6);
@@ -751,7 +755,8 @@ function DividendsSection({ items }: { items: UsDividendRow[] }) {
               ) : null}
             </span>
             <span style={{ fontFamily: "var(--font-mono)", fontWeight: 500 }}>
-              ${d.cashAmount?.toFixed(4) ?? "—"}
+              {currency === "THB" ? "฿" : "$"}
+              {d.cashAmount?.toFixed(4) ?? "—"}
             </span>
           </div>
         ))}
@@ -818,6 +823,7 @@ export function UsSecurityDetailSheet({
     );
   }, [active]);
 
+  const currency = sec?.currency ?? (active && isSetTicker(active) ? "THB" : "USD");
   const holdingCount = detail?.holdings?.items.length ?? null;
   // Muted header meta beside the ticker: a stock leads with its sector (its key
   // classification, the analog of an ETF's TER chip), then the exchange trails.
@@ -904,7 +910,7 @@ export function UsSecurityDetailSheet({
               )}
             </div>
 
-            <UsSecurityChart symbol={active} />
+            <UsSecurityChart symbol={active} currency={currency} />
 
             {sec && (
               <StatGrid
@@ -951,13 +957,20 @@ export function UsSecurityDetailSheet({
                     />
                   </>
                 )}
-                <DividendsSection key={`div-${active}`} items={detail.dividends.items} />
+                <DividendsSection
+                  key={`div-${active}`}
+                  items={detail.dividends.items}
+                  currency={currency}
+                />
               </>
             )}
 
             <div style={{ marginTop: 20, fontSize: 11.5, color: "var(--muted)", lineHeight: 1.5 }}>
-              Prices are end-of-day in {sec?.currency ?? "USD"}, converted to THB wherever this
-              security appears in your portfolio. Add it from your portfolio to track a position.
+              Prices are end-of-day in {currency}
+              {currency === "THB"
+                ? ". "
+                : ", converted to THB wherever this security appears in your portfolio. "}
+              Add it from your portfolio to track a position.
             </div>
           </div>
         )}

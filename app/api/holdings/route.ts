@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { withDb } from "@/lib/api/with-db";
 import { getBucket } from "@/lib/db/queries/buckets";
 import { getHolding, listHoldings } from "@/lib/db/queries/holdings";
+import { ListingChoiceError, resolveListings } from "@/lib/db/queries/listed-codes";
 import { createHoldingViaLedger, syncedBrokerForTicker } from "@/lib/db/queries/project-holdings";
 import { holdingTextTooLong } from "@/lib/portfolio/holding-input";
 
@@ -27,7 +28,7 @@ export async function POST(req: Request) {
     // Never insert against a bucket the caller doesn't own. getBucket is
     // user-scoped, so a foreign or missing bucket id is rejected here.
     const bucketId = typeof body?.bucketId === "string" ? body.bucketId.trim() : "";
-    const ticker = typeof body?.ticker === "string" ? body.ticker.trim() : "";
+    let ticker = typeof body?.ticker === "string" ? body.ticker.trim() : "";
     if (!bucketId || !getBucket(bucketId)) {
       return NextResponse.json({ error: "bucket_not_found" }, { status: 404 });
     }
@@ -35,6 +36,22 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "field_too_long" }, { status: 400 });
     }
     if (!ticker) return NextResponse.json({ error: "ticker_required" }, { status: 400 });
+
+    // A SET stock's plain code is held under its .BK ticker, as when recording a trade.
+    let quoteSource =
+      typeof body.quoteSource === "string" && body.quoteSource ? body.quoteSource : "market";
+    try {
+      const { rows } = resolveListings(
+        bucketId,
+        [{ ticker, quoteSource }],
+        (r) => r.quoteSource === "cash",
+      );
+      ({ ticker, quoteSource } = rows[0]);
+    } catch (e) {
+      if (e instanceof ListingChoiceError)
+        return NextResponse.json({ error: "listing_choice", message: e.message }, { status: 400 });
+      throw e;
+    }
 
     // A broker connection already feeds this ticker into this portfolio: a manual
     // add would fold on top of the synced lots and silently double-count. Block it
@@ -51,8 +68,7 @@ export async function POST(req: Request) {
       ticker,
       englishName:
         typeof body.englishName === "string" && body.englishName ? body.englishName : ticker,
-      quoteSource:
-        typeof body.quoteSource === "string" && body.quoteSource ? body.quoteSource : "market",
+      quoteSource,
       units: Number(body.units) || 0,
       avgCost: body.avgCost == null ? null : Number(body.avgCost),
       source: body.source ?? null,

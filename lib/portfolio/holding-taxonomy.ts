@@ -70,9 +70,10 @@ const CLASS_LABEL: Record<string, string> = {
  * doubles the kind chip.
  *   • Thai fund  → the SEC policy family, translated to English ("Equity", "Mixed",
  *     "Fixed Income", …); the raw text is kept only if it isn't a known family.
- *   • US security → its asset class ("Equity" / "Fixed Income" / "Alternative"). A
- *     single stock is equity by definition; an ETF's class comes from the catalog
- *     (absent → no tag, the chip still says ETF).
+ *   • US or SET security → its asset class ("Equity" / "Fixed Income" /
+ *     "Alternative"). A single stock is equity by definition, unless its catalog says
+ *     otherwise (a property trust); an ETF's class comes from the catalog (absent → no
+ *     tag, the chip still says ETF).
  *   • Cash → empty (the chip carries the type; the caller appends the earmark
  *     purpose separately).
  */
@@ -82,7 +83,7 @@ export function holdingCategoryLabel(h: Holding): string {
     return translateThaiPolicy(h.category) ?? h.category ?? "";
   }
   if (h.quoteSource === "market") {
-    if (h.instrumentType === "stock") return "Equity";
+    if (h.instrumentType === "stock" && h.class !== "alternative") return "Equity";
     return CLASS_LABEL[h.class] ?? "";
   }
   return h.category ?? "";
@@ -127,6 +128,8 @@ const ETF_REGION: Record<string, Region> = Object.fromEntries(
  * Confidence-tiered exposure geography — "US" / "Intl" / "EM" / "Global" — or null
  * when we can't stand behind a value (never guessed from listing country):
  *   • US single stock → "US" (a listed company is domestic exposure).
+ *   • SET listing → what its catalog says ("Thailand", or "Foreign" for a depositary
+ *     receipt).
  *   • US ETF → the DERIVED N-PORT region (`exposureRegion`, broad coverage) if
  *     present, else the curated {@link ETF_REGION} starter map, else null.
  *   • Thai fund → its SEC investment region ("Thailand" / "Foreign"); "Mixed" and
@@ -139,7 +142,7 @@ export function holdingGeography(h: Holding): string | null {
     return r === "Thailand" || r === "Foreign" ? r : null;
   }
   if (h.quoteSource === "market") {
-    if (h.instrumentType === "stock") return "US";
+    if (h.instrumentType === "stock") return h.exposureRegion ?? "US";
     if (h.instrumentType === "etf")
       return h.exposureRegion ?? ETF_REGION[h.ticker.trim().toUpperCase()] ?? null;
   }

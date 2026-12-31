@@ -23,11 +23,13 @@ import { withFundReads } from "@/lib/db/queries/fund-links";
 import { JOURNAL_KINDS, type JournalKind, listJournalEntries } from "@/lib/db/queries/journal";
 import { getPlan } from "@/lib/db/queries/plan";
 import { listTransactionsForBuckets } from "@/lib/db/queries/transactions";
+import { setTickerOf } from "@/lib/market/set-symbols";
 import { tickerKey } from "@/lib/market/sources";
 import { parsePlan } from "@/lib/portfolio/plan-parser";
 import { LEDGER_KINDS } from "@/lib/portfolio/txn-import";
 import { registerCashTools } from "./cash-tools";
 import { registerCompareTool } from "./compare-tool";
+import { registerDividendTools } from "./dividend-tools";
 import { registerEditTools } from "./edit-tools";
 import { MCP_LIMITS } from "./limits";
 import { accessOf } from "./scopes";
@@ -452,6 +454,14 @@ export function buildMcpServer(principal: McpPrincipal, ctx: DbContext): McpServ
       render(output, detail, summary, next, "Use detail='summary'."),
     errorResult,
   );
+  registerDividendTools(
+    server,
+    inCtx,
+    (output, detail, summary, next) =>
+      render(output, detail, summary, next, "Lower `limit`, or pass `ticker` or `since`."),
+    errorResult,
+    access !== "read",
+  );
 
   registerCompareTool(
     server,
@@ -551,11 +561,12 @@ function registerReadTransactions(
             scope = [one];
           }
           const names = new Map(buckets.map((b) => [b.id, b.name]));
-          const want = ticker ? tickerKey(ticker) : null;
+          // A SET stock is recorded under its .BK ticker: its plain code finds it too.
+          const want = ticker ? [tickerKey(ticker), setTickerOf(ticker)] : null;
           const matching = withFundReads(listTransactionsForBuckets(scope.map((b) => b.id)))
             .filter(
               (t) =>
-                (!want || tickerKey(t.ticker) === want) &&
+                (!want || want.includes(tickerKey(t.ticker))) &&
                 (!kind || t.kind === kind) &&
                 (!since || t.tradeDate >= since) &&
                 (!until || t.tradeDate <= until),

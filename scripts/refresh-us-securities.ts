@@ -1,4 +1,5 @@
-// CLI entry point for the US securities catalog refresh job.
+// CLI entry point for the listed-securities catalog refresh job: the US directory, then
+// the Stock Exchange of Thailand's.
 //
 // Usage:
 //   npm run jobs:refresh-us-securities [-- [--limit=N] [--dry-run]]
@@ -11,6 +12,7 @@
 // Loads .env.local via tsx's --env-file flag (configured in package.json).
 
 import { fileURLToPath } from "node:url";
+import { refreshSetSecurities } from "../lib/jobs/refresh-set-securities";
 import { parseNasdaqDirectory, refreshUsSecurities } from "../lib/jobs/refresh-us-securities";
 
 const DIRECTORY_URL = "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqtraded.txt";
@@ -73,6 +75,14 @@ async function main() {
   console.log(`  Delisted:      ${result.delisted}`);
   console.log(`  FIGI enriched: ${result.figiEnriched}`);
   console.log(`  Renamed:       ${result.renamed}`);
+
+  // After the US part, so a SET directory outage can't cost it; it still fails the job.
+  if (limit === 0) {
+    console.log("\nRefreshing SET securities…");
+    const set = await refreshSetSecurities();
+    console.log(`  Upserted:      ${set.upserted}`);
+    console.log(`  Delisted:      ${set.delisted}`);
+  }
 }
 
 // Run only when invoked directly (not when imported by a test).

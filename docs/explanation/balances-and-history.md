@@ -1,6 +1,6 @@
 # Balances and History
 
-*Last updated: 2026-06-06*
+*Last updated: 2026-12-31*
 
 How the two ways of recording a portfolio — stating a **Balance** and logging a
 **trade** — fit together, and exactly what the app does with each. This is the
@@ -292,6 +292,29 @@ wrapper, and TER are locked to the catalog (only its Portfolio and price Source
 stay editable), so catalog facts can't be overwritten by hand. Edit a custom
 holding's symbol to one the catalog tracks and it offers to adopt the official
 details and switch to the live NAV, keeping your units and cost.
+
+## Dividends you may have missed
+
+For US and SET stocks, Macrotide knows each declared dividend, so it can compare what
+your shares should have received with what your ledger holds. It counts the shares you
+held at the close before the ex-date: a buy on the ex-date comes too late for that
+dividend, and a sale on it still collects it.
+
+A dividend the ledger lacks is a **suggestion**, never an entry. It has the ex-date, the
+amount per share, the shares held and the gross amount. What the market data can't know
+stays marked unknown: the tax withheld, the exchange rate, and, for Thai stocks, the
+payment date. You (or an app you connected) say what arrived and when, and only then is
+it recorded, as an ordinary `dividend` trade with the baht you received after tax.
+
+- **Already recorded?** A dividend row counts as the one it fits by amount and date. A
+  row recorded from a suggestion carries `Ex-date YYYY-MM-DD` in its note, which ties it
+  to that dividend for good, so it can't be recorded twice through a connected app.
+- **Not sure?** A row with a very different amount, or a share split the ledger doesn't
+  have, is shown as something to check rather than as missing.
+- **Before your ledger starts** nothing is suggested: it doesn't say what you held.
+
+Connected apps read this with `read_missing_dividends`
+([mcp.md](../reference/mcp.md#tools)). Thai mutual funds aren't covered.
 
 ## Where this lives
 

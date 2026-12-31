@@ -1,6 +1,7 @@
 import "server-only";
-import { catalogQuoteSource } from "@/lib/db/queries/funds";
+import { listedQuoteSources, listedTicker } from "@/lib/db/queries/listed-codes";
 import { listFundQuotes, navOnDate } from "@/lib/db/queries/quotes";
+import { isSetTicker } from "@/lib/market/set-symbols";
 import { type QuoteSource, quoteCacheKey } from "@/lib/market/sources";
 import { type DerivedRow, deriveRow, type ExtractedRow } from "./ocr";
 
@@ -23,18 +24,21 @@ export { quoteCacheKey };
  * date (#130), falling back to the latest NAV on file. Server-only — reads
  * market.db through the request's DB context.
  *
- * @param rows  extracted holding rows
+ * @param given extracted holding rows
  * @param asOf  the snapshot's as-of date (ISO); prices each row off NAV(asOf).
  *              Omit / empty for a "right now" snapshot → uses the latest quote.
  */
-export function deriveRowsWithNav(rows: ExtractedRow[], asOf?: string): DerivedRow[] {
-  if (rows.length === 0) return [];
+export function deriveRowsWithNav(given: ExtractedRow[], asOf?: string): DerivedRow[] {
+  if (given.length === 0) return [];
 
   // The REAL catalog is the single source authority — and it also drives the NAV
   // cache key, so a real fund's NAV (cached under thai_mutual_fund:TICKER) is found
   // and a custom asset (manual:TICKER, no NAV on file) simply isn't. No shape guess.
-  const catSource = catalogQuoteSource(rows.map((r) => r.ticker));
-  const sourceOf = (t: string): QuoteSource => catSource.get(t.trim().toUpperCase()) ?? "manual";
+  // A plain code only a SET stock uses becomes the ticker it is priced and saved under.
+  const { sources: catSource, setOnly } = listedQuoteSources(given.map((r) => r.ticker));
+  const rows = given.map((r) => ({ ...r, ticker: listedTicker(r.ticker, setOnly) }));
+  const sourceOf = (t: string): QuoteSource =>
+    isSetTicker(t) ? "market" : (catSource.get(t.trim().toUpperCase()) ?? "manual");
 
   // fund_quotes / nav_history are keyed by the combined "source:ticker" cache key,
   // not the bare symbol — build the same key per row so the NAV lookups hit.

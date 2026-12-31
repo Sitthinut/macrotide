@@ -11,8 +11,12 @@ import { useEffect, useMemo, useState } from "react";
 import { Combobox } from "@/components/ui/Combobox";
 import { filterKnownTickers, type TickerSuggestion } from "@/lib/data/known-holdings";
 import type { ShareClassListItem } from "@/lib/db/queries/funds";
+import type { ListedOn } from "@/lib/db/queries/listed-codes";
+import type { SetSuggestion } from "@/lib/db/queries/set-securities";
 import type { UsSecurity } from "@/lib/db/queries/us-securities";
+import { isSetCode } from "@/lib/fetchers/quote-source";
 import { useResource } from "@/lib/fetchers/swr";
+import { isSetTicker, setCodeOf } from "@/lib/market/set-symbols";
 import type { QuoteSource } from "@/lib/market/sources";
 import { cleanUsSecurityName } from "@/lib/market/us-security-name";
 
@@ -36,12 +40,16 @@ interface SymbolSuggestion {
   fromHoldings?: boolean;
   distributionPolicy?: string | null;
   securityType?: "stock" | "etf";
+  /** The catalog the row came from; absent for the user's own holdings. */
+  listedOn?: ListedOn;
 }
 
 export interface SymbolPick {
   ticker: string;
   name?: string;
   quoteSource: QuoteSource;
+  /** Which security was picked, for a code that more than one uses. */
+  listedOn?: ListedOn;
 }
 
 export interface SymbolComboboxProps {
@@ -91,6 +99,11 @@ export function SymbolCombobox({
     query.length >= 2 ? `/api/us-securities?query=${encodeURIComponent(query)}&limit=6` : null,
   );
 
+  // Stocks listed in Thailand, found by plain code (PTT) and held as PTT.BK.
+  const { data: setCatalog } = useResource<{ items: SetSuggestion[] }>(
+    query.length >= 2 ? `/api/set-securities?query=${encodeURIComponent(query)}` : null,
+  );
+
   // Merge local + catalog, deduped by ticker (local wins so the "YOURS" tag holds).
   const items = useMemo<SymbolSuggestion[]>(() => {
     const seen = new Set<string>();
@@ -115,6 +128,7 @@ export function SymbolCombobox({
         name: c.englishName ?? c.thaiName ?? c.abbrName ?? c.ticker,
         quoteSource: "thai_mutual_fund",
         distributionPolicy: c.distributionPolicy,
+        listedOn: "fund",
       });
     }
     for (const u of usCatalog?.items ?? []) {
@@ -126,10 +140,21 @@ export function SymbolCombobox({
         name: cleanUsSecurityName(u.name),
         quoteSource: "market",
         securityType: u.securityType,
+        listedOn: "US",
       });
     }
-    return out;
-  }, [local, catalog, usCatalog]);
+    for (const s of setCatalog?.items ?? []) {
+      if (seen.has(s.ticker)) continue;
+      seen.add(s.ticker);
+      out.push({ ticker: s.ticker, name: s.name, quoteSource: "market", listedOn: "SET" });
+    }
+    // Everything spelled exactly as typed comes first, so a code that more than one
+    // security uses shows them together.
+    const typed = setCodeOf(query);
+    const rank = (s: SymbolSuggestion) =>
+      s.fromHoldings ? 0 : setCodeOf(s.ticker) === typed ? 1 : 2;
+    return out.sort((a, b) => rank(a) - rank(b));
+  }, [local, catalog, usCatalog, setCatalog, query]);
 
   // Unknown until the catalog resolver confirms it — custom by default, no shape guess.
   const effective = quoteSource ?? "manual";
@@ -142,18 +167,27 @@ export function SymbolCombobox({
   }, [usCatalog, value]);
   const badgeCode =
     effective === "market"
-      ? usType === "etf"
-        ? "ETF"
-        : usType === "stock"
-          ? "Stock"
-          : TYPE_BADGE_CODES.market
+      ? isSetTicker(value) || isSetCode(value)
+        ? "SET"
+        : usType === "etf"
+          ? "ETF"
+          : usType === "stock"
+            ? "Stock"
+            : TYPE_BADGE_CODES.market
       : TYPE_BADGE_CODES[effective];
 
   return (
     <Combobox<SymbolSuggestion>
       value={value}
       onChange={onChange}
-      onPick={(s) => onPick({ ticker: s.ticker, name: s.name, quoteSource: s.quoteSource })}
+      onPick={(s) =>
+        onPick({
+          ticker: s.ticker,
+          name: s.name,
+          quoteSource: s.quoteSource,
+          listedOn: s.listedOn,
+        })
+      }
       items={items}
       getKey={(s) => `${s.quoteSource}:${s.ticker}`}
       label="Symbol"
@@ -200,6 +234,11 @@ export function SymbolCombobox({
             {s.distributionPolicy === "dividend" && (
               <span className="combobox__option-tag" data-tone="accent">
                 · DIV
+              </span>
+            )}
+            {s.listedOn === "SET" && (
+              <span className="combobox__option-tag" data-tone="muted">
+                · SET
               </span>
             )}
             {s.securityType === "etf" && (

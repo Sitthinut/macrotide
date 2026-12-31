@@ -13,6 +13,7 @@
 
 import { useEffect, useState } from "react";
 import { Icon } from "@/components/Icon";
+import { isSetCode } from "@/lib/fetchers/quote-source";
 import { fmtTHBClean } from "@/lib/format";
 import { inferHoldingCurrency } from "@/lib/market/currency";
 import { isCashKind } from "@/lib/portfolio/txn-import";
@@ -47,7 +48,9 @@ export function fxCurrency(
   if (explicit) return explicit;
   return isCashKind(row.kind)
     ? "THB"
-    : inferHoldingCurrency(row.quoteSource ?? "manual", row.ticker);
+    : row.quoteSource === "market" && isSetCode(row.ticker)
+      ? "THB" // a Thai stock given by its plain code
+      : inferHoldingCurrency(row.quoteSource ?? "manual", row.ticker);
 }
 
 /** A currency's short symbol for the prefix — $ / ฿, else the code (rare, e.g. EUR). */

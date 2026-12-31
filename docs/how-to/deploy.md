@@ -463,8 +463,13 @@ timer fires; the app process itself schedules nothing. The roster, in run order:
 | `jobs:refresh-market` | `refresh-tracked-market.ts` | **Freshness** — NAV for held positions + the USD/THB rate (held `market` positions deepened to `max`) | 12:30 daily |
 | `jobs:prewarm-nav` | `prewarm-nav.ts` | **Coverage** — NAV/AUM for the *whole* catalog | one-off backfill; optional daily append 02:00 |
 | `jobs:prewarm-benchmark` | `prewarm-benchmark.ts` | **Coverage** — total-return benchmark series (`benchmark_tr`) for the curated proxy set | one-off backfill; daily append 23:30 |
-| `jobs:refresh-us-securities` | `refresh-us-securities.ts` | US stock/ETF catalog from the Nasdaq directory + a bounded FIGI-identity enrichment (OpenFIGI) + FIGI-detected rename → NAV bridge | 01:30 daily |
+| `jobs:refresh-us-securities` | `refresh-us-securities.ts` | US stock/ETF catalog from the Nasdaq directory + a bounded FIGI-identity enrichment (OpenFIGI) + FIGI-detected rename → NAV bridge; then the Stock Exchange of Thailand's directory | 01:30 daily |
+| `jobs:refresh-dividends` | `refresh-dividends.ts` | Dividends and splits of every US and SET stock in a ledger, then of the most popular US ones | 06:30 daily |
 | `jobs:refresh-popular` | `refresh-popular.ts` | **Coverage** — warm the derived popular US set (most-actives dollar-volume + demand) so common charts open instantly | 02:30 daily |
+
+Run `jobs:refresh-us-securities` once by hand on a new or upgraded install: until the
+SET directory is loaded, a code that a Thai stock shares with a US ticker (`TOP`) is
+taken as the US one.
 
 `jobs:refresh-market` (freshness) and `jobs:prewarm-nav` (coverage) are a
 deliberate pair: the first keeps *what you track* current on a small daily timer;

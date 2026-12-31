@@ -1,6 +1,8 @@
 import "server-only";
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { isSetTicker } from "../../market/set-symbols";
 import { ownFee, publishedFee } from "../../market/share-class-select";
+import { tickerKey } from "../../market/sources";
 import { cleanUsSecurityName } from "../../market/us-security-name";
 import { type FundClosure, fundClosure } from "../../portfolio/fund-closure";
 import { translateThaiPolicy } from "../../portfolio/holding-taxonomy";
@@ -8,6 +10,7 @@ import { getDb, getMarketDb } from "../context";
 import { fundCatalog, fundShareClasses, transactions } from "../schema";
 import { listFundsUnderCode, navTickerFor, resolveCatalogSymbol } from "./funds";
 import type { Holding } from "./holdings";
+import { setFactsByTicker } from "./set-securities";
 import { resolveUsHoldings } from "./us-securities";
 
 export interface CatalogHoldingMetadata {
@@ -299,7 +302,11 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
   const boundMetadata = catalogMetadataForClasses(
     thai.flatMap((r) => (r.sym && isBound(r.h) ? [r.sym] : [])),
   );
-  const usHoldings = holdings.filter((h) => h.quoteSource === "market");
+  // SET-listed ones (PTT.BK) have a catalog of their own.
+  const setFacts = setFactsByTicker(
+    holdings.filter((h) => h.quoteSource === "market").map((h) => h.ticker),
+  );
+  const usHoldings = holdings.filter((h) => h.quoteSource === "market" && !isSetTicker(h.ticker));
   const usRows = resolveUsHoldings(usHoldings);
   const usOf = new Map(usHoldings.map((h, i) => [h, usRows[i]]));
   return resolved.map(({ h, sym }) => withEvidencedEnd(enrichOne(h, sym)));
@@ -307,6 +314,17 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
   function enrichOne(h: T, sym: (typeof resolved)[number]["sym"]): T {
     if (h.quoteSource === "cash") return h;
     if (h.quoteSource === "market") {
+      const set = setFacts.get(tickerKey(h.ticker));
+      if (set) {
+        return {
+          ...h,
+          englishName: set.name,
+          assetClass: set.assetClass ?? h.assetClass,
+          region: set.region ?? h.region,
+          instrumentType: set.instrumentType,
+          exposureRegion: set.region,
+        } as T;
+      }
       const us = usOf.get(h);
       if (!us) return h;
       // Catalog owns the name; keep a non-null asset class the catalog lacks, and

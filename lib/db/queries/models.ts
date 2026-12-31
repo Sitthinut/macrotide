@@ -2,6 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
+import { setTickerOf } from "@/lib/market/set-symbols";
 import { tickerKey } from "@/lib/market/sources";
 import {
   computeModelFigures,
@@ -16,8 +17,10 @@ import { getDb, getMarketDb } from "../context";
 import { buckets, fundShareClasses, type ModelMixSlice, modelPortfolios } from "../schema";
 import { getBucket, updateBucket } from "./buckets";
 import { catalogMetadataForHoldings } from "./holding-enrichment";
+import { listedQuoteSources } from "./listed-codes";
 import { getPlan, upsertPlan } from "./plan";
 import { ownedBy, ownerId, pickEditable } from "./scope";
+import { setFactsByTicker } from "./set-securities";
 import { getUsSecuritiesBySymbols } from "./us-securities";
 
 /** A stored row, exactly as it is in the table. */
@@ -135,6 +138,9 @@ function catalogSpellings(tickers: string[]): Map<string, string> {
     for (const u of getUsSecuritiesBySymbols(keys.filter((k) => !out.has(k)))) {
       out.set(tickerKey(u.symbol), u.symbol);
     }
+    // A code only a Thai stock uses is targeted under the ticker it is held as.
+    const { setOnly } = listedQuoteSources(keys.filter((k) => !out.has(k)));
+    for (const code of setOnly) out.set(code, setTickerOf(code));
   } catch (err) {
     // Without the regenerable market DB a ticker keeps the spelling it was given.
     console.error("[models] catalog lookup for ticker spelling failed:", err);
@@ -163,6 +169,8 @@ function catalogFacts(tickers: string[]): Map<string, TickerFacts> {
   try {
     const thai = catalogMetadataForHoldings(keys);
     for (const [k, m] of thai) out.set(k, { assetClass: m.assetClass, ter: m.ter });
+    for (const [k, s] of setFactsByTicker(keys))
+      out.set(k, { assetClass: s.assetClass, ter: s.instrumentType === "stock" ? 0 : null });
     for (const u of getUsSecuritiesBySymbols(keys.filter((k) => !out.has(k)))) {
       const stock = u.securityType === "stock";
       out.set(tickerKey(u.symbol), {

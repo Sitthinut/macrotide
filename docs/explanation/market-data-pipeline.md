@@ -1,6 +1,6 @@
 # Market data pipeline
 
-*Last updated: 2026-12-25*
+*Last updated: 2026-12-31*
 
 How market data gets into `market.db` and stays fresh — the **Thai fund catalog
 crawl** (SEC reference data), the **US securities catalog** (Nasdaq directory +
@@ -186,6 +186,41 @@ chain. Held US holdings + the demand/popular set warm through it; there is
 deliberately **no whole-US-catalog NAV prewarm** (12.9k symbols would blow the
 free quotas and bloat the append-only `nav_history`).
 
+## SET-listed securities
+
+Stocks, REITs, ETFs and depositary receipts on the Stock Exchange of Thailand have a
+small catalog of their own (`set_securities`: code, name, type).
+
+- **The code.** People give the plain code (`PTT`); the ledger stores the code plus
+  `.BK` (`PTT.BK`), the suffix the price feed uses. That keeps the currency (baht), the
+  price series and the position apart from a US ticker or Thai fund spelled the same.
+- **Shared codes.** About 200 SET codes are also US tickers (`TOP`, `AP`), and a few are
+  Thai fund codes. [`resolveListings`](../../lib/db/queries/listed-codes.ts) settles one
+  by the position the portfolio already holds, what the caller says, or the foreign
+  currency a connected app states; otherwise it refuses the row and names the choices.
+  A broker sync can't ask, so it keeps the row as before and reports the code
+  (`unclearCodes`).
+- **The directory** is Twelve Data's reference list, which needs no key; the exchange's
+  own is behind bot protection. `jobs:refresh-us-securities` refreshes it after the US
+  one. It lacks infrastructure funds and the newest listings: a code no catalog knows is
+  asked about at the price feed once, when somebody types or records it.
+- **Class and region** come only from what the listing states. A share is Thai equity
+  and a property trust is Thai alternative. An ETF or a depositary receipt whose name
+  doesn't say what it holds stays unclassified.
+- **Prices** ride the shared series cache below through Yahoo, warmed to `max` for held
+  ones by `jobs:refresh-market`; see
+  [auth-and-providers.md](../reference/auth-and-providers.md#market-data-providers-indices--fx--stocks)
+  for the backup and what happens when Yahoo refuses.
+
+## Dividends and splits
+
+`jobs:refresh-dividends` stores the dividends and splits of every US and SET stock in
+anyone's ledger, sold ones included, then of the most popular US ones. US history comes
+from Alpaca (five years, with payment dates), SET history from Yahoo (full, ex-dates
+only). Amounts are kept as declared on their ex-date. An empty answer never replaces a
+payer's history. They feed a stock's detail page and the
+[missing-dividends check](./balances-and-history.md#dividends-you-may-have-missed).
+
 ## Pipeline 2 — the NAV/quote series cache
 
 Every price series flows through **`getCachedSeries(source, ticker, range)`**
@@ -293,6 +328,8 @@ synthetic data as its own returns.
 |---|---|
 | Fund classification / fees / metadata | the transform (`transform-catalog.ts`), then re-run `jobs:transform-catalog` |
 | The US securities catalog / FIGI identity / ticker renames | `refresh-us-securities.ts`, [lib/market/figi.ts](../../lib/market/figi.ts), `lib/db/queries/us-securities.ts` |
+| The SET catalog / which security a code means | [lib/market/set-directory.ts](../../lib/market/set-directory.ts), `lib/db/queries/listed-codes.ts` |
+| Stock dividends and splits | `refresh-dividends.ts`, `lib/db/queries/us-dividends.ts` |
 | The instant-popular US warm set | `refresh-popular.ts`, [lib/market/screener.ts](../../lib/market/screener.ts) |
 | A new SEC field not yet landed | the crawl's `sec_raw` landing (`refresh-fund-catalog.ts`) |
 | Price-series freshness, depth, or fallback | [lib/market/cache.ts](../../lib/market/cache.ts) |

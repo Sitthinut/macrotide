@@ -1,12 +1,14 @@
-// US dividend-history queries — the detail page's dividend list + the freshness
-// used for bounded/JIT refresh. Rows come from Alpaca corporate actions.
+// Dividend-history queries — the detail page's dividend list, the missing-dividends
+// check, and the freshness used for bounded/JIT refresh. US rows come from Alpaca
+// corporate actions under their symbol, SET rows from Yahoo under their ticker (PTT.BK).
 
 import "server-only";
 import { and, asc, eq, sql } from "drizzle-orm";
-import type { UsDividend } from "../../market/corporate-actions";
+import type { StockSplit, UsDividend } from "../../market/corporate-actions";
+import { isSetTicker, setCodeOf } from "../../market/set-symbols";
 import { tickerKey } from "../../market/sources";
 import { getMarketDb } from "../context";
-import { usDividends, usSecurities } from "../schema";
+import { setSecurities, stockSplits, usDividends, usSecurities } from "../schema";
 
 export type UsDividendRow = typeof usDividends.$inferSelect;
 
@@ -30,8 +32,14 @@ export interface DividendHistory {
 const paymentIdentity = (d: UsDividend) =>
   `${d.exDate}|${d.recordDate ?? ""}|${d.cashAmount}|${d.special ? 1 : 0}`;
 
-/** Replace a symbol's dividend rows + stamp `dividends_fetched_at`. Atomic. */
-export function setDividends(symbol: string, dividends: UsDividend[], fetchedAt: string): number {
+/** Replace a symbol's dividend rows (and splits, when given) + stamp
+ * `dividends_fetched_at`. Atomic. */
+export function setDividends(
+  symbol: string,
+  dividends: UsDividend[],
+  fetchedAt: string,
+  splits?: StockSplit[],
+): number {
   const key = tickerKey(symbol);
   if (!key) return 0;
   const db = getMarketDb();
@@ -59,10 +67,24 @@ export function setDividends(symbol: string, dividends: UsDividend[], fetchedAt:
         .values(rows.slice(i, i + CHUNK))
         .run();
     }
-    tx.update(usSecurities)
-      .set({ dividendsFetchedAt: fetchedAt })
-      .where(sql`UPPER(${usSecurities.symbol}) = ${key}`)
-      .run();
+    if (splits) {
+      tx.delete(stockSplits).where(eq(stockSplits.symbol, key)).run();
+      for (const s of splits)
+        tx.insert(stockSplits)
+          .values({ symbol: key, ...s })
+          .onConflictDoNothing()
+          .run();
+    }
+    if (isSetTicker(key))
+      tx.update(setSecurities)
+        .set({ dividendsFetchedAt: fetchedAt })
+        .where(eq(setSecurities.code, setCodeOf(key)))
+        .run();
+    else
+      tx.update(usSecurities)
+        .set({ dividendsFetchedAt: fetchedAt })
+        .where(sql`UPPER(${usSecurities.symbol}) = ${key}`)
+        .run();
   });
   return rows.length;
 }
@@ -78,12 +100,28 @@ export function getDividends(symbol: string): DividendHistory {
     .where(eq(usDividends.symbol, key))
     .orderBy(sql`${usDividends.exDate} DESC`)
     .all();
-  const meta = db
-    .select({ fetchedAt: usSecurities.dividendsFetchedAt })
-    .from(usSecurities)
-    .where(sql`UPPER(${usSecurities.symbol}) = ${key}`)
-    .get();
+  const meta = isSetTicker(key)
+    ? db
+        .select({ fetchedAt: setSecurities.dividendsFetchedAt })
+        .from(setSecurities)
+        .where(eq(setSecurities.code, setCodeOf(key)))
+        .get()
+    : db
+        .select({ fetchedAt: usSecurities.dividendsFetchedAt })
+        .from(usSecurities)
+        .where(sql`UPPER(${usSecurities.symbol}) = ${key}`)
+        .get();
   return { fetchedAt: meta?.fetchedAt ?? null, dividends };
+}
+
+/** A symbol's known splits, oldest first. */
+export function getSplits(symbol: string): StockSplit[] {
+  return getMarketDb()
+    .select({ exDate: stockSplits.exDate, ratio: stockSplits.ratio })
+    .from(stockSplits)
+    .where(eq(stockSplits.symbol, tickerKey(symbol)))
+    .orderBy(stockSplits.exDate)
+    .all();
 }
 
 /** Active symbols whose dividends to refresh next — popularity/views, stalest first. */

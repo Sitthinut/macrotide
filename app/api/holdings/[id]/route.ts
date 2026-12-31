@@ -3,7 +3,9 @@ import { withDb } from "@/lib/api/with-db";
 import { getBucket } from "@/lib/db/queries/buckets";
 import { isCatalogHolding, stripCatalogOwnedFields } from "@/lib/db/queries/holding-enrichment";
 import { getHolding } from "@/lib/db/queries/holdings";
+import { ListingChoiceError, resolveListings } from "@/lib/db/queries/listed-codes";
 import { deleteHoldingViaLedger, editHoldingViaLedger } from "@/lib/db/queries/project-holdings";
+import { tickerKey } from "@/lib/market/sources";
 import { holdingTextTooLong } from "@/lib/portfolio/holding-input";
 
 /** A holding is owned iff its parent bucket resolves under the user-scoped getBucket. */
@@ -56,10 +58,28 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     if (body.noTarget === true && (body.quoteSource ?? existing?.quoteSource) === "cash") {
       return NextResponse.json({ error: "cash_uses_reserved" }, { status: 400 });
     }
+    // A new code is settled as a new trade's is: a SET stock's plain code becomes its
+    // .BK ticker, and one that more than one security uses is refused with the choices.
+    let identity = { ticker: body.ticker, quoteSource: body.quoteSource };
+    const newCode = typeof body.ticker === "string" ? body.ticker.trim() : "";
+    if (existing && newCode && tickerKey(newCode) !== tickerKey(existing.ticker)) {
+      try {
+        const source = body.quoteSource ?? existing.quoteSource;
+        const row = { ticker: newCode, quoteSource: source };
+        const { rows } = resolveListings(existing.bucketId, [row], () => source === "cash");
+        identity = { ticker: rows[0].ticker, quoteSource: rows[0].quoteSource };
+      } catch (e) {
+        if (e instanceof ListingChoiceError)
+          return NextResponse.json(
+            { error: "listing_choice", message: e.message },
+            { status: 400 },
+          );
+        throw e;
+      }
+    }
     const rawPatch = {
-      ticker: body.ticker,
+      ...identity,
       englishName: body.englishName,
-      quoteSource: body.quoteSource,
       units: body.units == null ? undefined : Number(body.units),
       avgCost:
         body.avgCost === undefined ? undefined : body.avgCost == null ? null : Number(body.avgCost),

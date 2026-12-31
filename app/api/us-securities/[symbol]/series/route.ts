@@ -3,7 +3,8 @@
 //
 // The symbol is the `market:${SYMBOL}` cache key tail read through the shared
 // market cache (24h TTL, provider fallback Twelve Data → Alpaca → Yahoo,
-// write-through). Prices are the provider's native close (USD for US tickers).
+// write-through; a SET stock's from Yahoo → EODHD). Prices are the provider's native
+// close: USD for US tickers, THB for a SET ticker (PTT.BK).
 // A cold/empty cache or an upstream backing off returns an empty series rather
 // than a 500, so the chart shows its empty state.
 //
@@ -11,6 +12,7 @@
 
 import { NextResponse } from "next/server";
 import { withDb } from "@/lib/api/with-db";
+import { setFactsByTicker } from "@/lib/db/queries/set-securities";
 import { getUsSecurity } from "@/lib/db/queries/us-securities";
 import { getCachedSeries } from "@/lib/market/cache";
 import type { SeriesRange } from "@/lib/market/providers/types";
@@ -34,7 +36,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ symbol: 
   return withDb(async () => {
     // Only catalogued symbols: anything else would spend the shared provider
     // quotas and leave rows in the cache for a made-up ticker.
-    if (!getUsSecurity(symbol)) return NextResponse.json({ series: [], asOf: null });
+    if (!getUsSecurity(symbol) && setFactsByTicker([symbol]).size === 0)
+      return NextResponse.json({ series: [], asOf: null });
     try {
       const cached = await getCachedSeries("market", symbol, range);
       return NextResponse.json({

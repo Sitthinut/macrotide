@@ -184,7 +184,10 @@ degradation: [auth-and-providers.md § Market data providers](./docs/reference/a
   sources (`"crypto"`, `"bond"`, `"fx"`), never a provider name.
 - The user-visible ticker stays bare (`K-FIXED-A`); routing lives in its own
   column so it can't leak into UI labels, search, or CSV rows. Constants + label
-  map: `lib/market/sources.ts`.
+  map: `lib/market/sources.ts`. The one exception is a stock listed in Thailand,
+  stored as `PTT.BK`: any path that takes a new ticker must settle a plain code
+  through `resolveListings` (`lib/db/queries/listed-codes.ts`), since hundreds of SET
+  codes are also US tickers or Thai funds.
 - **Adding a provider:** add the source to `QUOTE_SOURCES` (`lib/market/sources.ts`),
   implement a `Provider` with `matches(source, ticker)`, register it ahead of Yahoo
   (`lib/market/registry.ts`), add a UI label in HoldingSheet.

@@ -269,6 +269,7 @@ describe("who gets the edit tools", () => {
       "find_funds",
       "find_us_securities",
       "read_journal",
+      "read_missing_dividends",
       "read_performance",
       "read_plan",
       "read_portfolio",

@@ -15,6 +15,7 @@ import {
 } from "@/lib/db/queries/fund-links";
 import { type CatalogSymbol, canonicalTickerMap, catalogQuoteSource } from "@/lib/db/queries/funds";
 import { heldLedgerCodes, type LedgerCode } from "@/lib/db/queries/holdings";
+import { LISTED_ON, type ListedAs, resolveListings } from "@/lib/db/queries/listed-codes";
 import {
   insertTransactions,
   listTransactionsByBucket,
@@ -88,6 +89,14 @@ export const txnInputRateOptional = z
     // The fund to link to when more than one fund has used the code (its proj_id):
     // overrides the trade-date rule for a holding not bound yet. Never stored on the row.
     fundProjId: z.string().trim().min(1).max(64).optional(),
+    // Which security a code means when more than one uses it (TOP is a Thai and a US
+    // stock). Never stored on the row: a SET stock is told apart by its .BK ticker.
+    listedOn: z
+      .enum(LISTED_ON)
+      .optional()
+      .describe(
+        "Only for a code more than one security uses: SET (the Thai stock), US, or fund (the Thai fund).",
+      ),
   })
   // A cash-moving trade must carry the money fact: a positive ฿ `amount`, OR a unit
   // count (a units-only trade — its amount derives from units × NAV(date) at the fold,
@@ -214,10 +223,11 @@ export function fundChoicesFor(
 
 /**
  * Build and insert the ledger rows for `transactions` into `bucketId`, as one
- * import batch. Sends a renamed fund's rows to the code its ledger holds it under,
+ * import batch. Records a SET stock's plain code under its ticker (`resolveListings`,
+ * reported as `listedAs`), then sends a renamed fund's rows to the code its ledger holds it under,
  * then applies anchor promotion, the catalog's ticker case and quote source, and
  * the kind's sign; stores only the facts given (ADR 0004). A caller that already
- * routed these same rows (to check them first) passes that `routing`, and the
+ * settled the listings and routed these same rows (to check them first) passes that `routing`, and the
  * checked picks of fund (`fundChoicesFor`) as `bindTo`. Throws FundChoiceError for a
  * pick that can't be recorded, before writing anything. Reports the fund each code
  * more than one fund has used is linked to (`linkedTo`).
@@ -232,10 +242,14 @@ export function recordTransactions(
   importBatchId: string;
   recordedUnder: RecordedUnder[];
   linkedTo: FundLink[];
+  listedAs: ListedAs[];
 } {
+  const listed = routing
+    ? { rows: given, listedAs: [] }
+    : resolveListings(bucketId, given, isCashInput);
   // Before anchor promotion, so a Balance re-entered under the fund's new code is a
   // Restatement of the position it already holds, not a second Starting balance.
-  const routed = routing ?? routeToLedgerCodes(bucketId, given, isCashInput);
+  const routed = routing ?? routeToLedgerCodes(bucketId, listed.rows, isCashInput);
   const picks = bindTo ?? fundChoicesFor(bucketId, routed);
   const transactions = routed.rows;
   // Auto-promote anchors (ADR 0004): the FIRST anchor for a fund is its
@@ -290,7 +304,7 @@ export function recordTransactions(
       ? "cash"
       : held
         ? (t.quoteSource ?? "market")
-        : catalogSource === "thai_mutual_fund"
+        : catalogSource === "thai_mutual_fund" && t.listedOn !== "US"
           ? catalogSource
           : (t.quoteSource ?? "market");
     // A cash account's units ARE its money at the trade-date rate, so a cash row
@@ -355,7 +369,13 @@ export function recordTransactions(
     picks,
     () => insertTransactions(rows),
   );
-  return { inserted, importBatchId, recordedUnder: routed.recordedUnder, linkedTo };
+  return {
+    inserted,
+    importBatchId,
+    recordedUnder: routed.recordedUnder,
+    linkedTo,
+    listedAs: listed.listedAs,
+  };
 }
 
 const CURRENCY_CODES = new Set(Intl.supportedValuesOf("currency"));

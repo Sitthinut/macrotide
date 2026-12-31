@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runWithDbContext } from "@/lib/db/context";
-import { getDividends } from "@/lib/db/queries/us-dividends";
+import { getDividends, getSplits } from "@/lib/db/queries/us-dividends";
 import type { DividendFetch } from "@/lib/market/corporate-actions";
 import { makeTestDbContext } from "@/tests/db-helpers";
 import { ensureDividends, refreshDividends } from "./refresh-dividends";
@@ -99,6 +99,51 @@ describe("refreshDividends", () => {
       expect(res).toEqual({ selected: 2, withDividends: 1, errored: 1 });
       expect(getDividends("NVDA").fetchedAt).toBe("2026-06-26T01:00:00Z");
       expect(getDividends("AAPL").fetchedAt).toBeNull();
+    });
+  });
+});
+
+describe("what the nightly run covers", () => {
+  it("fetches the ledgers' stocks beyond the popular ones, each once", async () => {
+    await run(async () => {
+      await seed("AAPL");
+      const asked: string[] = [];
+      const res = await refreshDividends({
+        limit: 1,
+        listHeld: () => ["EXTH.BK", "AAPL"],
+        getDividendsFor: async (s) => {
+          asked.push(s);
+          return ok("2025-05-12");
+        },
+      });
+      expect(asked.sort()).toEqual(["AAPL", "EXTH.BK"]);
+      expect(res.selected).toBe(2);
+      expect(getDividends("EXTH.BK").dividends).toHaveLength(1);
+    });
+  });
+
+  it("keeps a payer's history when a fetch comes back empty", async () => {
+    await run(async () => {
+      const fetchAll = (r: DividendFetch) =>
+        refreshDividends({ symbols: ["EXTH.BK"], getDividendsFor: async () => r });
+      await fetchAll({ ...ok("2025-05-12"), splits: [{ exDate: "2024-01-05", ratio: 2 }] });
+      expect(getSplits("exth.bk")).toEqual([{ exDate: "2024-01-05", ratio: 2 }]);
+      expect((await fetchAll({ fetched: true, dividends: [] })).errored).toBe(1);
+      expect(getDividends("EXTH.BK").dividends).toHaveLength(1);
+    });
+  });
+});
+
+describe("a former US payer", () => {
+  it("is stamped fresh once its last dividend leaves the period asked for", async () => {
+    await run(async () => {
+      await seed("AAPL");
+      const fetchAll = (r: DividendFetch, fetchedAt: string) =>
+        refreshDividends({ symbols: ["AAPL"], fetchedAt, getDividendsFor: async () => r });
+      await fetchAll(ok("2021-05-12"), "2026-05-01");
+      const res = await fetchAll({ fetched: true, dividends: [] }, "2026-06-01");
+      expect(res.errored).toBe(0);
+      expect(getDividends("AAPL")).toEqual({ fetchedAt: "2026-06-01", dividends: [] });
     });
   });
 });

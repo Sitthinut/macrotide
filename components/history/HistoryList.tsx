@@ -22,6 +22,7 @@ import { Stat } from "@/components/ui/Stat";
 import { fxCurrency, useFxEntry } from "@/components/ui/useFxEntry";
 import { mergeWithHoldings, type TickerSuggestion } from "@/lib/data/known-holdings";
 import type { LedgerRow } from "@/lib/db/queries/fund-links";
+import type { ListedOn } from "@/lib/db/queries/listed-codes";
 import type { Transaction } from "@/lib/db/queries/transactions";
 import { useHoldings } from "@/lib/fetchers/portfolio";
 import { cachedQuoteSource, resolveQuoteSources } from "@/lib/fetchers/quote-source";
@@ -105,6 +106,8 @@ interface Draft {
   /** True once the source was set explicitly (saved value or a badge flip) — keeps
    * a ticker edit from re-inferring over it. */
   quoteSourceLocked?: boolean;
+  /** Which security was picked from the list, for a code that more than one uses. */
+  listedOn?: ListedOn;
   /** The fund picked in the switch: a `proj_id`, "" to leave the row to its date, or
    * undefined for no change (the stored pick stays). */
   fundPick?: string;
@@ -402,6 +405,7 @@ export function HistoryList({
       }
 
       // A fund picked in the switch: "" sends null, back to the date rule.
+      if (draft.listedOn && !isCashKind(draft.kind)) payload.listedOn = draft.listedOn;
       if (draft.fundPick !== undefined) payload.fundProjId = draft.fundPick || null;
       const res = await writeFetch(`/api/transactions/${editing}`, {
         method: "PATCH",
@@ -746,10 +750,19 @@ function TxnEditor({
             sourceLocked={draft.quoteSourceLocked}
             pool={pool}
             onChange={(text) =>
-              set({ ticker: text, ...(draft.quoteSourceLocked ? {} : { quoteSource: "" }) })
+              set({
+                ticker: text,
+                listedOn: undefined,
+                ...(draft.quoteSourceLocked ? {} : { quoteSource: "" }),
+              })
             }
             onPick={(s) =>
-              set({ ticker: s.ticker, quoteSource: s.quoteSource, quoteSourceLocked: false })
+              set({
+                ticker: s.ticker,
+                quoteSource: s.quoteSource,
+                quoteSourceLocked: false,
+                listedOn: s.listedOn,
+              })
             }
             onToggleSource={() => {
               // Cycle Thai fund → Stock/ETF → Custom (manual price).

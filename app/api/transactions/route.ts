@@ -67,7 +67,7 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: "fund_choice", message: e.message }, { status: 400 });
       throw e;
     }
-    const { inserted, importBatchId, recordedUnder, linkedTo } = recorded;
+    const { inserted, importBatchId, recordedUnder, linkedTo, listedAs } = recorded;
     const cashNudges = fundedFromCashNudges(bucketId, inserted);
     return NextResponse.json(
       {
@@ -76,6 +76,8 @@ export async function POST(req: Request) {
         count: inserted.length,
         // Rows given under a renamed fund's current code, saved under its held code.
         ...(recordedUnder.length > 0 ? { recordedUnder } : {}),
+        // What each code a SET stock uses was recorded as, and why.
+        ...(listedAs.length > 0 ? { listedAs } : {}),
         // The fund each code more than one fund has used is linked to, and why.
         ...(linkedTo.length > 0 ? { linkedTo } : {}),
         ...(cashNudges.length > 0 ? { cashNudges } : {}),

@@ -4,12 +4,18 @@ import { withDb } from "@/lib/api/with-db";
 import { listBuckets } from "@/lib/db/queries/buckets";
 import { FundChoiceError, statedFundEdit } from "@/lib/db/queries/fund-links";
 import { canonicalTicker, catalogQuoteSource } from "@/lib/db/queries/funds";
-import { deleteTransaction, rowBucket, updateTransaction } from "@/lib/db/queries/transactions";
+import { isUsListed, LISTED_ON, resolveListings } from "@/lib/db/queries/listed-codes";
+import {
+  deleteTransaction,
+  getOwnedTransactions,
+  updateTransaction,
+} from "@/lib/db/queries/transactions";
 import { tickerKey } from "@/lib/market/sources";
 import { nativeInputsSchema } from "@/lib/portfolio/native-inputs";
 import {
   isAnchorKind,
   isCashAnchorKind,
+  isCashKind,
   LEDGER_KINDS,
   signedAmount,
 } from "@/lib/portfolio/txn-import";
@@ -53,6 +59,8 @@ const patchBody = z
     // The fund the row means, under a code more than one fund has carried (ADR 0007):
     // a `proj_id` states it, null clears it back to the date rule, absent keeps it.
     fundProjId: z.string().trim().min(1).max(64).nullable().optional(),
+    // Which security a changed code means, when more than one uses it.
+    listedOn: z.enum(LISTED_ON).optional(),
   })
   // A trade needs the money fact: a positive ฿ amount OR a unit count (units-only
   // trades derive their amount from NAV). Anchors and splits may carry amount 0.
@@ -91,15 +99,30 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     const owned = listBuckets().map((b) => b.id);
     const anchor = isAnchorKind(t.kind);
     const pricePerUnit = t.pricePerUnit ?? null;
-    const ticker = canonicalTicker(t.ticker);
-    const catalogSource = catalogQuoteSource([ticker]).get(tickerKey(ticker));
-    const quoteSource = catalogSource === "thai_mutual_fund" ? catalogSource : t.quoteSource;
-    const bucketId = rowBucket(numId, owned);
-    if (!bucketId) return NextResponse.json({ error: "not_found" }, { status: 404 });
+    const before = getOwnedTransactions([numId], owned)[0];
+    if (!before) return NextResponse.json({ error: "not_found" }, { status: 404 });
+    let ticker = t.ticker;
+    let quoteSource = t.quoteSource;
     let stated: ReturnType<typeof statedFundEdit>;
+    // A US security keeps its price source from a Thai fund of the same code.
+    let us = before.quoteSource === "market" && quoteSource === "market" && isUsListed(ticker);
     try {
+      // A row that keeps its code keeps what it is; a new code is settled as a new row's.
+      if (tickerKey(before.ticker) !== tickerKey(t.ticker)) {
+        const { rows } = resolveListings(
+          before.bucketId,
+          [t],
+          (r) => isCashKind(r.kind) || r.quoteSource === "cash",
+        );
+        ticker = rows[0].ticker;
+        quoteSource = rows[0].quoteSource;
+        us = rows[0].listedOn === "US";
+      }
+      ticker = canonicalTicker(ticker);
+      if (!us && catalogQuoteSource([ticker]).get(tickerKey(ticker)) === "thai_mutual_fund")
+        quoteSource = "thai_mutual_fund";
       stated = statedFundEdit(
-        { bucketId, ticker, kind: t.kind, tradeDate: t.tradeDate, quoteSource },
+        { bucketId: before.bucketId, ticker, kind: t.kind, tradeDate: t.tradeDate, quoteSource },
         t.fundProjId,
       );
     } catch (e) {

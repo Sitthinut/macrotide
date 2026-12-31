@@ -27,6 +27,7 @@ import {
   type JournalEntryUpdate,
   updateJournalEntry,
 } from "@/lib/db/queries/journal";
+import { LISTED_ON, ListingChoiceError, resolveListings } from "@/lib/db/queries/listed-codes";
 import { getPlan, upsertPlan } from "@/lib/db/queries/plan";
 import { holdingRowsForBuckets, syncedBrokerForTicker } from "@/lib/db/queries/project-holdings";
 import {
@@ -37,6 +38,7 @@ import {
   type TransactionInsert,
   updateTransactions,
 } from "@/lib/db/queries/transactions";
+import { isSetTicker } from "@/lib/market/set-symbols";
 import { tickerKey } from "@/lib/market/sources";
 import { describeAnchorProblems, newAnchorProblems } from "@/lib/portfolio/anchor-integrity";
 import type { TxnKind } from "@/lib/portfolio/lots";
@@ -92,6 +94,12 @@ const txnEdit = z.object({
     .optional()
     .describe("A new kind of the same family (buy ↔ sell etc.); balances keep theirs."),
   ticker: z.string().trim().min(1).max(64).optional(),
+  listedOn: z
+    .enum(LISTED_ON)
+    .optional()
+    .describe(
+      "With a new ticker that more than one security uses: SET (the Thai stock), US, or fund (the Thai fund).",
+    ),
   units: z.number().finite().nonnegative().nullable().optional(),
   amount: z
     .number()
@@ -259,7 +267,25 @@ function patchFor(row: Transaction, edit: TxnEdit): TxnPatch {
     }
   }
   if (tickerChanged && edit.ticker) {
-    const ticker = canonicalTicker(edit.ticker);
+    // As recordTransactions does: a SET stock's plain code becomes its .BK ticker.
+    let ticker: string;
+    let us = false;
+    try {
+      const given = {
+        ticker: edit.ticker,
+        listedOn: edit.listedOn,
+        tradeCurrency: row.tradeCurrency,
+      };
+      const { rows } = resolveListings(row.bucketId, [given], () => false, { stated: true });
+      ticker = canonicalTicker(rows[0].ticker);
+      us = rows[0].listedOn === "US";
+    } catch (e) {
+      if (e instanceof FundChoiceError)
+        throw new ToolInputError(
+          `Transaction ${row.id}: ${[e.message, e instanceof ListingChoiceError && e.hint].filter(Boolean).join(" ")} Nothing was changed.`,
+        );
+      throw e;
+    }
     const broker = syncedBrokerForTicker(row.bucketId, ticker);
     if (broker) {
       throw new ToolInputError(
@@ -273,8 +299,9 @@ function patchFor(row: Transaction, edit: TxnEdit): TxnPatch {
     // Route the new ticker's prices by what it is, as recordTransactions does:
     // a catalogued Thai fund, else a market symbol.
     const source = catalogQuoteSource([ticker]).get(tickerKey(ticker));
-    if (source === "thai_mutual_fund") patch.quoteSource = source;
-    else if (row.quoteSource === "thai_mutual_fund") patch.quoteSource = "market";
+    if (source === "thai_mutual_fund" && !us) patch.quoteSource = source;
+    else if (row.quoteSource === "thai_mutual_fund" || us || isSetTicker(ticker))
+      patch.quoteSource = "market";
   }
   try {
     Object.assign(

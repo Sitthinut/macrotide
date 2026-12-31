@@ -13,13 +13,27 @@ import { readAlpacaCreds } from "./providers/alpaca";
 
 const CA_URL = "https://data.alpaca.markets/v1beta1/corporate-actions";
 
+/** A dividend as declared: a US one from Alpaca, or a SET one from Yahoo (see
+ * providers/yahoo.ts), whose payment and record dates are unknown. */
 export interface UsDividend {
   exDate: string;
   payableDate: string | null;
   recordDate: string | null;
-  /** Cash per share (USD). */
+  /** Cash per share in the listing currency (USD, or THB for a SET stock). */
   cashAmount: number;
   special: boolean;
+}
+
+/** A share split: new shares per old share (10 = 10-for-1, 0.5 = 1-for-2). */
+export interface StockSplit {
+  exDate: string;
+  ratio: number;
+}
+
+interface AlpacaSplit {
+  ex_date?: string;
+  new_rate?: number | string;
+  old_rate?: number | string;
 }
 
 interface AlpacaCashDividend {
@@ -36,6 +50,8 @@ export interface DividendFetch {
    *  no-dividend stock, safe to cache). False = no creds / HTTP failure → the
    *  caller should NOT cache it, so it retries (don't show "no dividends" wrongly). */
   fetched: boolean;
+  /** Splits over the same period; absent when the source wasn't asked. */
+  splits?: StockSplit[];
 }
 
 /**
@@ -55,12 +71,13 @@ export async function fetchDividends(
     .slice(0, 10);
 
   const out: UsDividend[] = [];
+  const splits: StockSplit[] = [];
   let fetched = false;
   let pageToken: string | undefined;
   for (let guard = 0; guard < 20; guard++) {
     const url = new URL(CA_URL);
     url.searchParams.set("symbols", symbol.trim().toUpperCase());
-    url.searchParams.set("types", "cash_dividend");
+    url.searchParams.set("types", "cash_dividend,forward_split,reverse_split");
     url.searchParams.set("start", start);
     url.searchParams.set("limit", "1000");
     if (pageToken) url.searchParams.set("page_token", pageToken);
@@ -81,7 +98,11 @@ export async function fetchDividends(
     if (!res.ok) break;
     fetched = true; // a 2xx — the result (even if empty) is authoritative
     const json = (await res.json()) as {
-      corporate_actions?: { cash_dividends?: AlpacaCashDividend[] };
+      corporate_actions?: {
+        cash_dividends?: AlpacaCashDividend[];
+        forward_splits?: AlpacaSplit[];
+        reverse_splits?: AlpacaSplit[];
+      };
       next_page_token?: string | null;
     };
     for (const d of json.corporate_actions?.cash_dividends ?? []) {
@@ -95,11 +116,19 @@ export async function fetchDividends(
         special: Boolean(d.special),
       });
     }
+    for (const s of [
+      ...(json.corporate_actions?.forward_splits ?? []),
+      ...(json.corporate_actions?.reverse_splits ?? []),
+    ]) {
+      const ratio = Number(s.new_rate) / Number(s.old_rate);
+      if (s.ex_date && Number.isFinite(ratio) && ratio > 0)
+        splits.push({ exDate: s.ex_date, ratio });
+    }
     pageToken = json.next_page_token ?? undefined;
     if (!pageToken) break;
   }
   out.sort((a, b) => b.exDate.localeCompare(a.exDate));
-  return { dividends: out, fetched };
+  return { dividends: out, fetched, ...(fetched ? { splits } : {}) };
 }
 
 /**
