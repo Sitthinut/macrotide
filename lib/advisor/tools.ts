@@ -1448,8 +1448,8 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
   // STANCE: Macrotide is an index-investing companion, not a stock picker. These
   // tools help the advisor answer "which low-fee fund gives me exposure X?" —
   // always proposing funds over individual stocks, always leading with fee as the
-  // controllable edge. See docs/explanation/product-direction.md "Index-purist
-  // stance" for the full rationale. The descriptions below are deliberately
+  // controllable edge. See docs/explanation/product-direction.md "How Macrotide
+  // sees investing" for the full rationale. The descriptions below are deliberately
   // written to steer the model toward fee-first, index-first framing.
 
   const find_funds = tool({

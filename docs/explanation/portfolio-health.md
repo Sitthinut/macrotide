@@ -278,8 +278,8 @@ the per-fund region mandate) and injected as a precomputed argument.
   lives in regenerable `market.db`) and where health/score code sits.
 - [Design principles](./design-principles.md) — deterministic, transparent,
   "honest mirror".
-- [Product direction](./product-direction.md) — the index-purist north star:
-  behaviour and cost, not prediction or engagement.
+- [Product direction](./product-direction.md) — the index-first view:
+  cost and behaviour, not prediction or engagement.
 - [Decisions log](./decisions/README.md) — the one-line locked picks.
 
 ---

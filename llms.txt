@@ -18,7 +18,7 @@ root so they resolve when browsing the source.
 
 ## Documentation
 
-- [Product direction](./docs/explanation/product-direction.md): Why Macrotide exists — north star, personas, the Learn → Analyze → Research → Select loop, index-purist stance, success signals.
+- [Product direction](./docs/explanation/product-direction.md): Why Macrotide exists: one accurate record any agent can use, who it's for, what Macrotide calculates and what agents do, what the app is for, success signals, non-goals.
 - [Getting started](./docs/tutorials/getting-started.md): Guided first run — clone, demo, first holding, first chat.
 - [Local development](./docs/how-to/local-development.md): Env setup, npm scripts, seeding, tests, pre-commit hook.
 - [Import a portfolio](./docs/how-to/import-a-portfolio.md): CSV, image OCR, and manual entry.
