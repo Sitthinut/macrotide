@@ -17,6 +17,14 @@ It's built for investors in Thailand, with Thai funds, stocks and cash in one re
 Its job is to help you and your agent build an investing plan, decide each move,
 and keep it all accurate over time.
 
+It should help answer questions like these:
+
+- Am I on plan?
+- Where should this month's money go?
+- Which world index fund costs the least in total?
+- Is this fund still worth keeping?
+- Am I keeping up with the index?
+
 ## Who it's for
 
 1. **The person who runs it.** Macrotide is built first for its operator's own
@@ -40,23 +48,24 @@ record and facts it can trust. Macrotide provides those:
   tax wrappers and fund history, from official sources.
 - **Nothing to sell.** No fund is promoted, and cost is always visible.
 
-When two ideas compete, prefer the one that makes the record more accurate, then
-the one that covers more of what you own.
+## How Macrotide sees investing
 
-## Keeping the record right
+Macrotide is index-first: most of the result comes from low cost, a sensible mix and
+staying with the plan, not from predicting markets. So it always shows fees, compares
+results with an index, and measures distance from the target.
 
-Importing isn't enough: one missed trade makes a record wrong without anyone
-noticing. Every account follows two steps:
+You can still hold anything, and an honest record shows all of it. Every holding is an
+**equity**, **bond**, **alternative** (property, gold, crypto) or **cash**.
+Separately, it can be **core**, the broad low-cost heart of the portfolio, or
+**satellite**, a small part for bets of your own, such as a single stock or a fund
+that follows one theme.
 
-1. **Record each move** when it happens, from a sync, a broker's message, a
-   screenshot or by hand.
-2. **Check it every month** against the broker or bank, and show when it last
-   matched.
+Macrotide reports facts about a holding, such as its size, cost, return and
+dividends. What to do about them is up to you.
 
-For bank accounts, Macrotide needs the balance and what it is for: money to
-invest, or money reserved. It doesn't track spending.
+## How it works
 
-## One record, any agent
+### One record, any agent
 
 Macrotide holds what an agent needs to pick up where another left off:
 
@@ -77,7 +86,20 @@ Three rules keep the record trustworthy:
 3. **Outside notes connect by links, not syncing.** Two synced copies end up
    disagreeing. An agent that reaches both is the bridge.
 
-## Macrotide calculates, agents reason
+### Keeping the record right
+
+Importing isn't enough: one missed trade makes a record wrong without anyone
+noticing. Every account follows two steps:
+
+1. **Record each move** when it happens, from a sync, a broker's message, a
+   screenshot or by hand.
+2. **Check it every month** against the broker or bank, and show when it last
+   matched.
+
+For bank accounts, Macrotide needs only the balance and what it is for: money to
+invest, or money reserved.
+
+### Macrotide calculates, agents reason
 
 If an answer must be right and come out the same every time, Macrotide works it
 out. If it needs judgment, the agent does it.
@@ -97,7 +119,7 @@ Backtests and goal odds use mixes of broad indexes, in baht. They always show a
 range and the assumptions behind it, never a single number that looks like a
 promise.
 
-## What the app is for
+### What the app is for
 
 Agents are for recording, checking, comparing and planning. The app is for looking:
 
@@ -111,22 +133,21 @@ chat, so the numbers and the look don't depend on which agent drew it.
 A new feature reaches agents first. It gets a screen when people will look at it
 often, or need it to check the numbers.
 
-## How Macrotide sees investing
+## What people can count on
 
-Macrotide is index-first: most of the result comes from low cost, a sensible mix and
-staying with the plan, not from predicting markets. So it always shows fees, compares
-results with an index, and measures distance from the target.
+Connecting an agent to your money takes trust, so these come before any feature:
 
-You can still hold anything, and an honest record shows all of it. Every holding is an
-**equity**, **bond**, **alternative** (property, gold, crypto) or **cash**.
-Separately, it can be **core**, the broad low-cost heart of the portfolio, or
-**satellite**, a small part for bets of your own, such as a single stock or a fund
-that follows one theme.
+- **You decide what an agent can do.** Each one gets permission to read, to add, or
+  also to edit, and you can disconnect it at any time.
+- **Changes are made only when you ask for them.** Each one is logged and can be
+  undone.
+- **Macrotide never trades** or moves money.
+- **Your data stays yours.** It is never sold, and no agent sees it until you connect
+  it. Macrotide is open source, so you can run it on your own server.
 
-Macrotide reports facts about a holding, such as its size, cost, return and
-dividends. It doesn't say which stock to buy or where a price is going.
+## Deciding what to build
 
-## How we'll know it's working
+### How we'll know it's working
 
 1. Every account is in Macrotide and has been matched this month.
 2. The monthly check takes about ten minutes.
@@ -136,29 +157,21 @@ dividends. It doesn't say which stock to buy or where a price is going.
    coding agent.
 5. A new agent, with no chat history, can pick up where the last one left off.
 6. Opening the app shows how the portfolio is doing at a glance.
+7. You can see whether your results stay close to a fair index after costs, and
+   whether anything meant to beat it has earned its place.
 
 **If a feature doesn't help one of these, we don't build it.** Security, privacy and
 upkeep always count.
 
-## Moving away from
+When two ideas compete, prefer the one that makes the record more accurate, then
+the one that covers more of what you own.
 
-Earlier versions of Macrotide put education and a built-in AI advisor at the center.
-People now bring their own agents, which do both better. These don't belong in the
-app any more:
-
-- the Advisor chat and its memory;
-- market news and briefs;
-- the Learn section.
-
-Reading a screenshot to record holdings stays, and so do the tools agents use.
-Parts of the app and docs still describe the earlier direction until they're
-removed. Don't extend them.
-
-## Non-goals
+### Non-goals
 
 **Product**
 
-- **No trading.** Macrotide never places an order or moves money.
+- **No chat, AI memory, market news or lessons in the app.** People's own agents do
+  these better.
 - **No stock picks, valuations or trading signals.**
 - **No spending or budget tracking.** Bank accounts are balances only.
 - **No tax filing or advice.** It can show facts such as a fund's tax wrapper and
