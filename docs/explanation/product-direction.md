@@ -93,8 +93,8 @@ noticing. Every account follows two steps:
 
 1. **Record each move** when it happens, from a sync, a broker's message, a
    screenshot or by hand.
-2. **Check it every month** against the broker or bank, and show when it last
-   matched.
+2. **Check it when it matters** against the broker or bank: after a move, and before
+   a decision that relies on it. Always show when it last matched.
 
 For bank accounts, Macrotide needs only the balance and what it is for: money to
 invest, or money reserved.
@@ -149,8 +149,9 @@ Connecting an agent to your money takes trust, so these come before any feature:
 
 ### How we'll know it's working
 
-1. Every account is in Macrotide and has been matched this month.
-2. The monthly check takes about ten minutes.
+1. Every account is in Macrotide and shows when it last matched its broker or bank.
+2. No decision relies on an account that hasn't been checked recently, and checking
+   one takes a minute or two.
 3. An agent can say where new money should go, and compare the funds that fit,
    without anyone retyping numbers or searching for fund data.
 4. A yearly review runs from Macrotide, backtest and goal odds included, with no
