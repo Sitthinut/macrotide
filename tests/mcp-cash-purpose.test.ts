@@ -592,7 +592,7 @@ describe("splitting a cash account over MCP", () => {
     expect(asUser(alice, () => listTransactionsByBucket(bucketOf(alice)))).toHaveLength(rows);
   });
 
-  it("says read_performance still counts the reserve, and only when there is one", async () => {
+  it("says read_performance leaves the reserve out, and only when there is one", async () => {
     seedLedger();
     await split();
     const read = async (args: Record<string, unknown> = {}) => ({
@@ -601,13 +601,13 @@ describe("splitting a cash account over MCP", () => {
     });
     const before = await read();
     expect(before.summary).not.toContain("Reserved cash");
-    expect(before.full).not.toHaveProperty("reservedCashIncluded");
+    expect(before.full).not.toHaveProperty("reservedCashLeftOut");
 
     await reserve();
     for (const args of [{}, { portfolio: "Alice-Portfolio" }]) {
       const after = await read(args);
-      expect(after.summary).toContain("Reserved cash is included in this return");
-      expect(after.full.reservedCashIncluded).toEqual({ startValue: 0, endValue: 2000 });
+      expect(after.summary).toContain("Reserved cash is left out of the return");
+      expect(after.full.reservedCashLeftOut).toEqual({ startValue: 0, endValue: 2000 });
       expect(after.full.periodReturnPct).toBe(before.full.periodReturnPct);
     }
   });

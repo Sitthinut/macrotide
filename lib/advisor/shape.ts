@@ -384,14 +384,20 @@ export type PerformanceOutput =
       range: string;
       startDate: string;
       endDate: string;
+      /** Total value, reserved cash and money added included. */
+      startValue: number;
+      endValue: number;
+      /** Net money added (negative: taken out) between them, reserved cash aside. */
+      moneyAdded: number;
+      /** Time-weighted, reserved cash left out. */
       periodReturnPct: number | null;
       benchmarks: { label: string; returnPct: number | null; beating: boolean | null }[];
       // Present when the return was scoped to a single portfolio by name/id.
       scope?: { bucketId: string; name: string } | null;
       /** Holdings in scope under a code more than one fund has carried. */
       sharedCodes?: SharedCodeFund[];
-      /** Reserved cash this return counts, in baht; absent when there was none. */
-      reservedCashIncluded?: { startValue: number; endValue: number };
+      /** Reserved cash this return leaves out, in baht; absent when there was none. */
+      reservedCashLeftOut?: { startValue: number; endValue: number };
       message: string;
     };
 
@@ -405,9 +411,14 @@ export function performanceModelText(o: PerformanceOutput): string {
     .join(", ");
   const head = o.scope ? `"${o.scope.name}" portfolio` : "Portfolio";
   return [
-    `${head} ${num(o.periodReturnPct, { pct: true, sign: true })} over ${o.range} (${o.startDate}→${o.endDate}). Benchmarks: ${benches}.`,
-    o.reservedCashIncluded
-      ? `Reserved cash is included in this return (฿${num(o.reservedCashIncluded.startValue)} at the start, ฿${num(o.reservedCashIncluded.endValue)} at the end); the app's return and read_portfolio's leave it out.`
+    `${head} ${num(o.periodReturnPct, { pct: true, sign: true })} over ${o.range} (${o.startDate}→${o.endDate}), time-weighted: money added or taken out isn't counted as gain or loss. Benchmarks: ${benches}.`,
+    `Value ${baht(o.startValue)} at the start, ${baht(o.endValue)} at the end; ${
+      o.moneyAdded === 0
+        ? "no money added or taken out"
+        : `${baht(Math.abs(o.moneyAdded))} ${o.moneyAdded > 0 ? "added" : "taken out"} in between`
+    }.`,
+    o.reservedCashLeftOut
+      ? `Reserved cash is left out of the return and the money added (${baht(o.reservedCashLeftOut.startValue)} at the start, ${baht(o.reservedCashLeftOut.endValue)} at the end), and is in both values.`
       : null,
     sharedCodesLine(o.sharedCodes),
   ]

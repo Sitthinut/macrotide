@@ -45,7 +45,13 @@ import { RETAIL_TIER_AUDIENCE } from "../market/retail-tier";
 import { setTickerOf } from "../market/set-symbols";
 import { canonicalIndexName, sameIndex } from "../market/tracked-index";
 import { cleanUsSecurityName } from "../market/us-security-name";
-import { adaptModelPortfolio, adaptPortfolios } from "../portfolio/adapter";
+import {
+  adaptModelPortfolio,
+  adaptPortfolios,
+  toCashDecomp,
+  toSeriesPoints,
+} from "../portfolio/adapter";
+import { applyCashMode } from "../portfolio/cash-mode";
 import { cashAccountKey, reservedAccountKeys } from "../portfolio/earmarks";
 import {
   assessConcentration,
@@ -57,6 +63,7 @@ import { computeLookThrough } from "../portfolio/look-through";
 import { parsePlan } from "../portfolio/plan-parser";
 import type { TargetScope } from "../portfolio/target-scope";
 import { computeTransactionAnalytics } from "../portfolio/transaction-analytics";
+import { periodTwr } from "../portfolio/twr";
 import type { Holding as AdapterHolding, ModelPortfolio, Portfolio } from "../static/types";
 import {
   type BucketSummary,
@@ -682,8 +689,9 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
 
   const read_performance = tool({
     description:
-      "Read how the user's portfolio has PERFORMED over a period: its value at " +
-      "the start and end of the range, the total return %, AND the same-period " +
+      "Read how the user's portfolio has PERFORMED over a period: its " +
+      "time-weighted return %, its value at the start and end of the range, the " +
+      "money added or taken out in between, AND the same-period " +
       "return of reference indices (SET, S&P 500) — so you can answer 'am I " +
       "matching / beating my index?' with real numbers. Call this for any " +
       "question about returns, performance, or keeping up with an index. " +
@@ -694,9 +702,10 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       "Tax portfolio lagging?'), pass `portfolio` with its name or id — the " +
       "period return is then scoped to just that portfolio, still compared to " +
       "the same indices.\n" +
-      "This return is the change in total value, so it still counts cash the user reserved; " +
-      "the app's own return and read_portfolio's leave reserved cash out. When " +
-      "`reservedCashIncluded` is there, say so and don't compare the two as one figure.",
+      "The return is the one the app's chart shows: money added or taken out doesn't count " +
+      "as gain or loss, and cash the user reserved is left out. Never work a return out from " +
+      "startValue and endValue, which include both. read_portfolio's is another figure: " +
+      "money-weighted, a year, since the start.",
     inputSchema: z.object({
       range: z.enum(PERF_RANGES).optional().describe("Look-back window; default 6mo."),
       portfolio: z
@@ -716,14 +725,22 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
     }),
     execute: async ({ range, portfolio }) => {
       const r = range ?? "6mo";
-      const { aggregate, perBucket, asOf, cashDecomp, cashDecompByBucket } =
-        await getPortfolioSeries(r, {
-          reservedAccounts: reservedAccountKeys(listEarmarks()),
-        });
+      const {
+        aggregate,
+        perBucket,
+        netInvestedForReturn,
+        netInvestedForReturnByBucket,
+        asOf,
+        cashDecomp,
+        cashDecompByBucket,
+      } = await getPortfolioSeries(r, {
+        reservedAccounts: reservedAccountKeys(listEarmarks()),
+      });
 
       // Resolve scope: a named portfolio uses its own per-bucket series; absent,
       // the whole-book aggregate.
       let series = aggregate;
+      let moneyIn = netInvestedForReturn;
       let decomp: typeof cashDecomp | undefined = cashDecomp;
       let scope: { bucketId: string; name: string } | null = null;
       if (portfolio) {
@@ -737,6 +754,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
           };
         }
         series = perBucket[bucket.id] ?? [];
+        moneyIn = netInvestedForReturnByBucket[bucket.id] ?? [];
         decomp = cashDecompByBucket[bucket.id];
         scope = { bucketId: bucket.id, name: bucket.name };
       }
@@ -754,9 +772,19 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       }
       const first = series[0];
       const last = series[series.length - 1];
-      const periodReturnPct = first.value
-        ? round(((last.value - first.value) / first.value) * 100)
-        : null;
+      // The app's own return: each day's gain on the money held that day, without reserved
+      // cash. The plain change in value would read every deposit as a gain.
+      const view = applyCashMode(
+        "incl",
+        toSeriesPoints(series),
+        toSeriesPoints(moneyIn),
+        toCashDecomp(decomp),
+      );
+      const twr = periodTwr(view.series, view.netInvested);
+      const periodReturnPct = twr == null ? null : round(twr);
+      const moneyAdded = round(
+        (view.netInvested.at(-1)?.v ?? 0) - (view.netInvested.at(0)?.v ?? 0),
+      );
 
       // Compare against the Thai market and US, total-return and ฿-converted,
       // over the SAME window (aligned to the portfolio's first date) — a
@@ -774,11 +802,8 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         }),
       );
 
-      // Reserved cash stays in this figure. The app's return drops it from both the value
-      // and the contributions; dropping it here, where contributions aren't netted, would
-      // read moving money into a reserved account as a loss.
       const reserved = decomp?.reservedCashValue ?? [];
-      const reservedCashIncluded = reserved.some((p) => p.value > 0)
+      const reservedCashLeftOut = reserved.some((p) => p.value > 0)
         ? {
             startValue: round(reserved[0].value),
             endValue: round(reserved[reserved.length - 1].value),
@@ -798,11 +823,12 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         endDate: last.date,
         startValue: round(first.value),
         endValue: round(last.value),
+        moneyAdded,
         periodReturnPct,
         asOf,
         benchmarks,
         scope,
-        ...(reservedCashIncluded ? { reservedCashIncluded } : {}),
+        ...(reservedCashLeftOut ? { reservedCashLeftOut } : {}),
         message:
           `${scope ? `"${scope.name}" portfolio` : "Portfolio"} ${fmt(periodReturnPct)} over ${r} ` +
           `(${first.date}→${last.date}). ` +

@@ -365,6 +365,38 @@ describe("read tools — read_portfolio per-portfolio", () => {
 });
 
 describe("read tools — read_performance per-portfolio", () => {
+  it("doesn't read money added as a gain", async () => {
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+    const row = {
+      bucketId: "core",
+      ticker: "EXAMPLE-FUND-A",
+      quoteSource: "manual",
+      kind: "buy",
+      tradeCurrency: "THB",
+      fxToThb: 1,
+    } as const;
+    const out = (await withFresh(async () => {
+      createBucket(BUCKET);
+      // 1,000 at 10, then 9,000 more at 11: the price rose 10%, the value tenfold and more.
+      insertTransactions([
+        { ...row, tradeDate: day(100), units: 100, pricePerUnit: 10, amount: -1000 },
+        { ...row, tradeDate: day(40), units: 900, pricePerUnit: 11, amount: -9900 },
+      ]);
+      const tools = createAdvisorTools({ userId: null });
+      return {
+        all: await run(tools.read_performance, { range: "6mo" }),
+        one: await run(tools.read_performance, { range: "6mo", portfolio: "core" }),
+      };
+    })) as Record<
+      "all" | "one",
+      { startValue: number; endValue: number; moneyAdded: number; periodReturnPct: number }
+    >;
+    for (const r of [out.all, out.one]) {
+      expect(r).toMatchObject({ startValue: 1000, endValue: 11_000, moneyAdded: 9900 });
+      expect(r.periodReturnPct).toBeCloseTo(10, 1);
+    }
+  });
+
   it("an unknown portfolio returns hasData=false with a matching message", async () => {
     const out = (await withFresh(async () => {
       createBucket(BUCKET);

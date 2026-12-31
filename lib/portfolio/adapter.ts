@@ -228,7 +228,7 @@ export function seriesReturnPct(series: SeriesPoint[]): number | null {
   return (finite[finite.length - 1].v / start - 1) * 100;
 }
 
-function toSeriesPoints(raw: { date: string; value: number }[] | undefined): SeriesPoint[] {
+export function toSeriesPoints(raw: { date: string; value: number }[] | undefined): SeriesPoint[] {
   if (!raw || raw.length === 0) return [];
   // `d` carries the raw ISO date; the chart formats axis/tooltip labels from it.
   return raw.map((p) => ({ d: p.date, v: p.value }));
@@ -243,7 +243,7 @@ interface RawCashDecomp {
   reservedCashContrib: { date: string; value: number }[];
 }
 
-function toCashDecomp(raw: RawCashDecomp | undefined): CashDecomp | undefined {
+export function toCashDecomp(raw: RawCashDecomp | undefined): CashDecomp | undefined {
   if (!raw) return undefined;
   return {
     cashValue: toSeriesPoints(raw.cashValue),

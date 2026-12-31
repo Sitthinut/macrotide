@@ -260,6 +260,9 @@ describe("performanceModelText", () => {
     range: "6mo",
     startDate: "2025-11-30",
     endDate: "2026-05-30",
+    startValue: 100_000,
+    endValue: 157_000,
+    moneyAdded: 50_000,
     periodReturnPct: 7.1,
     benchmarks: [
       { label: "SET Index", returnPct: 4.3, beating: true },
@@ -288,6 +291,7 @@ describe("performanceModelText", () => {
     expect(t).toContain("+7.1%");
     expect(t).toContain("SET Index +4.3% (beating)");
     expect(t).toContain("S&P 500 +9.8% (trailing)");
+    expect(t).toContain("฿50,000 added in between");
   });
 
   it("passes through the message when there is no data", () => {
