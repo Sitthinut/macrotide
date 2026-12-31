@@ -1,7 +1,7 @@
 import "server-only";
 // The MCP server macrotide exposes to a user's own agents (Claude, Codex, a
-// server-side agent). It serves the Advisor's read tools over MCP, so an agent
-// sees the same deterministic figures the in-app Advisor does.
+// server-side agent). It serves the read tools in lib/advisor/tools.ts over MCP, so an
+// agent sees the same deterministic figures the app shows.
 //
 // Every tool runs inside the caller's owner DB context (`runWithDbContext`), so
 // the query layer's per-user scoping (`ownedBy`) applies exactly as it does for
@@ -147,7 +147,7 @@ function render(
   return { content: [{ type: "text", text: capText(withNext(summary, next), narrowHint) }] };
 }
 
-/** Plain-text fallback for outputs without an Advisor shaper. */
+/** Plain-text fallback for outputs without a shaper (lib/advisor/shape.ts). */
 function messageOf(output: unknown): string {
   if (output && typeof output === "object" && "message" in output) {
     const m = (output as { message?: unknown }).message;
@@ -157,7 +157,7 @@ function messageOf(output: unknown): string {
 }
 
 // The subset of the AI SDK tool shape the adapter relies on.
-type AdvisorTool = {
+type ReadTool = {
   description?: string;
   inputSchema: unknown;
   execute?: (input: never, options: never) => unknown;
@@ -298,14 +298,14 @@ export function buildMcpServer(principal: McpPrincipal, ctx: DbContext): McpServ
     await takeTurn(ctx);
     return await runWithDbContext(ctx, fn);
   };
-  const advisor = createAdvisorTools({ userId: principal.userId }) as unknown as Record<
+  const readTools = createAdvisorTools({ userId: principal.userId }) as unknown as Record<
     string,
-    AdvisorTool
+    ReadTool
   >;
 
   for (const spec of READ_TOOLS) {
-    const tool = advisor[spec.name];
-    if (!tool?.execute) throw new Error(`Advisor tool ${spec.name} is missing`);
+    const tool = readTools[spec.name];
+    if (!tool?.execute) throw new Error(`Read tool ${spec.name} is missing`);
     const baseSchema = tool.inputSchema as z.ZodObject<z.ZodRawShape>;
     const inputSchema = baseSchema.extend({ detail: detailSchema });
     const execute = tool.execute as (input: unknown, options: unknown) => Promise<unknown>;

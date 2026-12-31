@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { z } from "zod";
-import { ADVISOR_SYSTEM_PROMPT } from "@/lib/advisor/system-prompt";
 import { createAdvisorTools } from "@/lib/advisor/tools";
-import {
-  TAX_WRAPPER_ADVISOR_RULES,
-  TAX_WRAPPER_SUMMARY,
-  type TaxWrapper,
-  taxWrapperSummary,
-} from "./tax-wrappers";
+import { TAX_WRAPPER_SUMMARY, type TaxWrapper, taxWrapperSummary } from "./tax-wrappers";
 
 // SSF purchases stopped giving a deduction after tax year 2024. These guard every
 // surface that describes the wrappers against saying an SSF purchase deducts.
@@ -48,13 +42,7 @@ describe("tax wrapper summaries", () => {
   });
 });
 
-describe("Advisor wording on tax wrappers", () => {
-  it("puts the rules in the system prompt, with SSF marked as no longer deducting", () => {
-    expect(ADVISOR_SYSTEM_PROMPT).toContain(TAX_WRAPPER_ADVISOR_RULES);
-    expect(TAX_WRAPPER_ADVISOR_RULES).toMatch(/SSF: new purchases NO LONGER give a tax deduction/);
-    expect(ADVISOR_SYSTEM_PROMPT).not.toMatch(SSF_DEDUCTS);
-  });
-
+describe("the fund search tool's wording on tax wrappers", () => {
   it("catches the wording this replaced", () => {
     expect("Super Savings Fund — deduct up to 30% of income (max 200,000 THB/yr)").toMatch(
       SSF_DEDUCTS,
@@ -64,7 +52,7 @@ describe("Advisor wording on tax wrappers", () => {
     );
   });
 
-  it("never tells the model in find_funds that an SSF purchase deducts", () => {
+  it("never tells an agent that an SSF purchase deducts", () => {
     const { find_funds } = createAdvisorTools({ userId: null });
     const shape = (find_funds.inputSchema as z.ZodObject).shape;
     const taxParam = shape.taxIncentive.description ?? "";

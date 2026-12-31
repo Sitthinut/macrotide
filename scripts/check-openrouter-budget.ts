@@ -15,7 +15,7 @@
 // Two independent spend guards, kept distinct:
 //   - per-USER daily token/cents cap (lib/db/queries/usage.ts) — bounds one user.
 //   - per-KEY account guard (THIS probe) — bounds total account spend before the
-//     403 that would break ALL chat.
+//     403 that would stop every screenshot import.
 //
 // THIS PROBE WATCHES TWO FAILURE MODES, and the worse verdict wins (2026-09-04).
 // They are measured DIFFERENTLY on purpose:
@@ -192,7 +192,7 @@ interface KeyReading {
  *  configured to the same figure the old summary line was actively misleading — a
  *  bare `limit=`/`remaining=` pair reads like an account balance when it is only
  *  ever the key's cap. The header's stated purpose — "bounds total account spend
- *  before the 403 that would break ALL chat" — was not actually being served.
+ *  before the 403 that would stop every screenshot import" — was not actually being served.
  */
 interface CreditsResponse {
   data?: {

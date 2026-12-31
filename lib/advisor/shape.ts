@@ -1,6 +1,6 @@
-// Tool-result shaping (#60) — compact, model-legible views of the heavy advisor
-// reads. The AI SDK streams a tool's full `execute` return to the UI, but lets a
-// tool expose a SEPARATE model-facing view via `toModelOutput`. read_portfolio /
+// Tool-result shaping — compact, model-legible views of the heavy reads. A tool's
+// full `execute` return is what an agent gets with detail='full'; `toModelOutput`
+// exposes a SEPARATE compact view, the default. read_portfolio /
 // read_performance / find_funds / find_cheaper_alternatives return large
 // structured objects (allocation + drift + concentration + headline, or a
 // many-field fund list); the model only needs the few figures the answer turns
@@ -9,14 +9,10 @@
 // TER) and dropping JSON scaffolding, redundant labels, and fields no answer
 // uses (HHI, tone, project ids).
 //
-// Why it matters: for a small free-tier model fewer tool tokens means less
-// context rot and a lower empty-turn dead-end rate (#21) — the
-// highest-leverage token move per docs/explanation/inference-strategy.md §5.
+// Why it matters: fewer tool tokens leave an agent more room for its own work.
 // Anthropic's own concise-vs-detailed example cut a tool result ~66%.
 //
-// These are PURE (no server-only, no DB) so both lib/advisor/tools.ts and the
-// committed eval (scripts/eval) attach the exact same shapers — one source of
-// truth for what the model sees.
+// These are PURE (no server-only, no DB).
 
 const num = (
   n: number | null | undefined,

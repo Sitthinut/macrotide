@@ -12,8 +12,8 @@ import * as marketSchema from "./schema/market";
 import { watchDatabaseRoom } from "./storage-limit";
 
 // The database is split along a lifecycle boundary:
-//   - app.db    — system of record (accounts, buckets, holdings, plans, chat,
-//                 preferences). Precious; backed up nightly.
+//   - app.db    — system of record (accounts, buckets, holdings, plans,
+//                 journal). Precious; backed up nightly.
 //   - market.db — regenerable market data (fund catalog, fees, NAV/quote cache,
 //                 feeder look-through). Rebuildable from upstream; NOT backed up.
 function runtimePath(envPath: string | undefined, ...fallbackSegments: string[]) {

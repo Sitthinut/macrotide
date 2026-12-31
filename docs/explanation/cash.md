@@ -87,7 +87,7 @@ A cash account values at **1.0 in its own currency**, folded by `reduceLots` fro
 converted to baht through the **same single `fx.rateOn` source** the rest of the
 app uses — never a second FX path, so cash and funds can't disagree on a rate.
 Every reader converts: the holdings snapshot (the holdings list, the health
-checks, the Advisor's and the connector's `read_portfolio`), the value chart and
+checks, the connector's `read_portfolio`), the value chart and
 the ledger analytics, so a foreign account, like a foreign-listed security, reads
 the same baht figure everywhere. Its **cost basis** is carried in baht too, at
 each row's trade-date rate (a withdraw removes it at the running average). A **non-THB account** is fully supported: the Add/Record
@@ -280,7 +280,7 @@ one account, and reserving *funds* (not just cash).
   `lib/portfolio/earmarks.ts`; the designation store + route:
   `lib/db/queries/earmarks.ts`, `app/api/earmarks/route.ts`, and for connected apps
   `lib/mcp/cash-tools.ts`.
-- What counts toward the target, shared by every drift, cash-check and Advisor
+- What counts toward the target, shared by every drift, cash-check and agent
   surface: `lib/portfolio/target-scope.ts`.
 - The return-basis parameter on the analytics path:
   `app/api/transactions/analytics/route.ts` (`?cash=funds`).

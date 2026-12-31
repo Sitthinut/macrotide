@@ -772,7 +772,6 @@ export interface UsSecurityDetailSheetProps {
   symbol: string | null;
   /** The catalog row (passed from the list to skip a refetch on first paint). */
   security?: UsSecurity | null;
-  onAskAdvisor?: (symbol: string) => void;
   /** Open a Thai fund's detail from a cross-link (optional; rows stay static if absent). */
   onOpenFund?: (projId: string) => void;
   /**
@@ -791,7 +790,6 @@ export interface UsSecurityDetailSheetProps {
 export function UsSecurityDetailSheet({
   symbol,
   security,
-  onAskAdvisor,
   onOpenFund,
   onNavigate,
   onBack,
@@ -819,23 +817,6 @@ export function UsSecurityDetailSheet({
       () => {},
     );
   }, [active]);
-
-  const askAdvisor = (sym: string) => {
-    if (onAskAdvisor) {
-      onAskAdvisor(sym);
-      return;
-    }
-    const prompt = `Tell me about ${sym} — what is it, and would it fit my portfolio?`;
-    window.dispatchEvent(
-      new CustomEvent("ai-prompt", {
-        detail: {
-          display: prompt,
-          send: prompt,
-          context: { screen: "funds", intent: "fund_lookup", subject: sym },
-        },
-      }),
-    );
-  };
 
   const holdingCount = detail?.holdings?.items.length ?? null;
   // Muted header meta beside the ticker: a stock leads with its sector (its key
@@ -871,20 +852,6 @@ export function UsSecurityDetailSheet({
         title={sec?.securityType === "etf" ? "ETF detail" : sec ? "Stock detail" : "Details"}
         id={titleId}
         back={onBack}
-        action={
-          active ? (
-            <button
-              type="button"
-              className="icon-btn"
-              title="Ask Advisor"
-              aria-label={`Ask Advisor about ${active}`}
-              onClick={() => askAdvisor(active)}
-              style={{ marginTop: -4 }}
-            >
-              <Icon name="chat" size={15} />
-            </button>
-          ) : undefined
-        }
       />
       <Modal.Body scrollResetKey={active}>
         {open && active && (

@@ -14,7 +14,7 @@ import type { NativeInputs } from "@/lib/portfolio/native-inputs";
 // ───────────────────────────────────────────────────────────────────────────
 // app.db — the system of record (env DB_PATH, default data/app.db). Holds every
 // precious, user-authored record: accounts/sessions, buckets, holdings, plans,
-// journal, models, chat, preferences, settings. Backed up nightly (see
+// journal, models, settings, and chats and memories from earlier versions. Backed up nightly (see
 // lib/db/backup.ts). Market data lives in a separate, regenerable market.db
 // (lib/db/schema/market.ts); no FK crosses the boundary.
 // ───────────────────────────────────────────────────────────────────────────
@@ -433,7 +433,10 @@ export const modelPortfolios = sqliteTable("model_portfolios", {
   createdAt: text("created_at").notNull(),
 });
 
-// Chat threads — one per conversation.
+// Chat threads — one per conversation with the in-app chat the app used to have.
+// Kept for the rows already stored: the app no longer reads or writes this table.
+// Its rows still count toward the account's storage (lib/db/storage-limit.ts), as do
+// those of the other tables marked the same way below.
 export const chatThreads = sqliteTable("chat_threads", {
   id: text("id").primaryKey(),
   // Owner. NULL pre-backfill / single-owner mode → visible to everyone.
@@ -462,6 +465,7 @@ export const chatThreads = sqliteTable("chat_threads", {
 });
 
 // Chat messages — user/assistant/tool turns within a thread.
+// Kept for the rows already stored: the app no longer reads or writes this table.
 export const chatMessages = sqliteTable(
   "chat_messages",
   {
@@ -487,17 +491,15 @@ export const chatMessages = sqliteTable(
     // in-chat import tables / proposals survive reload and follow the user across
     // devices (previously browser-only, in localStorage). NULL for turns with no
     // cards and for rows predating this column. Doubles as a durable diagnostic
-    // record of exactly what the Advisor extracted.
+    // record of exactly what the chat extracted.
     cards: text("cards"),
     createdAt: text("created_at").notNull(),
   },
   (table) => [index("idx_chat_messages_thread").on(table.threadId, table.createdAt)],
 );
 
-// Per-user Markets-screen indicator list — which indicators a user shows and in
-// what order. No rows for a user → the app falls back to the curated default
-// set (DEFAULT_INDICATOR_SYMBOLS in lib/market/indicators.ts). Writes replace a
-// user's whole list, so order is authoritative.
+// Per-user list of the market indicators a user chose to see, in order.
+// Kept for the rows already stored: the app no longer reads or writes this table.
 //
 // Despite the `market_` name this is a user PREFERENCE (which symbols a user
 // pins), so it lives in app.db — not the regenerable market.db.
@@ -507,7 +509,7 @@ export const userMarketIndicators = sqliteTable(
     id: integer("id").primaryKey({ autoIncrement: true }),
     // Owner. NULL in single-owner / AUTH_DISABLED mode (matches other tables).
     userId: text("user_id").references(() => user.id),
-    // Canonical ticker from the indicator catalog (lib/market/indicators.ts).
+    // Canonical market ticker (e.g. ^GSPC).
     symbol: text("symbol").notNull(),
     // Display order, ascending.
     position: integer("position").notNull(),
@@ -574,7 +576,8 @@ export const settings = sqliteTable("settings", {
 // Long-term memory. Bitemporal: updates add a new row + supersede; rows are
 // never mutated in place. `valid_until IS NULL` is the active set.
 // `source = 'advisor_tool'` = a memory the Advisor saved in-chat; `'extracted'`
-// = session-close auto-extraction. See docs/explanation/memory.md.
+// = session-close auto-extraction.
+// Kept for the rows already stored: the app no longer reads or writes this table.
 export const userPreferences = sqliteTable(
   "user_preferences",
   {
@@ -604,7 +607,7 @@ export const userPreferences = sqliteTable(
     supersededBy: integer("superseded_by").references((): AnySQLiteColumn => userPreferences.id),
     // Bumped only when the user affirms the fact (never on recall/inject) — the
     // anti-stale reinforcement signal that exempts a row from decay. NULL = never
-    // explicitly confirmed. (Sparse — not a ranking key; see inject.ts comparator.)
+    // explicitly confirmed.
     lastConfirmedAt: text("last_confirmed_at"),
     validFrom: text("valid_from").notNull(),
     validUntil: text("valid_until"), // NULL = active
@@ -623,6 +626,7 @@ export const userPreferences = sqliteTable(
 // joining the target on `valid_until IS NULL`. On a bitemporal update the
 // supersede transaction re-points links to the new row so an edit can't orphan
 // them. The model proposes links (meaning); the schema guarantees integrity.
+// Kept for the rows already stored: the app no longer reads or writes this table.
 export const memoryLinks = sqliteTable(
   "memory_links",
   {

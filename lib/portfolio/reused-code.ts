@@ -129,7 +129,7 @@ export interface FundCallout {
   body: string;
 }
 
-/** What the Record sheet and the Advisor's holding card show for a shared code. */
+/** What the Record sheet shows for a shared code. */
 export interface FundChoice {
   preview: LinkPreview;
   /** Whether to show the switch: only when nothing in the dates decides the fund. */

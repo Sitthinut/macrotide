@@ -10,8 +10,8 @@ automatically on boot.
 ## The two databases
 
 - **app.db** (`DB_PATH`, default `data/app.db`) — the **system of record**:
-  accounts/auth, buckets, holdings, plans, journal, models, settings, chat,
-  preferences, usage/tier, and `user_market_indicators`. Precious; backed up
+  accounts/auth, buckets, holdings, plans, journal, models, settings and
+  usage/tier, plus tables kept from earlier versions. Precious; backed up
   nightly. Reached via `getAppDb()` (alias `getDb()`).
 - **market.db** (`MARKET_DB_PATH`, default `data/market.db`) — **regenerable**
   market data: the fund catalog/fees/performance/portfolio, feeder look-through,
@@ -38,7 +38,6 @@ app.db but share the real market.db read-write (same warm cache as real users).
 | `model_portfolios` | Built-in + custom model allocations | `built_in`, `allocation` (JSON slices: label, pct, optional ticker, color and `assetClass`), risk/return metadata, `user_id`. A custom template's return, volatility and fee are estimated from its mix on read ([`lib/portfolio/model-figures.ts`](../../lib/portfolio/model-figures.ts)); built-ins keep their written figures and are never edited in place. A plan's target is `plans.selected_model_id`; a portfolio's own is `buckets.target_model_id` |
 | `action_item_states` | Archive / "Not for me" suppression for generated Portfolio action items (fee-creep flags today) | one row per (`user_id`, `item_key`); `state` ∈ archived / not_for_me, optional `reason` (chip key or free text), `snapshot_savings_pp` (magnitude baseline for the resurface check), `item_type`. Keyed by a deterministic `item_key` (`lib/portfolio/action-item-key.ts`) since the items carry no row of their own. (`snooze_until` is a dormant legacy column — Snooze is dropped.) |
 | `settings` | Key-value store with no `user_id` column. Per-user values live under keys that carry the user id (`<name>:<userId>[:<sub>]`, `owner` when signed out; see `userSettingKey`), such as each user's broker import token and broker sync details. No API route lists it. | `key` → `value` (JSON) |
-| `user_market_indicators` | Per-user Markets-screen indicator list — which symbols a user pins and in what order | `user_id` (nullable), `symbol` (canonical ticker from the indicator catalog), `position` (display order, ascending); unique on (`user_id`, `symbol`). No rows → app falls back to the curated default set. Despite the `market_` name this is a user preference (lives in app.db, not market.db) |
 
 ### Market data (market.db — written by the market layer + the SEC crawl)
 
@@ -87,7 +86,7 @@ class gets its own row in **`fund_share_classes`**:
 | `investor_type` | `retail` \| `restricted` \| `institutional` \| `insurance` \| NULL. Browse hides `institutional`/`insurance` classes (uninvestable directly), keeps `retail`/NULL, and down-ranks `restricted` (provident/private/special-group — investable in principle, not sold to the public); the fund tools leave all three out; search keeps `institutional`/`insurance` too but demotes them (surface only on a strong/exact match) |
 | `tax_incentive_type` | Per-class wrapper: `SSF` \| `SSFX` \| `RMF` \| `ThaiESG` \| `ThaiESGX` \| NULL. The SEC leaves its label blank for many funds (every RMF), so reads fall back to the wrapper named in the fund's official Thai name (`taxWrapperOf`) |
 | `isin_code` | Per-class ISIN |
-| `current_ter` | Per-class total expense ratio %, derived from `fund_fees`: the rate charged in the open period. The SEC's 0 means "no figure yet", so it reads as NULL ("not published"); the prospectus maximum (`fund_fees.rate_ceiling_pct`) never stands in for it. A multi-class fund's `fund_catalog.current_ter` never does either, as it is another class's fee; only a fund with one class shares its fee with it (`ownFee` in [lib/market/share-class-select.ts](../../lib/market/share-class-select.ts), used by the fund list, holdings, templates and the Advisor alike) |
+| `current_ter` | Per-class total expense ratio %, derived from `fund_fees`: the rate charged in the open period. The SEC's 0 means "no figure yet", so it reads as NULL ("not published"); the prospectus maximum (`fund_fees.rate_ceiling_pct`) never stands in for it. A multi-class fund's `fund_catalog.current_ter` never does either, as it is another class's fee; only a fund with one class shares its fee with it (`ownFee` in [lib/market/share-class-select.ts](../../lib/market/share-class-select.ts), used by the fund list, holdings, templates and the agent tools alike) |
 
 The **PK is composite `(proj_id, class_name)`** because `class_name` `"main"` is
 not unique across funds. The **`ticker` carries the `UNIQUE` index** and is the
@@ -170,14 +169,13 @@ read that finds a folded position with no row rebuilds that portfolio once. Edit
 or deleting a holding acts on the rows keyed to its position only. The position
 screen opens a holding by its key (`positionRef` in `lib/market/sources.ts`).
 
-The operator can pick the fund (`fundProjId` on a transaction row, or on an Advisor
-holding proposal). The pick is stored on the row it was made on (`fund_proj_id`,
+The operator can pick the fund (`fundProjId` on a transaction row). The pick is stored on the row it was made on (`fund_proj_id`,
 `fund_class_name`). A pick the current data shows impossible (the fund's window
 doesn't hold the row's date, and the row doesn't act on a position the fund could
 hold) is refused when written, naming the fund's dates (`fundChoices` in
 `lib/db/queries/fund-links.ts`). If corrected data later contradicts a stored pick,
 the read follows the rule, flags the row `pick_contradicted`, and keeps the pick.
-Editing a saved row (`PATCH /api/transactions/[id]`, the Advisor's `edit_transactions`)
+Editing a saved row (`PATCH /api/transactions/[id]`, an agent's `edit_transactions`)
 can state a fund, checked the same way, or clear it back to the date rule; History's
 editor offers the same switch for a row that needs a pick or whose pick is
 contradicted, and the history load carries that row's funds so the switch needs no
@@ -185,7 +183,7 @@ second request. A holding with such rows gets an amber dot beside its name in th
 holdings list; its position screen says "1 entry needs its fund picked" above its
 entries, with a "Pick fund" link that opens the first such row in History's editor;
 the row shows the dot and "Pick fund", and its editor says why. Under a shared code, the
-Advisor's `read_portfolio`, `read_performance` and `read_transactions` name each
+agent tools `read_portfolio`, `read_performance` and `read_transactions` name each
 holding's or row's fund (Closed or Live) and these flags. The Record sheet shows the fund switch only for a row the dates can't decide, and
 every write path reports the fund each row read as and why (`linkedTo`: by the pick,
 the position it acts on, or the date), marking a row that needs a pick. A baht-only
@@ -238,21 +236,19 @@ portfolio-owned fields such as source and color.
 | Unknown becomes known after catalog refresh | `market.db` | Catalog-owned fields lock | Next read switches to catalog metadata without copying it into `app.db` |
 | Deleted holding | None | N/A | The holding row is deleted, so any stale app metadata disappears with it |
 
-### Chat & memory
+### Kept from earlier versions
+
+The app used to have its own AI chat, a memory of what it learned, and a Markets screen.
+Nothing reads or writes these tables any more; they hold the rows already stored, which
+stay the user's, count toward their storage limit and are in the backups.
 
 | Table | Holds | Key columns / notes |
 |---|---|---|
-| `chat_threads` | One row per conversation | `status` (`active`/`idle`/`archived`), `archived_at`, `deleted_at` (30-day trash), `extracted_through_id` (extraction watermark) |
-| `chat_messages` | Turns within a thread | `thread_id` (FK, cascade), `role`, `content`, `tool_call_id`, `feedback`, `model` (provider model id that served this response; NULL for user/tool rows), `cards` (JSON-encoded `propose_*` tool payloads — the durable proposal store; NULL when absent) |
-| `user_preferences` | Long-term memory | **Bitemporal** — see below |
-
-The `user_preferences` table is bitemporal: an update inserts a new row and
-end-dates the old one (`valid_until`), never mutating in place; the active set
-is `WHERE valid_until IS NULL`. Columns include `category` (enum:
-`profile`/`finance_context`/`response_style`/`fact`), `source`
-(`user_tool`/`advisor_tool`/`extracted`), `confidence`, and provenance
-(`source_session_id`, `source_turn_ids`). Full design:
-[memory.md](../explanation/memory.md).
+| `chat_threads` | One row per conversation | `status`, `archived_at`, `deleted_at` (in the trash; nothing purges it now) |
+| `chat_messages` | Turns within a thread | `thread_id` (FK, cascade), `role`, `content`, `model`, `attachments` and `cards` (JSON). Also indexed by the `chat_messages_fts` table |
+| `user_preferences` | What the chat remembered | `category`, `content`, `source`, `valid_until` (NULL = was active) |
+| `memory_links` | Links between two memories | `from_id`, `to_id`, `relation` |
+| `user_market_indicators` | The market indicators a user chose to see | `symbol`, `position` |
 
 ### Auth (better-auth)
 
@@ -280,7 +276,7 @@ row as it was, so undo restores it exactly. See [mcp.md](./mcp.md).
 | Table | Holds | Key columns / notes |
 |---|---|---|
 | `usage` | Per-user daily token usage | Composite PK (`user_id`, `date`); `input_tokens`, `output_tokens` |
-| `account_tier` | Per-user tier gating | `tier` (`public`/`trusted`); public is pinned to the public model chain in code |
+| `account_tier` | Per-user tier gating | `tier` (`public`/`trusted`); sets how large the user's daily allowance for reading screenshots is |
 
 ### Storage limits
 
@@ -289,7 +285,7 @@ row as it was, so undo restores it exactly. See [mcp.md](./mcp.md).
 | `user_storage` | What each account stores | `user_id`, `bytes`: the text in its rows plus a fixed amount per row for indexes and the rest |
 | `storage_guard` | The limits in force | One row: `max_user_bytes`, `closed` (set while the database or disk is too full), `version` of the triggers |
 
-Triggers on every table a user fills keep `user_storage` exact and refuse an insert, or an update that adds text, with `storage_full` or `database_full` ([lib/db/storage-limit.ts](../../lib/db/storage-limit.ts)). They are generated from one list of tables and put in place at startup, after migrations; a migration runs with them removed. A new app table must be added to that list or to the test's list of tables that don't count. Deleting, archiving and rebuilding `holdings` are never refused, and the undo record of a delete made by a connected app may go a tenth past the limit. Deleted chats count until they are deleted forever.
+Triggers on every table a user fills keep `user_storage` exact and refuse an insert, or an update that adds text, with `storage_full` or `database_full` ([lib/db/storage-limit.ts](../../lib/db/storage-limit.ts)). They are generated from one list of tables and put in place at startup, after migrations; a migration runs with them removed. A new app table must be added to that list or to the test's list of tables that don't count. Deleting, archiving and rebuilding `holdings` are never refused, and the undo record of a delete made by a connected app may go a tenth past the limit. Chats and memories saved by earlier versions still count.
 
 ## Ownership & multi-user
 
@@ -309,8 +305,6 @@ user ──< buckets ──< transactions  (the source of truth for positions)
 user ──< plans
 user ──< journal_entries
 user ──< model_portfolios
-user ──< chat_threads ──< chat_messages
-                       └─ user_preferences.source_session_id (provenance)
 user ──< usage
 user ──1 account_tier
 holdings.quote_source ──▶ market registry ──▶ fund_quotes / nav_history

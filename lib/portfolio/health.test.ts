@@ -405,7 +405,7 @@ describe("summarizeHealth", () => {
     expect(s.title).toBe("Your mix is 40.0pp off your Balanced target");
     expect(s.body).toContain("significant");
     expect(s.body).toContain("before trading");
-    expect(`${s.title} ${s.body} ${s.prompt}`).not.toMatch(/small rebalance/i);
+    expect(`${s.title} ${s.body}`).not.toMatch(/small rebalance/i);
   });
 
   it("never says small rebalance for a large gap spread too thin to name a sleeve", () => {

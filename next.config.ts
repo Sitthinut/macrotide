@@ -4,7 +4,7 @@ import type { NextConfig } from "next";
 const dev = process.env.NODE_ENV !== "production";
 
 // What a page may load and where it may send anything: this app only, besides
-// Cloudflare's sign-up check. If text ever steered the Advisor or slipped past
+// Cloudflare's sign-up check. If text ever slipped past
 // React's escaping, the browser would still not carry data out. Next writes its
 // page data as inline scripts, so `script-src` allows inline ones; a nonce would
 // make every page dynamic. Dev needs eval and the hot-reload socket.

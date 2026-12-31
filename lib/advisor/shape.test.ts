@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { estimateTokens } from "../ai/summarize";
 import {
   type CheaperOutput,
   cheaperModelText,
@@ -126,8 +125,8 @@ describe("portfolioModelText", () => {
   });
 
   it("is substantially smaller than the raw JSON the model used to see", () => {
-    const shaped = estimateTokens(portfolioModelText(PORTFOLIO));
-    const raw = estimateTokens(JSON.stringify({ ok: true, ...PORTFOLIO }));
+    const shaped = portfolioModelText(PORTFOLIO).length;
+    const raw = JSON.stringify({ ok: true, ...PORTFOLIO }).length;
     expect(shaped).toBeLessThan(raw * 0.6); // ≥40% smaller
   });
 

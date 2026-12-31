@@ -28,10 +28,22 @@ import {
 } from "@/lib/db/queries/models";
 import { getPlan } from "@/lib/db/queries/plan";
 import { tickerKey } from "@/lib/market/sources";
-import { describedLike } from "@/lib/portfolio/apply-target-proposal";
 import { isMixComplete, MIX_TOTAL_TOLERANCE, mixTotal } from "@/lib/portfolio/model-figures";
 import { holdingMarkKey, mixLabel } from "./changes";
 import { makeWriter, ok, resolvePortfolio, ToolInputError, type WriteContext } from "./write-tools";
+
+/** The description fields a template copied from another one carries over. */
+function describedLike(src: ModelPortfolio | null): ModelPortfolioUpdate {
+  if (!src) return {};
+  return {
+    tagline: src.tagline,
+    blurb: src.blurb,
+    horizon: src.horizon,
+    risk: src.risk,
+    pros: src.pros,
+    cons: src.cons,
+  };
+}
 
 type ToolResult = {
   content: { type: "text"; text: string }[];
@@ -259,7 +271,7 @@ export function registerTargetWriteTools(server: McpServer, w: WriteContext): vo
         if (!base && !mix) throw new ToolInputError("Give `mix`, or `basedOn` to copy a template.");
         const allocation = mix ? toMix(mix) : (base?.allocation ?? []);
         const row = createCustomModel({
-          ...describedLike(base?.id),
+          ...describedLike(base),
           ...(tagline !== undefined ? { tagline } : {}),
           name,
           allocation,

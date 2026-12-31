@@ -1,5 +1,4 @@
-// Who may run a paid model call, and that every one counts: the screenshot
-// import, chat titles, and the summaries and notes around a chat.
+// Who may run a paid model call, and that every one counts: the screenshot import.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DbContext } from "@/lib/db/context";
@@ -26,19 +25,16 @@ vi.mock("ai", async (original) => ({
     state.modelCalls += 1;
     state.timeouts.push(timeout);
     return {
-      text: "A short title",
+      text: '{"docType":"holdings","confidence":"high","asOf":"2024-01-05"}',
       usage: { inputTokens: 700, outputTokens: 300 },
       response: { modelId: "google/gemini-2.5-flash-lite" },
     };
   },
 }));
 
-import { POST as titleThread } from "@/app/api/chat/threads/[id]/title/route";
 import { POST as importImage } from "@/app/api/import/image/route";
-import { HELPER_TIMEOUT_MS, startAiWork } from "@/lib/ai/in-flight";
-import { compressContext } from "@/lib/ai/summarize";
+import { HELPER_TIMEOUT_MS } from "@/lib/ai/in-flight";
 import { runWithDbContext } from "@/lib/db/context";
-import { appendMessage, createThread, getThread } from "@/lib/db/queries/chat";
 import { getTodayUsage, recordUsage } from "@/lib/db/queries/usage";
 import { makeTestDbContext } from "@/tests/db-helpers";
 
@@ -116,6 +112,15 @@ describe("screenshot import", () => {
     expect(state.modelCalls).toBe(0);
   });
 
+  it("gives each model call a deadline and counts it against the user's day", async () => {
+    const ctx = user();
+    state.ctx = ctx;
+    await importImage(upload("203.0.113.5"));
+    // One call to tell what the picture is, one to read it.
+    expect(state.timeouts).toEqual([HELPER_TIMEOUT_MS, HELPER_TIMEOUT_MS]);
+    expect(runWithDbContext(ctx, () => getTodayUsage("alice").total)).toBe(2000);
+  });
+
   it("refuses an upload past the cap without trusting its declared size", async () => {
     state.ctx = user();
     const chunk = new Uint8Array(1024 * 1024);
@@ -140,62 +145,5 @@ describe("screenshot import", () => {
     );
     expect(res.status).toBe(400);
     expect(sent).toBeLessThan(10);
-  });
-});
-
-describe("the calls around a chat", () => {
-  const params = (id: string) => ({ params: Promise.resolve({ id }) });
-  function thread(ctx: DbContext): string {
-    return runWithDbContext(ctx, (): string => {
-      const t = createThread({ title: null });
-      appendMessage({ threadId: t.id, role: "user", content: "How are my fees?" });
-      appendMessage({ threadId: t.id, role: "assistant", content: "They are low." });
-      return t.id;
-    }) as string;
-  }
-
-  it("counts a title against the user's day", async () => {
-    const ctx = user();
-    state.ctx = ctx;
-    const id = thread(ctx);
-    await titleThread(new Request("http://localhost"), params(id));
-    expect(runWithDbContext(ctx, () => getThread(id)?.title)).toBe("A short title");
-    expect(state.timeouts).toEqual([HELPER_TIMEOUT_MS]);
-    expect(runWithDbContext(ctx, () => getTodayUsage("alice").total)).toBe(1000);
-  });
-
-  it("titles without a model once the day's limit is reached", async () => {
-    const ctx = user();
-    state.ctx = ctx;
-    const id = thread(ctx);
-    runWithDbContext(ctx, () => recordUsage("alice", 10_000_000, 0));
-    await titleThread(new Request("http://localhost"), params(id));
-    expect(state.modelCalls).toBe(0);
-    expect(runWithDbContext(ctx, () => getThread(id)?.title)).toBe("How are my fees");
-  });
-
-  it("titles without a model while the user has enough running", async () => {
-    const ctx = user();
-    state.ctx = ctx;
-    const places = [1, 2, 3].map(() => startAiWork("alice", "background"));
-    const id = thread(ctx);
-    await titleThread(new Request("http://localhost"), params(id));
-    expect(state.modelCalls).toBe(0);
-    for (const release of places) release?.();
-    const next = thread(ctx);
-    await titleThread(new Request("http://localhost"), params(next));
-    expect(state.modelCalls).toBe(1);
-  });
-
-  it("counts the summary of a long chat", async () => {
-    const ctx = user();
-    const long = Array.from({ length: 20 }, (_, i) => ({
-      role: i % 2 ? ("assistant" as const) : ("user" as const),
-      content: "x".repeat(8000),
-    }));
-    const out = await runWithDbContext(ctx, () => compressContext(long));
-    expect(out.compressed).toBe(true);
-    expect(state.timeouts).toEqual([HELPER_TIMEOUT_MS]);
-    expect(runWithDbContext(ctx, () => getTodayUsage("alice").total)).toBe(1000);
   });
 });

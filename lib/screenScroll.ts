@@ -31,7 +31,7 @@
 
 // Direct-child (`>`): matches exactly the PAGE scroller's generated viewport
 // (OverlayScrollbars puts it as a direct child of the init target), never a
-// nested instance like ChatScreen's message list. Only one host exists at a
+// nested instance like a side panel's scroller. Only one host exists at a
 // time, so first-match is unambiguous. Mirrors useScrollHide.
 const VIEWPORT_SELECTOR =
   ".ra-main > [data-overlayscrollbars-viewport], .app-scroll > [data-overlayscrollbars-viewport]";

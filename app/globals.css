@@ -173,7 +173,7 @@ strong {
 
 /* ===== App shell =====
    --demo-banner-h is read by every full-viewport container (.app-frame,
-   .ra-shell, .ra-main, the rails, and the chat screen) so they subtract the
+   .ra-shell, .ra-main, and the rails) so they subtract the
    sticky DemoBanner's height and the page doesn't gain a phantom scroll
    when demo mode is active. The DemoBanner component measures itself at
    runtime and writes the actual rendered px to this variable on body. */
@@ -358,44 +358,6 @@ body[data-topbar-hidden="true"] .portfolio-switch {
   background: transparent;
   color: var(--ink);
 }
-/* Labeled sibling of .icon-btn: same height / corner / fill / border / hover,
-   but inline-sized to fit a short label (+ optional leading icon). Lets a
-   "New chat" control sit in a header next to icon-only .icon-btn buttons (the
-   hamburger, the kebab) and read as one consistent set. */
-.chip-btn {
-  height: 28px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--paper);
-  color: var(--ink-soft);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 10px;
-  font-family: var(--font-sans);
-  font-size: 12.5px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition:
-    background 0.12s,
-    border-color 0.12s,
-    color 0.12s;
-}
-.chip-btn:hover {
-  background: var(--card-soft);
-  color: var(--ink);
-}
-.chip-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.chip-btn:disabled,
-.chip-btn[disabled] {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
 /* Footer icon actions (e.g. the destructive trash) size up to match the 40px
    footer button row so the row reads as one consistent height. */
 .modal-footer .icon-btn {
@@ -440,8 +402,8 @@ body[data-topbar-hidden="true"] .portfolio-switch {
   bottom: calc(18px + env(safe-area-inset-bottom, 0px));
   left: 50%;
   transform: translateX(-50%);
-  /* Near-opaque: a hint of glass without scrolling content (e.g. the Markets
-     news list) reading through the bar. */
+  /* Near-opaque: a hint of glass without scrolling content (e.g. a holdings
+     list) reading through the bar. */
   background: rgba(255, 255, 255, 0.94);
   border-radius: 999px;
   padding: 6px;
@@ -564,7 +526,7 @@ body[data-topbar-hidden="true"] .portfolio-switch {
 
 /* Tab labels stay visible at all sizes — fixed-width per iOS HIG */
 
-/* Segmented sub-tabs (used inside Markets, Journal) */
+/* Segmented sub-tabs (used inside Journal) */
 .sub-tabs {
   display: flex;
   gap: 4px;
@@ -611,142 +573,6 @@ body[data-topbar-hidden="true"] .portfolio-switch {
   color: var(--ink-soft);
 }
 
-/* Per-turn action toolbar at the foot of a finished Advisor reply — Copy ·
-   Regenerate · Save, muted glyph buttons that brighten on hover (Claude/ChatGPT
-   style). On touch (no hover) they stay quietly visible. */
-.msg-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin-top: 10px;
-}
-.msg-action {
-  background: transparent;
-  border: 0;
-  color: var(--muted);
-  opacity: 0.5;
-  cursor: pointer;
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  padding: 4px;
-  transition:
-    opacity 0.15s ease,
-    color 0.15s ease;
-}
-.msg-action:hover {
-  opacity: 1;
-  color: var(--ink);
-}
-.msg-action:disabled {
-  cursor: default;
-  opacity: 0.3;
-}
-/* SaveNoteButton shares the toolbar row — drop its standalone top margin and
-   match the action padding so the glyphs align. */
-.msg-actions .msg-save {
-  margin-top: 0;
-  padding: 4px;
-}
-/* Quiet per-message "save to notes" — a muted bookmark glyph that brightens on
-   hover (no background box, no label). Lives at the foot
-   of the Advisor bubble; small top margin separates it from the reply text. No
-   left padding so the glyph aligns with the text paragraph. */
-.msg-save {
-  margin-top: 10px;
-  background: transparent;
-  border: 0;
-  color: var(--muted);
-  opacity: 0.5;
-  cursor: pointer;
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 4px 3px 0;
-  transition:
-    opacity 0.15s ease,
-    color 0.15s ease;
-}
-.msg-save:hover {
-  opacity: 1;
-  color: var(--ink);
-}
-.msg-save[data-active="true"] {
-  opacity: 1;
-  color: var(--accent);
-}
-.msg-save:disabled {
-  cursor: default;
-}
-
-/* Memory-write notice under an Advisor reply — a quiet grey status line
-   (no chip/border/icon) that expands on click to reveal
-   what changed + a "View in Memory" link. See ChatScreen MemoryEventLine. */
-.memory-event {
-  font-size: 11.5px;
-  color: var(--muted);
-  /* Interleaved between prose parts under one header — a little vertical room
-     so the chip reads as a distinct step, not glued to the surrounding text. */
-  margin: 8px 0;
-}
-/* Stacked reply parts under one header: separate consecutive prose blocks so an
-   interleaved (or multi-segment) turn reads as distinct steps, not one glued
-   wall of text. The chip carries its own margin (above). */
-.msg.ai > .md + .md {
-  margin-top: 0.6em;
-}
-.memory-event .me-line {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  background: transparent;
-  border: 0;
-  padding: 2px 0;
-  color: var(--muted);
-  /* Match the chat text typeface/size — a <button> otherwise renders in the UA
-     default font, which read as a different face from the reply above it. */
-  font-family: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-.memory-event .me-line:hover {
-  color: var(--ink-soft);
-}
-.memory-event .me-caret {
-  opacity: 0.7;
-  transition: transform 0.15s ease;
-}
-.memory-event[data-open] .me-caret {
-  transform: rotate(90deg);
-}
-.memory-event .me-detail {
-  margin: 2px 0 2px 2px;
-  padding-left: 8px;
-  border-left: 2px solid var(--line-soft);
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.memory-event .me-content {
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--ink-soft);
-}
-.memory-event .me-manage {
-  align-self: flex-start;
-  background: transparent;
-  border: 0;
-  padding: 0;
-  color: var(--accent);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.memory-event .me-manage:hover {
-  text-decoration: underline;
-}
-
 /* Dialog open/close animations, shared by the Modal primitive below. */
 @keyframes fadeIn {
   from {
@@ -773,14 +599,6 @@ body[data-topbar-hidden="true"] .portfolio-switch {
   to {
     transform: translateY(0);
   }
-}
-
-/* Section-heading utility (reused inside dialogs for sub-section labels). */
-.sheet-title {
-  font-size: 18px;
-  font-weight: 500;
-  letter-spacing: -0.02em;
-  margin-bottom: 4px;
 }
 
 /* Every <select> draws the same arrow, whatever class styles the field. The two-part
@@ -2413,230 +2231,6 @@ button.score-row {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-
-/* Chat */
-/* Mobile fullscreen chat shell. The wide-screen panel override below
-   (.ra-chat-body .screen) wins on specificity and switches height to 100%
-   so the screen fills its panel container instead of viewport-relative. */
-.chat-shell {
-  display: flex;
-  flex-direction: column;
-  height: calc(100dvh - 96px - var(--demo-banner-h, 0px));
-}
-.chat-stream {
-  padding: 8px 16px 100px;
-}
-/* The message column+gap lives on a stable inner wrapper, not the host: the
-   desktop overlay scrollbar (useOverlayScrollbar) re-parents the host's single
-   child into a generated viewport, which would strip a flex-gap set on the host.
-   Carrying it here survives the restructure and matches native (mobile, no OS).
-   Mirrors `.ra-panel-body-content`. The host keeps its padding (OS preserves it). */
-.chat-stream-content {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  /* Fill the stream height so the empty-state greeting can center vertically;
-     for a normal conversation the messages just stack from the top as before. */
-  min-height: 100%;
-}
-/* Empty-state welcome — a centered, bubble-less greeting (ChatGPT/Claude style)
-   shown only before the first user message, then replaced by the conversation. */
-.chat-intro {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  gap: 14px;
-  padding: 24px 18px;
-}
-/* The shared BrandMark (a rounded square) clipped to a circle for the welcome —
-   one shared element, so it tracks any future logo/theme change automatically. */
-.chat-intro-mark {
-  clip-path: circle(50%);
-}
-.chat-intro-text {
-  margin: 0;
-  max-width: 34ch;
-  font-size: 15.5px;
-  line-height: 1.55;
-  color: var(--ink-soft);
-}
-.msg {
-  max-width: 86%;
-}
-.msg.user {
-  align-self: flex-end;
-  background: var(--ink);
-  color: var(--bg);
-  border-radius: 16px 16px 4px 16px;
-  padding: 10px 14px;
-  font-size: 13.5px;
-}
-/* Advisor replies are borderless prose — only the user's
-   own messages get a chat bubble. The meta line + accent dot mark the turn. */
-.msg.ai {
-  align-self: flex-start;
-  max-width: 100%;
-  background: transparent;
-  border: 0;
-  padding: 2px 2px 2px 0;
-  font-size: 13.5px;
-  line-height: 1.5;
-}
-.msg.ai .meta {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-  margin-bottom: 5px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.msg.ai .meta::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  display: inline-block;
-}
-/* Rendered Markdown inside an Advisor bubble (see MarkdownMessage.tsx). Scoped
-   to `.md` so it only affects assistant replies, never user bubbles. Tuned to
-   sit flush in the chat bubble: no leading/trailing margin, inherits the
-   bubble's 13.5px / 1.5 type. Tables reuse the .chat-import-table look. */
-.md > :first-child {
-  margin-top: 0;
-}
-.md > :last-child {
-  margin-bottom: 0;
-}
-.md p {
-  margin: 0 0 8px;
-}
-.md ul,
-.md ol {
-  margin: 0 0 8px;
-  padding-left: 20px;
-}
-.md li {
-  margin: 2px 0;
-}
-.md li > ul,
-.md li > ol {
-  margin: 2px 0;
-}
-.md h1,
-.md h2,
-.md h3,
-.md h4,
-.md h5,
-.md h6 {
-  margin: 12px 0 6px;
-  font-weight: 650;
-  line-height: 1.3;
-}
-.md h1 {
-  font-size: 16px;
-}
-.md h2 {
-  font-size: 15px;
-}
-.md h3 {
-  font-size: 14px;
-}
-.md h4,
-.md h5,
-.md h6 {
-  font-size: 13.5px;
-}
-.md strong {
-  font-weight: 650;
-}
-.md em {
-  font-style: italic;
-}
-.md a {
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.md code {
-  font-family: var(--font-mono);
-  font-size: 0.88em;
-  background: var(--card-soft);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r-sm);
-  padding: 1px 4px;
-}
-.md pre {
-  margin: 0 0 8px;
-  padding: 9px 11px;
-  background: var(--card-soft);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r-md);
-  overflow-x: auto;
-}
-.md pre code {
-  background: none;
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  font-size: 12px;
-  line-height: 1.5;
-}
-.md blockquote {
-  margin: 0 0 8px;
-  padding: 1px 0 1px 10px;
-  border-left: 3px solid var(--line);
-  color: var(--ink-soft);
-}
-.md hr {
-  border: 0;
-  border-top: 1px solid var(--line);
-  margin: 12px 0;
-}
-.md img {
-  max-width: 100%;
-  border-radius: var(--r-sm);
-}
-.md table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-  margin: 4px 0 8px;
-  display: block;
-  overflow-x: auto;
-}
-.md th {
-  text-align: left;
-  font-weight: 500;
-  color: var(--muted);
-  font-size: 10.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 3px 8px;
-  border-bottom: 1px solid var(--line);
-  white-space: nowrap;
-}
-.md td {
-  padding: 4px 8px;
-  border-bottom: 1px solid var(--line);
-  color: var(--ink);
-}
-
-.suggested-chips {
-  display: flex;
-  gap: 6px;
-  padding: 0 16px 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.suggested-chips::-webkit-scrollbar {
-  display: none;
-}
 .chip {
   flex-shrink: 0;
   font-family: var(--font-sans);
@@ -2678,342 +2272,6 @@ button.chip {
 .filter-chips .chip[data-static]:hover {
   background: var(--chip-bg);
 }
-.composer {
-  position: relative;
-  margin: 6px 16px 12px;
-  background: var(--paper);
-  border-radius: var(--r-2xl);
-  border: 1px solid var(--line);
-  /* Symmetric inset so the attach button on the left lines up with the send
-     button on the right. When no attach button is rendered (vision disabled),
-     the text input gets its own left inset below so it isn't flush. */
-  padding: 5px;
-  display: flex;
-  /* Bottom-aligned so the attach/send buttons stay pinned to the bottom as the
-     textarea grows taller. */
-  align-items: flex-end;
-  gap: 6px;
-  z-index: 20;
-  flex-shrink: 0;
-}
-.composer:not(:has(.attach-btn)) textarea {
-  padding-left: 9px;
-}
-.composer textarea {
-  flex: 1;
-  border: 0;
-  outline: 0;
-  font-family: var(--font-sans);
-  font-size: 13.5px;
-  line-height: 1.45;
-  /* Vertical padding tuned so a single empty line is the same height as the
-     32px send button — bottom-aligned, that makes the space above and below the
-     button symmetric. */
-  padding: 6px 0;
-  background: transparent;
-  color: var(--ink);
-  /* Auto-grows via JS (height set to scrollHeight); grows to ~10 lines of text
-     (line-height 1.45 × 13.5px × 10 + 12px padding) then scrolls. */
-  resize: none;
-  max-height: 208px;
-  overflow-y: auto;
-}
-/* Fine pointer (desktop): a thin overlay-style scrollbar matching the app's
-   custom scroll. Touch keeps the native auto-hiding bar (no class → no rule).
-   A textarea can't host OverlayScrollbars, so this is the closest faithful
-   match (a 6px lane rather than a true zero-area overlay). */
-.composer textarea.composer-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: var(--line) transparent;
-}
-.composer textarea.composer-scroll::-webkit-scrollbar {
-  width: 6px;
-}
-.composer textarea.composer-scroll::-webkit-scrollbar-thumb {
-  background: var(--line);
-  border-radius: 3px;
-}
-.composer textarea.composer-scroll::-webkit-scrollbar-thumb:hover {
-  background: var(--muted);
-}
-.composer textarea.composer-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-.composer button {
-  width: 32px;
-  height: 32px;
-  /* Full circle to match the pill-rounded composer (was a 10px rounded square,
-     which read as boxy against the round container ends). */
-  border-radius: var(--r-full);
-  border: 0;
-  background: var(--ink);
-  color: var(--bg);
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-}
-.composer button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-/* Attach (paperclip) button — ghost style, distinct from the dark send button. */
-.composer .attach-btn {
-  background: transparent;
-  color: var(--muted);
-}
-.composer .attach-btn:hover:not(:disabled) {
-  color: var(--ink);
-}
-
-/* Pending image attachments shown above the composer. */
-.composer-attachments {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin: 0 16px 6px;
-}
-.composer-attachments .thumb {
-  position: relative;
-  width: 46px;
-  height: 46px;
-  border-radius: 8px;
-  overflow: visible;
-  border: 1px solid var(--line);
-  flex-shrink: 0;
-}
-.composer-attachments .thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  border-radius: 8px;
-  display: block;
-}
-.composer-attachments .thumb button {
-  position: absolute;
-  top: -7px;
-  right: -7px;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--r-full);
-  border: 1px solid var(--line);
-  background: var(--paper);
-  color: var(--ink);
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  padding: 0;
-}
-.composer-attachments .note {
-  flex-basis: 100%;
-  font-size: 11px;
-  color: var(--muted);
-  line-height: 1.4;
-}
-
-/* Thumbnails of images attached to a sent message. */
-.chat-attachments {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 6px;
-}
-.chat-attachments .thumb {
-  width: 72px;
-  height: 72px;
-  border-radius: 8px;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  padding: 0;
-  cursor: zoom-in;
-  background: var(--card-soft);
-}
-.chat-attachments .thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-/* Compact holdings table inside the in-chat import card. */
-.chat-import-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-  margin: 4px 0 2px;
-}
-.chat-import-table th {
-  text-align: left;
-  font-weight: 500;
-  color: var(--muted);
-  font-size: 10.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 2px 6px;
-  border-bottom: 1px solid var(--line);
-}
-.chat-import-table td {
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--line);
-  color: var(--ink);
-}
-.chat-import-table .t {
-  font-family: var(--font-mono);
-}
-.chat-import-table .flag {
-  margin-left: 6px;
-  font-size: 9.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: var(--warn, #b45309);
-}
-.chat-import-table .flag.est {
-  color: var(--muted);
-}
-/* Narrow bubble → stack each row as a labelled card (label from each cell's
-   data-label). Threshold sized for the widest table (6-col transactions:
-   Date · Symbol · Type · Units · Price · Total). */
-@container (max-width: 460px) {
-  .chat-import-table thead {
-    display: none;
-  }
-  .chat-import-table,
-  .chat-import-table tbody,
-  .chat-import-table tr,
-  .chat-import-table td {
-    display: block;
-    width: 100%;
-  }
-  .chat-import-table tr {
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    padding: 3px 8px;
-    margin: 6px 0;
-  }
-  .chat-import-table td {
-    border: 0;
-    padding: 2px 0;
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    text-align: right;
-  }
-  .chat-import-table td::before {
-    content: attr(data-label);
-    color: var(--muted);
-    font-size: 10.5px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    text-align: left;
-    flex: 0 0 auto;
-  }
-}
-
-/* Full-image lightbox overlay. */
-.chat-lightbox {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  border: 0;
-  background: rgba(0, 0, 0, 0.78);
-  cursor: zoom-out;
-}
-.chat-lightbox img {
-  /* Size against the viewport (minus the 24px overlay padding on each side), not
-     100% of the grid cell — a grid item's automatic min-size lets `max-height:
-     100%` be ignored, so the image overflows at its intrinsic size. Viewport
-     units are always definite, so the image fits within the overlay. */
-  max-width: calc(100vw - 48px);
-  max-height: calc(100vh - 48px);
-  width: auto;
-  height: auto;
-  min-width: 0;
-  min-height: 0;
-  border-radius: 10px;
-  object-fit: contain;
-}
-
-.typing {
-  display: inline-flex;
-  gap: 3px;
-  align-items: center;
-}
-.typing span {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--muted-2);
-  animation: typing 1.2s infinite;
-}
-.typing span:nth-child(2) {
-  animation-delay: 0.15s;
-}
-.typing span:nth-child(3) {
-  animation-delay: 0.3s;
-}
-@keyframes typing {
-  0%,
-  60%,
-  100% {
-    transform: translateY(0);
-    opacity: 0.5;
-  }
-  30% {
-    transform: translateY(-3px);
-    opacity: 1;
-  }
-}
-
-/* Markets news */
-.news-card {
-  padding: 12px 6px;
-  border-bottom: 1px solid var(--line-soft);
-  cursor: pointer;
-}
-.news-card:last-child {
-  border-bottom: 0;
-}
-.news-card .head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 8px;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  color: var(--muted);
-  letter-spacing: 0.04em;
-  margin-bottom: 5px;
-}
-.news-card .title {
-  font-size: 14px;
-  font-weight: 500;
-  margin-bottom: 4px;
-  line-height: 1.3;
-  letter-spacing: -0.01em;
-}
-.news-card .summary {
-  font-size: 12.5px;
-  color: var(--ink-soft);
-  line-height: 1.45;
-}
-.news-card .impact {
-  margin-top: 8px;
-  padding: 7px 10px;
-  background: var(--accent-soft);
-  border-radius: var(--r-md);
-  font-size: 11.5px;
-  color: var(--accent-ink);
-  display: flex;
-  gap: 6px;
-  line-height: 1.4;
-}
-.news-card .impact strong {
-  font-weight: 500;
-}
-
 .bullet-list {
   padding: 0;
   margin: 0;
@@ -3323,58 +2581,6 @@ button.chip {
   padding-top: 5px;
   font-weight: 500;
 }
-
-/* Plan edit proposal card (in chat) */
-.plan-proposal {
-  background: color-mix(in oklab, var(--accent) 8%, var(--paper));
-  border: 1px solid var(--accent);
-  border-radius: 14px;
-  padding: 12px 14px;
-  margin: 6px 0;
-  /* So the in-chat import table can respond to the BUBBLE width (not the
-     viewport) — table when wide, stacked cards when narrow. Future-proof for a
-     resizable sidebar that changes the bubble width without a viewport change. */
-  container-type: inline-size;
-}
-.plan-proposal .label {
-  font-size: 10px;
-  font-family: var(--font-mono);
-  color: var(--accent-ink);
-  letter-spacing: 0.04em;
-  margin-bottom: 8px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.plan-proposal .diff {
-  background: var(--paper);
-  border: 1px solid var(--line-soft);
-  border-radius: 10px;
-  padding: 8px 10px;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  line-height: 1.5;
-  margin: 6px 0;
-  white-space: pre-wrap;
-}
-.plan-proposal .diff .add {
-  background: color-mix(in oklab, var(--gain) 14%, transparent);
-  color: var(--gain);
-  padding: 1px 3px;
-  border-radius: 3px;
-}
-.plan-proposal .diff .rm {
-  background: color-mix(in oklab, var(--loss) 14%, transparent);
-  color: var(--loss);
-  padding: 1px 3px;
-  text-decoration: line-through;
-  border-radius: 3px;
-}
-.plan-proposal .actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-}
 /* ============================================================================
  * Responsive shell styles.
  *
@@ -3657,8 +2863,8 @@ button.chip {
   margin: 4px 0;
 }
 
-/* Mobile account menu — drops from each screen's top-right control (settings
-   gear / chat kebab), mirrors the desktop rail dropdown's contents. Backdrop
+/* Mobile account menu — drops from each screen's top-right control (the
+   kebab), mirrors the desktop rail dropdown's contents. Backdrop
    dismisses on tap. */
 .mobile-menu-backdrop {
   position: fixed;
@@ -3710,7 +2916,7 @@ button.chip {
   background: var(--bg);
   /* OverlayScrollbars owns the scroll + scrollbar here (see App.tsx). It hides
      the native scrollbar and floats a thin overlay thumb that carves NO layout
-     space, so the sticky tab bars stay flush to the docked chat panel in every
+     space, so the sticky tab bars stay flush to the docked side panel in every
      OS scrollbar regime (classic or overlay). No `scrollbar-gutter` needed —
      there is no native scrollbar lane to reserve. Note: OverlayScrollbars moves
      the actual scrolling to a generated `[data-overlayscrollbars-viewport]`
@@ -3779,14 +2985,6 @@ button.chip {
 .screen-host {
   display: block;
   width: 100%;
-}
-/* The persistent Advisor chat host (App.tsx) and its mobile mount-point are
-   layout-transparent (display:contents), so the chat shell lays out exactly as a
-   direct child of its mount-point's parent — the mobile .screen-host or the wide
-   .ra-chat-body — in either shell, after the host is re-parented (#225). */
-.chat-host,
-.chat-mount {
-  display: contents;
 }
 .ra-shell.desktop .ra-main-inner {
   max-width: 880px;
@@ -3960,12 +3158,6 @@ button.chip {
   align-items: center;
   gap: 8px;
 }
-.ra-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 4px;
-  background: var(--accent);
-}
 .ra-panel-body {
   flex: 1;
   overflow-y: auto;
@@ -3985,36 +3177,6 @@ button.chip {
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-/* Chat panel: let ChatScreen take over the body completely */
-.ra-chat-body {
-  padding: 0;
-  gap: 0;
-}
-.ra-chat-body .topbar {
-  display: none;
-} /* hide ChatScreen's own topbar */
-.ra-chat-body .screen {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-.ra-chat-body .chat-stream {
-  padding-bottom: 8px;
-  flex: 1;
-}
-.ra-chat-body .composer {
-  margin: 6px 12px 14px;
-}
-
-/* In-panel thread list (Option B view swap). Fills the panel body below the
-   panel header and scrolls independently. Mirrors the drawer's list spacing. */
-.ra-thread-panel {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 8px 0;
 }
 
 /* Portfolios panel */
@@ -4195,42 +3357,6 @@ button.chip {
     display: none;
   }
 }
-
-/* ========= Manage indicators sheet ========= */
-.mi-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid transparent;
-  border-radius: 12px;
-  background: transparent;
-  touch-action: none;
-  transition:
-    background 0.12s,
-    border-color 0.12s,
-    box-shadow 0.12s;
-}
-/* Grey wash on hover so the pointed-at row (and its remove button) stands out. */
-.mi-row:hover {
-  background: var(--card-soft);
-}
-/* Lifted while being dragged — fills white + shadow so it pops off the list. */
-.mi-row--dragging {
-  position: relative;
-  z-index: 2;
-  background: var(--paper);
-  border-color: var(--line-soft);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.14);
-}
-.mi-drag-handle {
-  cursor: grab;
-  color: var(--muted);
-  flex-shrink: 0;
-}
-.mi-drag-handle:active {
-  cursor: grabbing;
-}
 .icon-btn:disabled {
   opacity: 0.35;
   cursor: default;
@@ -4238,27 +3364,6 @@ button.chip {
 .icon-btn:disabled:hover {
   background: var(--paper);
   color: var(--ink-soft);
-}
-.mi-add-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--paper);
-  color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background 0.12s,
-    border-color 0.12s;
-}
-.mi-add-chip:hover {
-  background: var(--accent-soft);
-  border-color: var(--accent);
 }
 
 /* Combobox — the shared custom autocomplete dropdown (symbol, source, …). The
@@ -4432,8 +3537,8 @@ button.chip {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-/* The notice under a row whose code more than one fund has used (Record sheet,
-   Advisor holding card), holding a compact .rec-segment choice under its text. */
+/* The notice under a row whose code more than one fund has used (Record sheet),
+   holding a compact .rec-segment choice under its text. */
 .fund-choice {
   margin-top: 10px;
 }
@@ -5081,7 +4186,7 @@ button.chip {
   display: grid;
   gap: 6px;
   /* Each cell stacks a small caption over its control (so a field stays legible
-     when it's pre-filled — from a paste, an import, or the Advisor); align the
+     when it's pre-filled — from a paste or an import); align the
      captions in a row at the top. */
   align-items: start;
   /* Type + Date stay fixed (their controls have an intrinsic width); the rest

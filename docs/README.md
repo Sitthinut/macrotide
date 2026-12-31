@@ -1,7 +1,7 @@
 # Macrotide documentation
 
-> An open-source AI investment companion for Thai index investors. This folder
-> is the map of everything written down about the project — for the people who
+> The investing backend for agents: one source of truth for your portfolio, plan
+> and market data. This folder is the map of everything written down about the project — for the people who
 > use it, the people who build it, and the AI agents that help maintain it.
 
 New here? Start with the **[Getting started tutorial](./tutorials/getting-started.md)**.
@@ -21,8 +21,8 @@ each answering a different question. Pick by what you're trying to do:
 | **Understand how & why it works** (architecture, design decisions) | [explanation/](./explanation) | Understanding |
 
 Feature deep dives and the prior-art research behind them live under
-**[explanation/](./explanation)** — the per-feature design in
-[explanation/memory.md](./explanation/memory.md) and the survey it's based on in
+**[explanation/](./explanation)** — for example the reasoning behind the health checks in
+[explanation/portfolio-health.md](./explanation/portfolio-health.md) and the surveys in
 [explanation/research/](./explanation/research).
 
 > **For AI agents — progressive loading.** This file is the L0/L1 map: read it
@@ -57,7 +57,7 @@ and the [project board](https://github.com/users/Sitthinut/projects/2)
 Staleness is the #1 documentation failure mode. The conventions that fight it:
 
 - **Single source of truth.** Each fact lives in exactly one place; everything
-  else links to it. The env-var table lives in [AGENTS.md](../AGENTS.md); deploy
+  else links to it. The env-var table lives in [configuration.md](./reference/configuration.md); deploy
   steps in [deploy.md](./how-to/deploy.md); feature status in the
   [README features list](../README.md#features) (built) + the
   [project board](https://github.com/users/Sitthinut/projects/2) (planned).

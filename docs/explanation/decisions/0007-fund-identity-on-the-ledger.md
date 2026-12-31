@@ -268,3 +268,9 @@ for the operator rather than silently following the pick or silently dropping it
 - **Removing the old anchor columns is a later, separate step.** Dropping stored data
   can't be undone by reverting code, so it waits until the new fold has run cleanly
   and is approved on its own.
+
+---
+
+> **Note (2026-12-31).** The Advisor and its holding card, named above, were removed with the
+> in-app chat. The decision is unchanged: a fund is picked in the Record sheet, in History's
+> editor, or by a connected agent.

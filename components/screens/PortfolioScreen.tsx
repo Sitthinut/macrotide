@@ -64,8 +64,6 @@ import { cashAccountKey } from "@/lib/portfolio/earmarks";
 import {
   feeCheckInlineIntro,
   feeChecksButtonLabel,
-  feeSwitchPrompt,
-  orderFeeChecks,
   presentFeeChecks,
 } from "@/lib/portfolio/fee-creep-presentation";
 import { holdingReviewNote } from "@/lib/portfolio/fund-closure";
@@ -753,7 +751,6 @@ function TermTip({ label, def }: { label: string; def: string }) {
 export interface PortfolioScreenProps {
   onOpenSettings: () => void;
   onOpenModels: () => void;
-  onOpenChat: () => void;
   onOpenImport: () => void;
   /** Open the Add modal straight into the Cash family (#149 split button). */
   onOpenCash?: () => void;
@@ -1094,18 +1091,6 @@ function PortfolioScreenInner({
       savingsPp: finding.savingsPp,
       topic: `Fee check — ${finding.heldTicker}`,
     });
-  };
-
-  // Section-level "Ask advisor" — one fee-focused Advisor prompt for the whole
-  // section, scoped to the most material finding (biggest annual saving) and its
-  // cheapest comparable alternative, via the shared ai-prompt CustomEvent. No-op
-  // when there is no finding with an alternative to switch into.
-  const askAdvisorAboutFees = () => {
-    const top = orderFeeChecks(feeCreepFindings)[0];
-    if (!top) return;
-    const prompt = feeSwitchPrompt(top);
-    if (!prompt) return;
-    window.dispatchEvent(new CustomEvent("ai-prompt", { detail: prompt }));
   };
 
   // Restore a single hidden item from the Hidden-checks list — the single
@@ -1852,27 +1837,10 @@ function PortfolioScreenInner({
                 fontSize: 12.5,
                 color: "var(--ink-soft)",
                 lineHeight: 1.5,
-                marginBottom: 10,
               }}
             >
               {headline.body}
             </div>
-            <button
-              className="btn sm primary"
-              onClick={() => {
-                window.dispatchEvent(
-                  new CustomEvent("ai-prompt", {
-                    detail: {
-                      display: headline.prompt,
-                      send: headline.prompt,
-                      context: { screen: "portfolio", intent: "score_review" },
-                    },
-                  }),
-                );
-              }}
-            >
-              <Icon name="chat" size={12} /> Discuss
-            </button>
           </div>
 
           {/* Level 1 — the four named checks (value · status · reason). */}
@@ -2080,7 +2048,7 @@ function PortfolioScreenInner({
             >
               ● SUGGESTED REBALANCE
             </div>
-            <div style={{ marginBottom: 10 }}>
+            <div>
               {trim && (
                 <div className="row between" style={{ padding: "3px 0", fontSize: 12.5 }}>
                   <span style={{ color: "var(--accent-ink)" }}>
@@ -2102,32 +2070,6 @@ function PortfolioScreenInner({
                 </div>
               )}
             </div>
-            <div style={{ display: "flex", gap: 6 }}>
-              <button
-                className="btn sm primary"
-                onClick={() => {
-                  const prompt = `My portfolio has drifted ${gapPp.toFixed(1)}pp from my ${targetModel.name} target. Give me a step-by-step rebalance plan with specific amounts.`;
-                  window.dispatchEvent(
-                    new CustomEvent("ai-prompt", {
-                      // Carry the gap + target the screen already computed so the
-                      // Advisor can plan without re-deriving them via read_portfolio.
-                      detail: {
-                        display: prompt,
-                        send: prompt,
-                        context: {
-                          screen: "portfolio",
-                          intent: "rebalance",
-                          subject: targetModel.name,
-                          signals: { trackingGapPp: Number(gapPp.toFixed(1)) },
-                        },
-                      },
-                    }),
-                  );
-                }}
-              >
-                Plan the rebalance <Icon name="arrowRight" size={12} />
-              </button>
-            </div>
           </div>
         </div>
       )}
@@ -2141,8 +2083,8 @@ function PortfolioScreenInner({
               alternative(s), and the saving — exactly as it read before the
               action-item redesign. The honest Archive / "Not for me" controls and
               the Hidden-checks restore list live on the "See details" page, so the
-              tab stays calm. Exactly one section-level "Ask advisor" + one "See
-              details" beneath; no per-card actions. */}
+              tab stays calm: one section-level "See details" beneath, no per-card
+              actions. */}
           <div
             className="card"
             style={{
@@ -2256,13 +2198,12 @@ function PortfolioScreenInner({
                 </div>
               ))}
             </div>
-            {/* One section-level "See details" (primary) + one "Ask advisor"
-                (secondary) for the whole section. When the section is capped the
-                primary button carries the true total ("See all N") — the count
+            {/* One section-level "See details" for the whole section. When the
+                section is capped the button carries the true total ("See all N") — the count
                 lives on the one action that reveals the rest, so there's no
                 separate cap-note line. Copy comes from the same pure helper the
                 tests cover, so inline + page agree. Intrinsic width (no lone
-                flex:1) so neither button stretches full-width on a wide pane. */}
+                flex:1) so the button doesn't stretch full-width on a wide pane. */}
             <div style={{ marginTop: 12, display: "flex", gap: 6, flexWrap: "wrap" }}>
               <button
                 type="button"
@@ -2271,15 +2212,6 @@ function PortfolioScreenInner({
                 aria-label="See fee-check details"
               >
                 {feeChecksButtonLabel(feeCreepFindings.length, inlineFeeView.top.length)}
-              </button>
-              <button
-                type="button"
-                className="btn sm ghost"
-                style={{ gap: 4 }}
-                onClick={askAdvisorAboutFees}
-                aria-label="Ask Advisor about these fees"
-              >
-                <Icon name="chat" size={12} /> Ask advisor
               </button>
             </div>
             <div

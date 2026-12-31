@@ -36,12 +36,14 @@ export default function PrivacyPage() {
           and no marketing email.
         </li>
         <li>
-          <strong>Your content:</strong> the portfolio, holdings, allocation plans, journal entries,
-          and chat threads you create. This is scoped to your account.
+          <strong>Your content:</strong> the portfolios, transactions, plans, templates and journal
+          entries that you, or an app you connect, create. This is scoped to your account. Macrotide
+          once had its own AI chat: conversations and memories saved with it are still stored, but
+          the app no longer reads or adds to them.
         </li>
         <li>
-          <strong>Usage:</strong> limited counters such as per-day AI token usage, used to enforce
-          quotas.
+          <strong>Usage:</strong> limited counters such as how much AI you used in a day to read
+          screenshots, used to enforce quotas.
         </li>
         <li>
           <strong>Security logs:</strong> for each visit, the time, page address (without search
@@ -65,14 +67,14 @@ export default function PrivacyPage() {
       </p>
       <ul>
         <li>
-          <strong>AI chat — OpenRouter and the LLM providers it routes to:</strong> the messages you
-          send in chat are forwarded to OpenRouter and on to the third-party language model
-          providers it routes to, so they can generate a response.
+          <strong>Reading a screenshot — a vision model via OpenRouter:</strong> if you import from
+          a screenshot, that image is sent to a third-party vision model through OpenRouter to read
+          the text from it. Macrotide doesn&apos;t keep the image.
         </li>
         <li>
-          <strong>Statement OCR — a vision model via OpenRouter:</strong> if you upload a statement
-          image for transcription, that image is sent to a third-party vision model through
-          OpenRouter to read the text from it.
+          <strong>Apps you connect:</strong> an AI agent or other app you connect can read your
+          portfolio, plan and journal, and change them if you allow it. What it reads goes to that
+          app and the model provider it uses. You can disconnect it at any time.
         </li>
         <li>
           <strong>Market data — Yahoo Finance and the Thai SEC Open API:</strong> the app queries
@@ -89,7 +91,7 @@ export default function PrivacyPage() {
       </ul>
       <p>
         Each third-party provider handles data under its own terms and privacy policy. Please
-        don&apos;t put anything highly sensitive into chat or uploaded images.
+        don&apos;t put anything highly sensitive into uploaded images.
       </p>
 
       <h2>5. Demo mode</h2>

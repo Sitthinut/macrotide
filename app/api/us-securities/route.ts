@@ -1,7 +1,7 @@
 // GET /api/us-securities — browse / search the US stock & ETF catalog.
 //
 // Backs the Explore US segment, the Add-holding ticker autofill, and (server
-// side) the Advisor's US-instrument search. Mirrors /api/fund-classes but over
+// side) the agent tools' US-instrument search. Mirrors /api/fund-classes but over
 // the flat `us_securities` table.
 //
 // Query params (all optional): query (free text over symbol prefix + name),

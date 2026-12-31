@@ -86,8 +86,7 @@ export async function POST(req: Request) {
         { status: 503 },
       );
     }
-    // The same daily token and cost caps as chat: the vision model is the
-    // priciest paid path. (No user, under AUTH_DISABLED, is uncapped as in chat.)
+    // The user's daily token and cost caps. (No user, under AUTH_DISABLED, is uncapped.)
     if (dailyLimitReached()) {
       return NextResponse.json(
         {
@@ -97,7 +96,7 @@ export async function POST(req: Request) {
         { status: 429, headers: { "x-daily-limit": "reached" } },
       );
     }
-    const release = startAiWork(userId, "turn");
+    const release = startAiWork(userId);
     if (!release) {
       return NextResponse.json(
         {
@@ -237,8 +236,7 @@ async function readScreenshot(req: Request): Promise<NextResponse> {
       { onUsage },
     );
     // Derive units/avgCost from the NAV on the snapshot's own date (#130),
-    // falling back to the latest NAV (shared with the advisor's
-    // propose_holdings_import tool — see lib/portfolio/derive-rows.ts).
+    // falling back to the latest NAV (see lib/portfolio/derive-rows.ts).
     const holdings = deriveRowsWithNav(extracted, asOf ?? undefined);
     return NextResponse.json({ docType, confidence, asOf, holdings }, { status: 200 });
   } catch (err) {

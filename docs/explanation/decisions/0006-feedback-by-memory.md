@@ -88,3 +88,11 @@ The bitemporal model is a good *history* engine but a passive *staleness* engine
 ## Where this lives
 
 The shipped mechanics — schema, tools, injection, reconcile, decay, the in-chat status line, and the Journal → Memory surface — are documented in [memory.md](../memory.md) (see [§ Where it lives](../memory.md#where-it-lives)). This ADR records *why* the design looks that way; the feature guide is the source of truth for *how*.
+
+---
+
+> **Superseded (2026-12-31).** The app no longer has a chat or an AI memory: people's own
+> agents do that work ([product direction](../product-direction.md#non-goals)). The text above
+> is kept as the record of the decision. The guide it links to as `memory.md` was removed with
+> the feature; its last version is [here](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/memory.md). The tables stay in the schema for the
+> rows already stored, and nothing writes to them.

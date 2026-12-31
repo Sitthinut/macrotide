@@ -1601,8 +1601,6 @@ export interface FundDetailSheetProps {
    * null/undefined = closed.
    */
   projId?: string | null;
-  /** The fund's code for "Ask Advisor", when `projId` is an SEC project id. */
-  code?: string;
   /**
    * The held position, when opened from the Portfolio screen. Its ticker drives
    * the catalog lookup; if no fund matches, the sheet falls back to the
@@ -1618,12 +1616,6 @@ export interface FundDetailSheetProps {
   onHistory?: () => void;
   /** When set (the fund is held), a closed fund's callout links to the Record flow. */
   onRecord?: () => void;
-  /**
-   * When set, the sheet shows an "Ask Advisor" action that hands the shown class
-   * ticker back to the caller (Explore wires this to the Advisor screen). Omit to
-   * hide it (e.g. the holding view).
-   */
-  onAskAdvisor?: (ticker: string) => void;
   /** Hosted mode (DetailSheetHost): render a Back chevron + defer Back to the host. */
   hosted?: boolean;
   /** Hosted: pop one level (renders the header Back chevron when set). */
@@ -1637,12 +1629,10 @@ export interface FundDetailSheetProps {
 
 export function FundDetailSheet({
   projId,
-  code,
   holding,
   onEdit,
   onHistory,
   onRecord,
-  onAskAdvisor,
   hosted,
   onBack,
   asContent,
@@ -1653,29 +1643,7 @@ export function FundDetailSheet({
   // once another fund has that code; Explore passes a proj_id directly. One of the two
   // is set when the sheet is open.
   const lookupId = projId ?? (holding ? fundLookupId(holding) : null);
-  const askTicker = code ?? projId ?? holding?.ticker ?? null;
   const open = lookupId != null;
-
-  // Hand the fund to the Advisor. Prefer the caller's handler (Explore wires a
-  // richer one); otherwise fall back to the app-wide `ai-prompt` event — the
-  // same channel the rest of the app uses — so the holding view works without
-  // threading a prop through the Portfolio screen.
-  const askAdvisor = (ticker: string) => {
-    if (onAskAdvisor) {
-      onAskAdvisor(ticker);
-      return;
-    }
-    const prompt = `Tell me about ${ticker} — is it a good low-fee option for my portfolio, and are there cheaper alternatives?`;
-    window.dispatchEvent(
-      new CustomEvent("ai-prompt", {
-        detail: {
-          display: prompt,
-          send: prompt,
-          context: { screen: "funds", intent: "fund_lookup", subject: ticker },
-        },
-      }),
-    );
-  };
 
   // Hosted, the DetailSheetHost's Modal labels itself by "detail-sheet-title", so the
   // content header must use that id. Standalone, use an own id so two sheets (or a
@@ -1688,33 +1656,19 @@ export function FundDetailSheet({
         id={titleId}
         back={onBack}
         action={
-          // Ask + (holding) Edit, both 28px icon-btns so they line up with the ✕.
-          askTicker ? (
-            <>
-              <button
-                type="button"
-                className="icon-btn"
-                title="Ask Advisor"
-                aria-label={`Ask Advisor about ${askTicker}`}
-                onClick={() => askAdvisor(askTicker)}
-                style={{ marginTop: -4 }}
-              >
-                <Icon name="chat" size={15} />
-              </button>
-              {onEdit && (
-                <div style={{ marginTop: -4 }}>
-                  <KebabMenu
-                    label="Holding actions"
-                    size={18}
-                    triggerClassName="icon-btn"
-                    items={[
-                      ...(onHistory ? [{ label: "Position", onClick: onHistory }] : []),
-                      { label: "Edit holding", onClick: onEdit },
-                    ]}
-                  />
-                </div>
-              )}
-            </>
+          // (holding) Edit, a 28px icon-btn so it lines up with the ✕.
+          onEdit ? (
+            <div style={{ marginTop: -4 }}>
+              <KebabMenu
+                label="Holding actions"
+                size={18}
+                triggerClassName="icon-btn"
+                items={[
+                  ...(onHistory ? [{ label: "Position", onClick: onHistory }] : []),
+                  { label: "Edit holding", onClick: onEdit },
+                ]}
+              />
+            </div>
           ) : undefined
         }
       />

@@ -1,7 +1,7 @@
 # Getting started
 
 This tutorial takes you from a fresh clone to a running app, a quick tour of
-the demo, your first holding, and your first chat with the Advisor. It should
+the demo, your first holding, and connecting an AI agent. It should
 take about ten minutes. No prior knowledge of the codebase is assumed.
 
 ## Prerequisites
@@ -9,8 +9,7 @@ take about ten minutes. No prior knowledge of the codebase is assumed.
 - **Node.js ≥ 20** (the deploy target uses Node 24; any ≥ 20 works for dev).
   Check with `node --version`.
 - **git**, and a terminal.
-- Optional, for real AI chat: an [OpenRouter](https://openrouter.ai/) API key.
-  Without one, chat still works but returns a friendly stub message.
+- Optional, to import from a screenshot: an [OpenRouter](https://openrouter.ai/) API key.
 
 ## 1. Clone and install
 
@@ -43,15 +42,12 @@ Take a moment to click through the screens in the navigation:
 | Screen | What it shows |
 |---|---|
 | **Portfolio** | Your holdings, allocation, fees, and plain-language health checks |
-| **Markets** | SET and global index movements, market news |
 | **Explore** | The fund finder — search the SEC catalog by name, index, theme, or fee |
-| **Advisor** | Chat with structured access to your portfolio, plan, and journal |
-| **Journal** | Notes, decisions, and reading you've logged |
-| **Models** | Built-in model portfolios you can compare against |
-| **Connect** | Importing holdings (CSV / image / manual) |
-| **Settings** | Theme, memory, account |
+| **Journal** | Your plan, notes, saved templates, and reading |
 
-Demo chat is capped at 10 turns, so it can't run up an AI bill.
+The account menu (your initials on a wide screen, **⋮** on a phone) holds
+**Templates** (model portfolios you can set as a target), **Settings** and
+**Account**.
 
 ## 3b. Run as the owner (your own persistent data)
 
@@ -67,7 +63,7 @@ In `.env.local`, set:
 
 ```sh
 AUTH_DISABLED=1            # skip the passkey gate — trusted local dev only
-# OPENROUTER_API_KEY=sk-or-...   # optional, for real AI chat
+# OPENROUTER_API_KEY=sk-or-...   # optional, to import from a screenshot
 ```
 
 > ⚠️ Only set `AUTH_DISABLED` when you control the bind address. `next dev`
@@ -96,18 +92,20 @@ fit together.
 > Use placeholder fund codes while learning — never commit real ones. See the
 > personal-data rule in [AGENTS.md](../../AGENTS.md#personal-data--never-commit).
 
-## 5. Chat with the Advisor
+## 5. Connect an agent
 
-Open **Advisor** and ask something like *"How concentrated is my portfolio?"* The
-Advisor can read your portfolio, plan, and journal, propose plan edits as cards
-you accept or reject, and remember durable facts you tell it across chats.
+Your own AI agent does the reasoning: it reads your portfolio, plan and journal from
+Macrotide, and can add to them if you allow it. Connecting one needs a signed-in
+account (not the demo or `AUTH_DISABLED=1`), so sign up with a passkey on `/login`
+first. On localhost, an agent running on the same machine works, such as Claude Code:
 
-- With `OPENROUTER_API_KEY` set, you get real model responses.
-- Without it, you get a clearly-labeled stub so the UI is still explorable.
+```bash
+claude mcp add --transport http macrotide http://localhost:3000/mcp
+```
 
-Tell it something durable — *"remember I only invest in funds, not individual
-stocks"* — and it saves that to memory, visible under **Journal → Memory**.
-See the [memory feature guide](../explanation/memory.md) for how that works.
+Run `/mcp` in Claude Code, pick `macrotide`, and sign in. Then ask something like *"How
+concentrated is my portfolio?"* Steps for every app, and what each permission allows:
+[Connect an app](../how-to/connect-an-app.md).
 
 ## Where to go next
 

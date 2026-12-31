@@ -23,7 +23,7 @@ import { useEffect } from "react";
 
 // Direct-child (`>`): OverlayScrollbars' generated viewport is a direct child of
 // the element it's initialized on, so this hits exactly the PAGE scroller and
-// never a nested instance (e.g. ChatScreen's own message-list scroller). Only
+// never a nested instance (e.g. a side panel's own scroller). Only
 // one host exists at a time, so first-match is unambiguous.
 const VIEWPORT_SELECTOR =
   ".ra-main > [data-overlayscrollbars-viewport], .app-scroll > [data-overlayscrollbars-viewport]";

@@ -1,6 +1,6 @@
 /**
- * Plenty for a plan, a journal entry or a few thousand ledger rows. Chat, screenshot
- * import and broker sync take more and cap it themselves (lib/api/read-json-body.ts);
+ * Plenty for a plan, a journal entry or a few thousand ledger rows. Screenshot import,
+ * broker sync and connected apps take more and cap it themselves (lib/api/read-json-body.ts);
  * proxy.ts leaves them out.
  */
 export const MAX_BODY_BYTES = 1024 * 1024;

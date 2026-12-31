@@ -506,8 +506,6 @@ export interface HealthHeadline {
   tone: HealthTone;
   title: string;
   body: string;
-  /** Seed text for the "Discuss" AI prompt. */
-  prompt: string;
 }
 
 export interface RebalanceHint {
@@ -552,7 +550,6 @@ export function summarizeHealth(health: HealthSignals, targetName: string | null
         tone: driftLevel,
         title,
         body: `${biggest}This is a significant gap. Review the gaps before trading: a similar fund with a different code counts as off target.`,
-        prompt: `My portfolio is ${gap} off my ${targetName} target. Help me review the gaps before I trade.`,
       };
     }
     return {
@@ -561,7 +558,6 @@ export function summarizeHealth(health: HealthSignals, targetName: string | null
       body: moves.length
         ? `Biggest gaps: ${moves.join(", ")}. A small rebalance brings you back in line.`
         : "A small rebalance would bring you back in line with your target weights.",
-      prompt: `My portfolio has drifted ${gap} from my ${targetName} target. Walk me through a rebalance.`,
     };
   }
 
@@ -571,7 +567,6 @@ export function summarizeHealth(health: HealthSignals, targetName: string | null
       tone: "action",
       title: `${top.ticker} is ${top.pct.toFixed(0)}% of your book`,
       body: `A single fund driving this much of your portfolio concentrates risk. Your top 3 holdings are ${c.top3Pct.toFixed(0)}% combined.`,
-      prompt: `${top.ticker} is ${top.pct.toFixed(0)}% of my portfolio. Is that too concentrated, and what would diversifying look like?`,
     };
   }
 
@@ -585,9 +580,6 @@ export function summarizeHealth(health: HealthSignals, targetName: string | null
       body: reserved
         ? "Cash is a drag on long-term returns. Your reserved cash is already left out; putting the rest to work compounds over time."
         : "Cash is a drag on long-term returns. If this isn't an earmarked reserve, putting it to work compounds over time.",
-      prompt: reserved
-        ? `Leaving out my reserved cash, ${cashPct.toFixed(0)}% of my money is sitting in cash. Should I deploy it, and how?`
-        : `${cashPct.toFixed(0)}% of my portfolio is sitting in cash. Should I deploy it, and how?`,
     };
   }
 
@@ -606,7 +598,6 @@ export function summarizeHealth(health: HealthSignals, targetName: string | null
           ? "Your index-heavy mix keeps costs low — fees compound against you, so this is a real edge."
           : "On the higher side for an index investor. Cheaper index funds covering the same exposure could lift net returns.") +
         partial,
-      prompt: `My blended expense ratio is ${ter.toFixed(2)}%. Is that reasonable, and where could I cut fees?`,
     };
   }
 
@@ -617,7 +608,6 @@ export function summarizeHealth(health: HealthSignals, targetName: string | null
         ? `Closely tracking your ${targetName} target`
         : "Your allocation looks balanced",
     body: "Nothing needs attention right now. Keep contributing and revisit on your rebalance cadence.",
-    prompt: "Give me a quick health check on my portfolio.",
   };
 }
 

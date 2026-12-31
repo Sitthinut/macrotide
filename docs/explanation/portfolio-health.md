@@ -5,8 +5,8 @@ should I do about it?* — without inviting the daily score-chasing that
 measurably harms passive index investors. It does that with:
 
 - **A plain-language headline** — the single most important thing right now, in
-  a sentence ("Nothing needs attention — keep contributing"), with a "Discuss
-  with Advisor" prompt. This leads the screen.
+  a sentence ("Nothing needs attention — keep contributing"). This leads the
+  screen.
 - **Four named checks** — drift, fees, diversification, cash — each shown as a
   value + a status (good / watch / act) + a one-line reason. Independent,
   individually actionable, scannable.
@@ -14,7 +14,7 @@ measurably harms passive index investors. It does that with:
   single-name overlap — one tap below the checks, never the lead.
 
 There is deliberately **no single 0–100 "portfolio quality" grade** in the UI.
-The component math still exists and the Advisor reads it internally, but a
+The component math still exists, but a
 chase-able headline number is not shown. The rest of this doc explains why, and
 how the trickiest check — diversification — is computed honestly on partial
 data.
@@ -61,9 +61,8 @@ devices (SigFig) — never a persistent "how good is your portfolio" grade. The
 named-checks list mirrors X-Ray's panel-of-lenses; the plain-language headline
 mirrors the calm, low-frequency framing the behavioural literature endorses.
 
-The composite is kept in code (`lib/portfolio/score.ts`) because the Advisor
-benefits from a rolled-up internal signal, and `/api/analysis` still returns it.
-It is simply not the user's headline.
+The composite is kept in code (`lib/portfolio/score.ts`) and `/api/analysis` still
+returns it. It is simply not the user's headline.
 
 ## The four checks
 
@@ -108,8 +107,8 @@ Both stay in net worth, the mix, look-through, fees and diversification: they ar
 still part of what the user owns. The return tells them apart: no-target money counts in
 it, reserved cash doesn't. Each baht is counted once: reserved cash inside a no-target
 portfolio is no-target money.
-One helper, `lib/portfolio/target-scope.ts`, answers "what counts" for the screens,
-the Advisor and connected apps.
+One helper, `lib/portfolio/target-scope.ts`, answers "what counts" for the screens
+and connected apps.
 
 - **Nothing asks to trade it.** Prompts to trim a large holding look at counted
   money only, and a no-target holding the target also names is never suggested as a buy.
@@ -246,7 +245,7 @@ number the user cannot act on.
 When look-through finds concentration that is *inherent to index investing*
 (global funds are US-heavy by design), the copy names it as **expected** so the
 user doesn't "fix" what isn't broken. When it finds *genuine* hidden
-concentration, the copy says "worth understanding" and routes to the Advisor —
+concentration, the copy says "worth understanding" —
 never "rebalance now", never a trade button. It is an *understanding* surface,
 consistent with the don't-tinker ethos.
 

@@ -16,10 +16,9 @@
 //     paid public-tier model (PUBLIC_TIER_MODELS) has asymmetric in/out pricing that
 //     a flat token count can't bound. Either cap tripping blocks the request.
 //
-// All functions take an explicit `userId` (like the memory queries) so they're
-// trivially testable with the :memory: freshDb pattern. Callers in
+// All functions take an explicit `userId` so they're trivially testable with the :memory: freshDb pattern. Callers in
 // single-owner / demo mode (`getUserId()` === null) must NOT call these — the
-// owner is never metered and demo is already isolated. See app/api/chat.
+// owner is never metered and the demo reads no screenshots. See app/api/import/image.
 import "server-only";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "../context";

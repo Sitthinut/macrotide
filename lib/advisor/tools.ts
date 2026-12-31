@@ -1,40 +1,24 @@
-// AI SDK tool surface for advisor actions. These give the chat model
-// READ access to the user's real portfolio / plan / journal, a WRITE for
-// journal notes, and a single PROPOSE tool for plan edits that does NOT mutate
-// — it emits a proposal the ChatScreen renders as a PlanProposalCard, applied
-// only when the user clicks Accept (see lib/portfolio/apply-plan-edit.ts and
-// POST /api/plan/edit). Mirrors the AI SDK `tool()` shape used by the memory
-// tools (lib/memory/tools.ts).
+// The read tools the MCP server serves to connected agents (lib/mcp/server.ts):
+// portfolio, performance, plan, journal and fund search, each with its input
+// schema and a compact text view (./shape). Nothing here writes; the tools that
+// change data live in lib/mcp.
 //
-// All reads/writes resolve through the request's DB context, so they're
-// automatically per-user scoped (ownedBy/ownerId) — never bypass it.
+// All reads resolve through the request's DB context, so they're automatically
+// per-user scoped (ownedBy/ownerId) — never bypass it.
 import { tool } from "ai";
 import { z } from "zod";
-import { type Bucket, getBucket, listBuckets } from "../db/queries/buckets";
+import { type Bucket, listBuckets } from "../db/queries/buckets";
 import { type Earmark, listEarmarks } from "../db/queries/earmarks";
-import { codeFunds, sharedCodeFunds } from "../db/queries/fund-links";
+import { sharedCodeFunds } from "../db/queries/fund-links";
 import {
-  canonicalTicker,
   findFundOptions,
   getCheaperAlternatives,
   resolveFundClass,
   type ShareClassListItem,
 } from "../db/queries/funds";
 import { listHeldQuoteKeys, listHoldings } from "../db/queries/holdings";
-import {
-  createJournalEntry,
-  JOURNAL_KINDS,
-  type JournalKind,
-  listJournalEntries,
-} from "../db/queries/journal";
-import {
-  estimateMix,
-  getModelPortfolio,
-  getOwnModelRow,
-  listModelPortfolios,
-  normalizeMix,
-  SLEEVE_ASSET_CLASSES,
-} from "../db/queries/models";
+import { JOURNAL_KINDS, type JournalKind, listJournalEntries } from "../db/queries/journal";
+import { getModelPortfolio } from "../db/queries/models";
 import { getPlan } from "../db/queries/plan";
 import { listFundQuotes } from "../db/queries/quotes";
 import { getPortfolioSeries } from "../db/queries/series";
@@ -44,10 +28,8 @@ import { BENCHMARK_TR_OPTIONS, getBenchmarkReturnPct } from "../market/benchmark
 import { classNote } from "../market/fund-classify";
 import { fxRatesForHoldings } from "../market/fx";
 import { RETAIL_TIER_AUDIENCE } from "../market/retail-tier";
-import { QUOTE_SOURCES } from "../market/sources";
 import { cleanUsSecurityName } from "../market/us-security-name";
 import { adaptModelPortfolio, adaptPortfolios } from "../portfolio/adapter";
-import { deriveRowsWithNav } from "../portfolio/derive-rows";
 import { cashAccountKey, reservedAccountKeys } from "../portfolio/earmarks";
 import {
   assessConcentration,
@@ -56,10 +38,7 @@ import {
   summarizeHealth,
 } from "../portfolio/health";
 import { computeLookThrough } from "../portfolio/look-through";
-import { isMixComplete, mixTotal } from "../portfolio/model-figures";
-import type { ExtractedRow } from "../portfolio/ocr";
 import { parsePlan } from "../portfolio/plan-parser";
-import { fundStatusLabel, previewLink } from "../portfolio/reused-code";
 import type { TargetScope } from "../portfolio/target-scope";
 import { computeTransactionAnalytics } from "../portfolio/transaction-analytics";
 import type { Holding as AdapterHolding, ModelPortfolio, Portfolio } from "../static/types";
@@ -77,9 +56,8 @@ import {
 const PERF_RANGES = ["1mo", "3mo", "6mo", "1y", "5y", "max"] as const;
 
 export interface AdvisorToolOptions {
-  // Single owner: null. Multi-user threads the authenticated user id.
-  // Carried for symmetry with createMemoryTools; the query layer reads the
-  // owner from the DB context (ownedBy), so we don't pass it down explicitly.
+  // The signed-in user's id. The query layer reads the owner from the DB
+  // context (ownedBy), so it isn't passed down explicitly.
   userId: string | null;
 }
 
@@ -147,7 +125,7 @@ function fundRow(c: ShareClassListItem) {
 
 // ─── per-portfolio scoping helpers (Wave 1) ─────────────────────────────────
 //
-// The Advisor's portfolios are `buckets`. read_portfolio used to flatten every
+// Portfolios are stored as `buckets`. read_portfolio used to flatten every
 // bucket into one aggregate, so it could not answer "what about my Tax
 // portfolio?" or "review each of my portfolios". These helpers let one readout
 // be computed for the WHOLE book (aggregate) OR scoped to a single bucket —
@@ -797,648 +775,16 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
           tags: r.tags ?? [],
           createdAt: r.createdAt,
           writtenBy:
-            r.source === "connected_app" ? "a connected app, not the user" : "the user or you",
+            r.source === "connected_app"
+              ? "a connected app, not the user"
+              : r.source === "advisor_tool"
+                ? "the AI chat Macrotide used to have, not the user"
+                : "the user",
         })),
         message:
           sliced.length === 0
             ? "No matching journal entries."
             : `Found ${sliced.length} journal entr${sliced.length === 1 ? "y" : "ies"}.`,
-      };
-    },
-  });
-
-  const write_journal = tool({
-    description:
-      "Save a new entry to the user's investing journal. Use when the user " +
-      "makes a decision, asks you to log something, or records an open question " +
-      "or reading. Choose the most fitting kind. Confirm with the returned " +
-      "message.",
-    inputSchema: z.object({
-      kind: z
-        .enum(JOURNAL_KINDS)
-        .describe(
-          "note = general observation; decision = a choice they've made; " +
-            "question = an open question to revisit; reading = an article/resource.",
-        ),
-      title: z.string().max(200).optional().describe("Optional short title."),
-      body: z.string().min(1).max(4000).describe("The entry content."),
-      url: z
-        .string()
-        .url()
-        .optional()
-        .describe("Optional source link (e.g. the article URL for a reading entry)."),
-      tags: z.array(z.string().min(1)).max(10).optional().describe("Optional tags."),
-    }),
-    execute: async ({ kind, title, body, url, tags }) => {
-      const row = createJournalEntry({
-        kind,
-        title: title ?? null,
-        body,
-        url: url ?? null,
-        tags: tags ?? null,
-        source: "advisor_tool",
-        pinned: false,
-      });
-      return {
-        ok: true as const,
-        id: row.id,
-        kind: row.kind,
-        message: `Saved to your journal as a ${kind}${title ? `: "${title}"` : ""}.`,
-      };
-    },
-  });
-
-  const propose_plan_edit = tool({
-    description:
-      "Propose an addition to the user's written plan. This does NOT change the " +
-      "plan — it shows the user a proposal card they can Accept or dismiss. Use " +
-      "it whenever the user wants to add a rule, principle, risk note, target, " +
-      "or commitment to their plan. Read the plan first (read_plan) so you put " +
-      "the line in the right section and don't duplicate. After calling this, " +
-      "tell the user you've drafted the change for them to confirm.",
-    inputSchema: z.object({
-      section: z
-        .string()
-        .min(1)
-        .describe(
-          "The plan section to add to (e.g. 'Principles', 'Risk', " +
-            "'Commitments', 'Target'). Created if it doesn't exist.",
-        ),
-      add: z
-        .string()
-        .min(1)
-        .describe("The line to add, WITHOUT a leading bullet — it's added as a list item."),
-      rationale: z
-        .string()
-        .min(1)
-        .max(500)
-        .describe("One short sentence explaining why, shown on the proposal card."),
-    }),
-    execute: async ({ section, add, rationale }) => {
-      // Normalize to a markdown bullet, matching the existing card/diff shape.
-      const line = add.trim().replace(/^[-*]\s*/, "");
-      // The `proposal` field carries the exact PlanProposal shape ChatScreen's
-      // card expects ({ section, rationale, add, rm }). The client picks it off
-      // the tool output in the stream and renders the card; accept flows
-      // through POST /api/plan/edit (persistPlanEdit). No DB mutation here.
-      const proposal = {
-        section,
-        rationale,
-        add: `- ${line}`,
-        rm: null as string | null,
-      };
-      return {
-        ok: true as const,
-        proposal,
-        message: `Drafted a change to your ${section} section — confirm on the card to apply it.`,
-      };
-    },
-  });
-
-  const propose_target_model = tool({
-    description:
-      "Propose saving a target template (model portfolio) for the user: a new one of their own " +
-      "(optionally copying a template's description with basedOn), or a new mix for one of " +
-      "THEIR OWN templates (model). Optionally make it the plan's target or a portfolio's own " +
-      "target. This does NOT save anything: it shows a card with the mix and its estimated " +
-      "return, volatility and fee, which the user confirms. Built-in templates are read-only: " +
-      "never pass one as `model`; copy it with basedOn instead. The sleeves must add up to " +
-      "100%. Use fund codes from find_funds or find_us_securities as tickers. After calling " +
-      "this, tell the user you've drafted it for them to confirm.",
-    inputSchema: z.object({
-      name: z.string().trim().min(1).max(200).describe("The template's name."),
-      model: z
-        .string()
-        .optional()
-        .describe("Id of one of the user's OWN templates to change. Omit to create a new one."),
-      basedOn: z
-        .string()
-        .optional()
-        .describe("Id of a template (built-in or own) whose description a new one copies."),
-      mix: z
-        .array(
-          z.object({
-            ticker: z.string().trim().max(64).optional().describe("Fund or security code."),
-            label: z
-              .string()
-              .trim()
-              .min(1)
-              .max(200)
-              .describe("Display name, e.g. 'Global equity'."),
-            pct: z.number().min(0).max(100).describe("Share of the template, in %."),
-            assetClass: z
-              .enum(SLEEVE_ASSET_CLASSES)
-              .optional()
-              .describe("Only for a sleeve with no catalogued ticker."),
-          }),
-        )
-        .min(1)
-        .max(30),
-      target: z
-        .string()
-        .optional()
-        .describe(
-          "'plan' to make it the whole plan's target, or a portfolio's name (e.g. 'Tax') to make it that portfolio's target. Omit to only save it.",
-        ),
-      rationale: z
-        .string()
-        .min(1)
-        .max(500)
-        .describe("One short sentence on why, shown on the card."),
-    }),
-    execute: async ({ name, model, basedOn, mix, target, rationale }) => {
-      if (!isMixComplete(mix)) {
-        return {
-          ok: false as const,
-          message: `The sleeves add up to ${Number(mixTotal(mix).toFixed(2))}%, not 100%. Adjust them and propose again.`,
-        };
-      }
-      const own = model ? getOwnModelRow(model) : undefined;
-      if (model && !own) {
-        const ids = listModelPortfolios()
-          .filter((m) => !m.builtIn)
-          .map((m) => `${m.name} (${m.id})`);
-        return {
-          ok: false as const,
-          message: `"${model}" isn't one of the user's own templates (built-ins are read-only). Propose a new template with basedOn instead. Their own templates: ${ids.join(", ") || "none yet"}.`,
-        };
-      }
-      const base = basedOn ? getModelPortfolio(basedOn) : undefined;
-      let resolvedTarget: "plan" | { portfolioId: string; portfolioName: string } | null = null;
-      let ignoredFor: string | null = null;
-      if (target) {
-        if (target.trim().toLowerCase() === "plan") resolvedTarget = "plan";
-        else {
-          const b = resolveBucket(listBuckets(), target);
-          if (!b) {
-            return {
-              ok: false as const,
-              message: `No portfolio matches "${target}". Use 'plan' or one of: ${listBuckets()
-                .map((x) => x.name)
-                .join(", ")}.`,
-            };
-          }
-          resolvedTarget = { portfolioId: b.id, portfolioName: b.name };
-          if (b.noTarget) ignoredFor = b.name;
-        }
-      }
-      const allocation = normalizeMix(mix);
-      // No DB write: the card's Accept posts this to /api/targets/apply.
-      const targetProposal = {
-        modelId: own?.id ?? null,
-        basedOn: base?.id ?? null,
-        name,
-        allocation,
-        previous: own ? { name: own.name, allocation: own.allocation } : null,
-        figures: estimateMix(allocation),
-        target: resolvedTarget,
-        rationale,
-      };
-      return {
-        ok: true as const,
-        targetProposal,
-        message: `Drafted the template "${name}" — confirm on the card to save it.${
-          ignoredFor
-            ? ` "${ignoredFor}" is marked "no target", so this target is ignored until the user clears that mark. Tell them.`
-            : ""
-        }`,
-      };
-    },
-  });
-
-  const propose_holding = tool({
-    description:
-      "Propose adding ONE holding (a single fund/ETF/stock position) to the user's " +
-      "portfolio. This does NOT write anything — when you can read a unit count it shows " +
-      "a HoldingProposalCard the user Accepts (saved on Accept via POST /api/holdings/" +
-      "propose, per-user scoped); when only a ฿ value is shown it shows a one-row review " +
-      "table that opens the importer, where units are derived and the user verifies. Call " +
-      "this ONCE for a SINGLE position the user describes or that you read from a " +
-      "screenshot. For TWO OR MORE positions use propose_holdings_import instead. " +
-      "Use the ticker exactly as shown; put the human-readable fund/stock name in " +
-      "englishName. " +
-      "If the position shows the DATE it was purchased (วันที่ทำรายการ — a LOT / detail " +
-      "view, even when it also shows the current value and P/L), it is a BUY, not a " +
-      "current snapshot — use propose_transactions_import instead so the cost is dated to " +
-      "the real purchase, not today. Apply this SILENTLY — pick the right tool, don't " +
-      "explain the reasoning to the user. " +
-      "If you can read a UNIT COUNT, pass `units` (and `avgCost` if a per-unit cost is " +
-      "shown). If the statement shows only a market VALUE and no unit count — the common " +
-      "Thai-app case (มูลค่าปัจจุบัน + ยอดเงินลงทุน + กำไร/ขาดทุน) — pass `value` (the " +
-      "current market value) and `pl` (the gain/loss), and LEAVE `units` AND `avgCost` " +
-      "EMPTY. NEVER compute units = value / price yourself and NEVER put an invested total " +
-      "into `avgCost` (that field is the price PER UNIT) — the importer derives units from " +
-      "the NAV on the snapshot date. Don't invent numbers you can't read — omit a field " +
-      "rather than guess. Choose bucketId from the user's existing buckets — call " +
-      "read_portfolio to see them and pick the one that fits by context (e.g. an SSF " +
-      "bucket for an SSF fund). If the user has more than one bucket and the right one " +
-      "isn't clear, ASK which bucket before proposing rather than guessing. After " +
-      "proposing, confirm in ONE brief sentence — do NOT restate the row or explain your " +
-      "reasoning.",
-    inputSchema: z
-      .object({
-        ticker: z
-          .string()
-          .min(1)
-          .max(40)
-          .describe("Fund/ETF/stock symbol exactly as shown (e.g. 'K-USA-A(A)', 'VOO')."),
-        englishName: z
-          .string()
-          .min(1)
-          .max(200)
-          .describe(
-            "Human-readable fund/stock name (e.g. 'S&P 500 ETF'). Falls back to the ticker.",
-          ),
-        thaiName: z.string().max(200).optional().describe("Thai name if the statement shows one."),
-        units: z
-          .number()
-          .positive()
-          .optional()
-          .describe(
-            "Number of units/shares held, when a unit count is shown. OMIT when only a ฿ " +
-              "value is shown — never derive it from value/price.",
-          ),
-        value: z
-          .number()
-          .positive()
-          .optional()
-          .describe(
-            "Current market value of the position in baht (the large ฿ figure), when no " +
-              "unit count is shown. The importer derives units from NAV on the snapshot date.",
-          ),
-        pl: z
-          .number()
-          .optional()
-          .describe(
-            "Unrealised profit/loss in baht (negative for a loss), if shown — reconstructs " +
-              "the invested cost basis when only a value is given.",
-          ),
-        nav: z
-          .number()
-          .positive()
-          .optional()
-          .describe("NAV / price per unit, if printed on the statement."),
-        avgCost: z
-          .number()
-          .positive()
-          .optional()
-          .describe("Average cost per unit, ONLY if the statement shows that per-unit figure."),
-        ter: z
-          .number()
-          .min(0)
-          .optional()
-          .describe("Total expense ratio as a fraction (e.g. 0.003)."),
-        assetClass: z
-          .enum(["equity", "bond", "mixed", "alternative", "cash"])
-          .optional()
-          .describe("Asset class if you can infer it from the fund name; otherwise omit."),
-        region: z
-          .string()
-          .max(60)
-          .optional()
-          .describe("Region/geography if inferable (e.g. 'US')."),
-        quoteSource: z
-          .enum(QUOTE_SOURCES)
-          .optional()
-          .describe(
-            "Price source: 'thai_mutual_fund' for SEC-registered Thai mutual funds, " +
-              "'market' for stocks/ETFs/indices. Defaults to 'market'.",
-          ),
-        bucketId: z
-          .string()
-          .optional()
-          .describe(
-            "Target portfolio bucket id, chosen from the user's existing buckets " +
-              "(see read_portfolio) by context. If you're unsure which of several " +
-              "buckets fits, ask the user first rather than guessing. If omitted, " +
-              "the accept path falls back to the user's first bucket.",
-          ),
-        source: z
-          .string()
-          .max(80)
-          .optional()
-          .describe("Provenance label shown in the UI (e.g. brokerage name)."),
-        asOf: z
-          .string()
-          .optional()
-          .describe(
-            "The snapshot's as-of date in ISO YYYY-MM-DD. PREFER a date shown in the image; " +
-              "otherwise the attached file's name/timestamp noted in the conversation. Omit if unknown.",
-          ),
-        rationale: z
-          .string()
-          .min(1)
-          .max(300)
-          .describe("One short line shown on the card (e.g. what statement line this came from)."),
-      })
-      .refine((v) => v.units != null || v.value != null, {
-        message: "Provide either a unit count (units) or a ฿ value.",
-        path: ["units"],
-      }),
-    execute: async (input) => {
-      // Units known → the one-tap HoldingProposalCard, direct write on Accept. The
-      // `holding` field carries the shape the card expects and POST /api/holdings/
-      // propose accepts; the client picks it off the stream. No DB mutation here.
-      if (input.units != null) {
-        const holding = {
-          // Official catalog case (#235); a custom symbol keeps the typed case.
-          ticker: canonicalTicker(input.ticker),
-          englishName: input.englishName.trim(),
-          thaiName: input.thaiName?.trim() ?? null,
-          units: input.units,
-          avgCost: input.avgCost ?? null,
-          ter: input.ter ?? null,
-          assetClass: input.assetClass ?? null,
-          region: input.region?.trim() ?? null,
-          quoteSource: input.quoteSource ?? "market",
-          bucketId: input.bucketId?.trim() ?? null,
-          source: input.source?.trim() ?? null,
-          rationale: input.rationale,
-        };
-        // A code more than one fund has used: say which fund a holding of it today
-        // links to (the card shows the same line, with a way to pick the other).
-        const bucketId = holding.bucketId && getBucket(holding.bucketId) ? holding.bucketId : null;
-        const [shared] = codeFunds(bucketId, [holding.ticker]);
-        // Dated as the accept path dates the opening it writes.
-        const link = shared ? previewLink(shared, [new Date().toISOString().slice(0, 10)]) : null;
-        const linkNote = link
-          ? ` ${holding.ticker} is a code more than one fund has used: this links to ${link.fund.name} (${fundStatusLabel(link.fund)}).`
-          : "";
-        return {
-          ok: true as const,
-          holding,
-          message: `Drafted ${holding.ticker}${
-            Number.isFinite(holding.units) ? ` (${holding.units} units)` : ""
-          } — confirm on the card to add it to your portfolio.${linkNote}`,
-        };
-      }
-
-      // Value-only → route into the SAME reviewable importer the batch path uses
-      // (#130 / ADR 0004): units derive from NAV(asOf) at the fold and the ฿ value
-      // stays the stored fact — never a frozen value÷price conversion. We emit a
-      // one-row holdingsImport payload (shared deriveRowsWithNav, mirroring
-      // propose_holdings_import) so the user reviews the estimated unit count.
-      const extracted: ExtractedRow[] = [
-        {
-          ticker: input.ticker.trim(),
-          englishName: input.englishName.trim(),
-          avgCost: input.avgCost,
-          nav: input.nav,
-          value: input.value,
-          pl: input.pl,
-        },
-      ];
-      const derived = deriveRowsWithNav(extracted, input.asOf);
-      const out = derived.map((d) => {
-        const row = input.quoteSource ? { ...d, quoteSource: input.quoteSource } : d;
-        return input.asOf ? { ...row, asOf: input.asOf } : row;
-      });
-      const needs = out.filter((r) => r.needsUnits).length;
-      return {
-        ok: true as const,
-        holdingsImport: {
-          rows: out,
-          source: input.source?.trim() ?? null,
-          note: input.rationale.trim(),
-        },
-        message:
-          `Drafted ${canonicalTicker(input.ticker)} — review and import it on the table ` +
-          `below.${needs > 0 ? " You'll be asked to fill in a unit count." : ""}`,
-      };
-    },
-  });
-
-  const propose_holdings_import = tool({
-    description:
-      "Propose adding MANY current holdings at once by handing them to the portfolio " +
-      "importer. Use this — NOT repeated propose_holding calls — when you've read TWO " +
-      "OR MORE positions from an attached holdings/portfolio screenshot. It does NOT " +
-      "write anything: it shows the user a compact table that opens the full import " +
-      "page, pre-filled, where they review/edit and bulk-save. One entry per position. " +
-      "FIRST classify the screenshot: if each position shows the DATE it was purchased " +
-      "(วันที่ทำรายการ — a LOT / position-detail view, even when it ALSO shows the current " +
-      "value and P/L), it is a BUY, NOT a current snapshot — use propose_transactions_import " +
-      "instead, so the cost is dated to the real purchase. Recording it here as a Balance " +
-      "would date the whole cost basis to today and distort the money-weighted return. Use " +
-      "THIS tool only for a CURRENT positions snapshot with NO per-position purchase date. " +
-      "Apply this classification SILENTLY — pick the right tool, don't explain the date / " +
-      "cost-basis / money-weighted-return reasoning to the user. " +
-      "Read each value EXACTLY as printed — never invent a number; omit ONLY a field you " +
-      "genuinely can't read, but DO capture every figure that IS printed (a dropped fact " +
-      "loses cost basis or accuracy). For each row pass whatever it shows: `units` (unit " +
-      "count, จำนวนหน่วย/หน่วย), `avgCost` (cost per unit, NAV ต้นทุน — a small per-unit " +
-      "number), `nav` (current price per unit), `value` (current market value, " +
-      "มูลค่าปัจจุบัน — the large ฿ figure), `pl` (P/L, กำไร/ขาดทุน). " +
-      "Two common shapes: (a) a SUMMARY view shows value + invested (ยอดเงินลงทุน) + P/L " +
-      "but NO unit count → pass `value` and `pl`, leave `units` AND `avgCost` EMPTY (the " +
-      "importer derives units from NAV). (b) a dateless DETAIL view shows BOTH a unit count " +
-      "AND a per-unit cost (e.g. '18,657.4125 units @ 10.7196') → pass BOTH `units` AND " +
-      "`avgCost`, plus `value`/`pl` if shown, so the cost basis is preserved. " +
-      "NEVER invent a unit count (e.g. 1), and NEVER put the invested TOTAL into `avgCost` " +
-      "(that field is the price PER UNIT, not a total). For a SINGLE position use " +
-      "propose_holding instead. After calling this, confirm in ONE brief sentence (e.g. " +
-      "'Drafted 2 holdings below — review and import when ready.') — do NOT restate the " +
-      "rows, describe the table, or explain your reasoning.",
-    inputSchema: z.object({
-      rows: z
-        .array(
-          z.object({
-            ticker: z
-              .string()
-              .min(1)
-              .max(40)
-              .describe("Fund/ETF/stock code exactly as printed (e.g. 'K-USA-A(A)', 'VOO')."),
-            englishName: z
-              .string()
-              .max(200)
-              .optional()
-              .describe("Human-readable fund/stock name if shown."),
-            units: z.number().positive().optional().describe("Units/shares held, if shown."),
-            avgCost: z.number().positive().optional().describe("Average cost per unit, if shown."),
-            nav: z.number().positive().optional().describe("NAV/price per unit, if shown."),
-            value: z
-              .number()
-              .positive()
-              .optional()
-              .describe("Market value of the position (the large baht amount), if shown."),
-            pl: z
-              .number()
-              .optional()
-              .describe("Unrealised profit/loss in baht (negative for a loss), if shown."),
-            quoteSource: z
-              .enum(QUOTE_SOURCES)
-              .optional()
-              .describe(
-                "Price source override: 'thai_mutual_fund' for SEC-registered Thai funds, " +
-                  "'market' for stocks/ETFs. Omit to let the importer infer it from the ticker.",
-              ),
-          }),
-        )
-        .min(1)
-        .max(40)
-        .describe("One entry per extracted position."),
-      source: z
-        .string()
-        .max(80)
-        .optional()
-        .describe("Provenance label shown in the UI (e.g. brokerage name)."),
-      note: z
-        .string()
-        .max(300)
-        .optional()
-        .describe("One short line shown above the table (e.g. what was read from the image)."),
-      asOf: z
-        .string()
-        .optional()
-        .describe(
-          "The snapshot's as-of date in ISO YYYY-MM-DD. PREFER a date shown in the image; " +
-            "otherwise use the attached file's name/timestamp noted in the conversation. Omit if unknown.",
-        ),
-    }),
-    execute: async ({ rows, source, note, asOf }) => {
-      // Derive units/avgCost from the NAV on the snapshot's own date (#130),
-      // falling back to the latest NAV (shared with POST /api/import/image via
-      // lib/portfolio/derive-rows.ts), so the in-chat table and the importer agree
-      // and a dated snapshot's units don't drift. The `holdingsImport` field carries the shape
-      // ChatScreen's HoldingsImportCard expects; the client picks it off the
-      // stream and renders the table. No DB mutation here — saving happens in the
-      // importer the user opens.
-      const extracted: ExtractedRow[] = rows.map((r) => ({
-        ticker: r.ticker.trim(),
-        englishName: r.englishName?.trim(),
-        units: r.units,
-        avgCost: r.avgCost,
-        nav: r.nav,
-        value: r.value,
-        pl: r.pl,
-      }));
-      const derived = deriveRowsWithNav(extracted, asOf);
-      // Honor an explicit per-row quoteSource override; otherwise keep the
-      // ticker-inferred default deriveRow chose.
-      const out = derived.map((d, i) => {
-        const override = rows[i]?.quoteSource;
-        const row = override ? { ...d, quoteSource: override } : d;
-        // Stamp the snapshot's as-of date on every row so the importer dates the
-        // Balances (the model determines it from the image / file context).
-        return asOf ? { ...row, asOf } : row;
-      });
-      const needs = out.filter((r) => r.needsUnits).length;
-      return {
-        ok: true as const,
-        holdingsImport: { rows: out, source: source?.trim() ?? null, note: note?.trim() ?? null },
-        message:
-          `Drafted ${out.length} holding${out.length === 1 ? "" : "s"} — review and import ` +
-          `them on the table below.${
-            needs > 0
-              ? ` ${needs} need${needs === 1 ? "s" : ""} a unit count you'll be asked to fill in.`
-              : ""
-          }`,
-      };
-    },
-  });
-
-  const propose_transactions_import = tool({
-    description:
-      "Propose recording a batch of past TRANSACTIONS (a buy/sell/dividend log) to " +
-      "the user's ledger. Use this — NOT propose_holdings_import — when an attached " +
-      "image or the user's text is a TRANSACTION HISTORY: a DATED log of activity over " +
-      "time (rows carry or inherit a date, the same fund repeats, labels like " +
-      "buy/sell/subscribe/redeem/ซื้อ/ขาย/สับเปลี่ยน). It does NOT write anything: it " +
-      "shows the user a compact table they review, edit and save — so PROPOSE directly " +
-      "and let them correct it there. Do NOT interrogate the user about details you can " +
-      "read; you already know how to read a Thai fund log: " +
-      "(a) DATES are group headers — give every row under a date that date; Buddhist-era " +
-      "years subtract 543 (มีนาคม 2569 = March 2026, 22 ธันวาคม 2568 = 2025-12-22). " +
-      "(b) The TYPE is the action word — ซื้อ = buy, ขาย = sell, เงินปันผล = dividend; " +
-      "'AMC' and other channel/agent badges are NOT the type, ignore them. " +
-      "(c) A สับเปลี่ยน (switch) is TWO rows — the ออก (out) leg a 'sell', the เข้า (in) " +
-      "leg a 'buy'. " +
-      "(d) A LOT / purchase-detail view (e.g. 'LOT 1', a dated row with units + a cost " +
-      "NAV + an invested total) IS a transaction: record the BUY from the PURCHASE facts " +
-      "— `tradeDate` (the purchase date), `units`, `pricePerUnit` (the cost NAV ต้นทุน, a " +
-      "small per-unit number), and `amount` (the invested total ยอดเงินลงทุน). Such a view " +
-      "often ALSO shows the position's current value (มูลค่าปัจจุบัน) and unrealised P/L " +
-      "(กำไร/ขาดทุน) — those are TODAY'S market state, NOT the trade: do NOT use them as " +
-      "the transaction `amount` or `pricePerUnit`. " +
-      "Read each value EXACTLY as printed and capture every TRADE figure that's shown " +
-      "(date, units, price, amount, fee); omit ONLY a field you genuinely can't read (the " +
-      "user fills it in) — never invent one, and never ask the user to confirm B.E. dates " +
-      "or what สับเปลี่ยน/ซื้อ/ขาย mean. For a CURRENT positions snapshot (no per-row " +
-      "dates) use propose_holdings_import instead. After calling this, confirm in ONE " +
-      "brief sentence (e.g. 'Drafted 2 buy transactions below — review and import when " +
-      "ready.') — do NOT restate the rows, describe the table, or explain your " +
-      "classification reasoning.",
-    inputSchema: z.object({
-      rows: z
-        .array(
-          z.object({
-            ticker: z.string().min(1).max(40).describe("Fund/ETF/stock code exactly as printed."),
-            englishName: z.string().max(200).optional().describe("Human-readable name if shown."),
-            kind: z
-              .enum(["buy", "sell", "dividend", "fee", "split", "reinvest"])
-              .optional()
-              .describe("Transaction type read off the row; omit only if truly unreadable."),
-            tradeDate: z
-              .string()
-              .optional()
-              .describe("ISO date YYYY-MM-DD — inherit the nearest date header above the row."),
-            units: z.number().positive().optional().describe("Units bought/sold, if shown."),
-            pricePerUnit: z
-              .number()
-              .positive()
-              .optional()
-              .describe("NAV / price per unit, if shown."),
-            amount: z
-              .number()
-              .positive()
-              .optional()
-              .describe("Baht amount of the transaction (unsigned magnitude)."),
-            fee: z
-              .number()
-              .min(0)
-              .optional()
-              .describe("Fee / front-end charge on this row, if any."),
-          }),
-        )
-        .min(1)
-        .max(200)
-        .describe("One entry per transaction row."),
-      source: z
-        .string()
-        .max(80)
-        .optional()
-        .describe("Provenance label shown in the UI (e.g. brokerage name)."),
-      note: z
-        .string()
-        .max(300)
-        .optional()
-        .describe("One short line shown above the table (e.g. what was read from the image)."),
-    }),
-    execute: async ({ rows, source, note }) => {
-      // The `transactionsImport` field carries the shape ChatScreen's
-      // TransactionsImportCard expects; the client picks it off the stream and
-      // renders the table, which opens the importer (RecordSheet txnSeed →
-      // trade rows). No DB mutation here — saving happens in the importer.
-      const out = rows.map((r) => ({
-        ticker: r.ticker.trim(),
-        englishName: r.englishName?.trim(),
-        kind: r.kind,
-        tradeDate: r.tradeDate?.trim(),
-        units: r.units,
-        pricePerUnit: r.pricePerUnit,
-        amount: r.amount,
-        fee: r.fee,
-      }));
-      return {
-        ok: true as const,
-        transactionsImport: {
-          rows: out,
-          source: source?.trim() ?? null,
-          note: note?.trim() ?? null,
-        },
-        message:
-          `Drafted ${out.length} transaction${out.length === 1 ? "" : "s"} — review and import ` +
-          "them on the table below.",
       };
     },
   });
@@ -1885,12 +1231,6 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
     read_performance,
     read_plan,
     read_journal,
-    write_journal,
-    propose_plan_edit,
-    propose_target_model,
-    propose_holding,
-    propose_holdings_import,
-    propose_transactions_import,
     find_funds,
     find_cheaper_alternatives,
     find_us_securities,

@@ -205,7 +205,7 @@ for **different reasons** (don't merge them):
 
 | Job | Reason | Scope |
 |---|---|---|
-| `jobs:refresh-market` | **Freshness** | NAV for *held* positions + tracked indicators only. Small daily timer. |
+| `jobs:refresh-market` | **Freshness** | NAV for *held* positions + the USD/THB rate only. Small daily timer. |
 | `jobs:prewarm-nav` | **Coverage** | NAV/AUM for *every registered fund* (~2,300), at `range: "max"`. Heavy one-off backfill + optional daily append. |
 
 Prewarm is why the screener's return/size columns and a cold fund-detail open
@@ -224,7 +224,7 @@ touching the portfolio "All" chart:
 - **Held non-fund positions → deep, proactively.** A `market`-sourced holding
   (a foreign ETF, gold, an index held as a position) has no coverage job of its
   own (prewarm is Thai-fund-only), so the **freshness** job (`refresh-market`)
-  warms *held* `market` refs to `max` — distinct from indicators and held funds,
+  warms *held* `market` refs to `max` — distinct from held funds,
   which stay shallow. The portfolio "All" chart is then deep on first open with
   no cold on-demand backfill, bounded only by that provider's free-tier history.
   This doesn't breach the freshness/coverage boundary: the boundary is *scope*

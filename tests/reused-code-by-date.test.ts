@@ -5,14 +5,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/api/with-db", () => ({ withDb: (fn: () => unknown) => fn() }));
 
 import { GET as getUnderCode } from "@/app/api/fund-classes/under-code/route";
-import { POST as postProposal } from "@/app/api/holdings/propose/route";
 import { POST as postTransactions } from "@/app/api/transactions/route";
 import { runWithDbContext } from "@/lib/db/context";
 import { createBucket } from "@/lib/db/queries/buckets";
 import { listHoldings } from "@/lib/db/queries/holdings";
 import { deleteHoldingViaLedger } from "@/lib/db/queries/project-holdings";
 import { fundCatalog, fundShareClasses, holdings as holdingsTable } from "@/lib/db/schema";
-import { applyHoldingProposal } from "@/lib/portfolio/apply-holding-proposal";
 import {
   FundChoiceError,
   fundChoicesFor,
@@ -433,64 +431,6 @@ describe("recording under a reused code", () => {
     );
     expect(res.status).toBe(201);
     expect((await res.json()).linkedTo).toMatchObject([{ projId: "P-CLOSED", by: "date" }]);
-  });
-
-  it("adds an Advisor holding to the picked fund and says which", () => {
-    const result = run(() =>
-      applyHoldingProposal({
-        bucketId: "b1",
-        ticker: CODE,
-        englishName: "Example",
-        units: 5,
-        quoteSource: "thai_mutual_fund",
-        fundProjId: "P-ACTIVE",
-      }),
-    );
-    expect(result.ok).toBe(true);
-    expect(result.linkedTo).toMatchObject([{ projId: "P-ACTIVE", by: "choice" }]);
-    expect(boundTo()).toBe("P-ACTIVE");
-  });
-
-  it("refuses an Advisor holding of a fund that closed before today", async () => {
-    record(row(5));
-    const res = await run(() =>
-      postProposal(
-        new Request("http://localhost/api/holdings/propose", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            bucketId: "b1",
-            ticker: CODE,
-            englishName: "Example",
-            units: 5,
-            quoteSource: "thai_mutual_fund",
-            fundProjId: "P-CLOSED",
-          }),
-        }),
-      ),
-    );
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({
-      error: "fund_choice",
-      message: expect.stringContaining("so it can't be the fund of EXAMPLE-REUSED"),
-    });
-    // Refused before the write: only the first buy is there.
-    expect(listHoldingsIn("b1")).toHaveLength(1);
-    expect(boundTo()).toBe("P-ACTIVE");
-  });
-
-  it("refuses an Advisor holding for a fund that never carried the code", () => {
-    const result = run(() =>
-      applyHoldingProposal({
-        bucketId: "b1",
-        ticker: CODE,
-        englishName: "Example",
-        units: 5,
-        quoteSource: "thai_mutual_fund",
-        fundProjId: "P-OTHER",
-      }),
-    );
-    expect(result).toMatchObject({ ok: false, error: "fund_choice" });
   });
 
   describe("the funds under a code, for the Record sheet", () => {

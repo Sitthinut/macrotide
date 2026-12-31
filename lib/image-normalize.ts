@@ -1,9 +1,8 @@
 "use client";
 
-// Shared client-side image normalization for everything we hand to the vision
-// model — the Advisor chat AND the Add-to-portfolio importer. Both call the SAME
-// model (google/gemini-2.5-flash), so they send the SAME image: resized to a
-// 2048px longest side and re-encoded as JPEG 0.8.
+// Client-side image normalization for the screenshots the Add-to-portfolio importer
+// hands to the vision model: resized to a 2048px longest side and re-encoded as
+// JPEG 0.8.
 //
 // Why these numbers: the model reads detail from 768px tiles, so 2048px is
 // plenty to resolve dense Thai fund tables while bounding tile/token cost; real

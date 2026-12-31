@@ -2,8 +2,8 @@
 
 // The notice for an entry under a shared code (a closed fund's code taken by a live
 // one): which fund it saves to and why, with a compact choice to change it. It stays
-// put while the choice changes; only its sentence does. The Record sheet and the Advisor's
-// holding card show it; the rule is lib/portfolio/reused-code.ts, the same one the
+// put while the choice changes; only its sentence does. The Record sheet
+// shows it; the rule is lib/portfolio/reused-code.ts, the same one the
 // server applies when it saves.
 
 import { useEffect, useMemo, useState } from "react";

@@ -9,13 +9,11 @@
 // baseline and the ratchet re-baselines on re-suppression.
 //
 // The reason chip drives ONLY the deterministic resurface policy
-// (action-item-resurface.ts). It is deliberately NOT auto-captured into memory:
+// (action-item-resurface.ts). It is deliberately NOT kept as a preference:
 // the fee-creep suggestion it rejects is sometimes a genuine like-for-like swap
 // (e.g. two S&P 500 trackers) but not reliably — it matches on asset class +
 // region, not the tracked index, so it can pair funds that aren't comparable.
-// Minting a durable preference from a reject is therefore too noisy to trust. A
-// trustworthy reject→Advisor signal can return once suggestion quality + a "not
-// comparable" reason exist (tracked separately).
+// Minting a durable preference from a reject is therefore too noisy to trust.
 
 import { NextResponse } from "next/server";
 import { withDb } from "@/lib/api/with-db";

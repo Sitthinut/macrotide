@@ -48,8 +48,8 @@ function apiKey(): string | undefined {
 // Grow/Pro-only), but it DOES serve the US-listed tracking ETFs. So for the
 // real-index canonical symbols we map to the ETF proxy here: Twelve Data is the
 // ETF-proxy fallback layer in the chain, used only when the keyed real-index
-// providers (FMP/EODHD) are absent or fail. The daily % move — what the Markets
-// screen shows — tracks the index even though the absolute level is the ETF's.
+// providers (FMP/EODHD) are absent or fail. The daily % move
+// tracks the index even though the absolute level is the ETF's.
 const SYMBOL_MAP: Record<string, string> = {
   // Indices → free-tier ETF proxies (real levels need FMP/EODHD upstream).
   "^GSPC": "SPY", // S&P 500

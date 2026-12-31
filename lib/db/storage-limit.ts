@@ -316,7 +316,7 @@ export function storageRefusalOf(error: unknown): StorageRefusal | null {
 /** What a person reads when a write is refused. */
 export const STORAGE_MESSAGES: Record<StorageRefusal, string> = {
   storage_full:
-    "Your storage is full, so this wasn't saved. Everything you have is still here. To make room, delete chats you no longer need, then choose Delete forever in Deleted chats, or remove old journal entries.",
+    "Your storage is full, so this wasn't saved. Everything you have is still here. To make room, delete old journal entries, transactions or portfolios you no longer need.",
   database_full:
     "Macrotide can't save anything new right now. Everything you have is still here. Please try again later.",
 };
@@ -338,19 +338,4 @@ export function storageUse(
     limitBytes: guard?.max ?? 0,
     closed: guard?.closed === 1,
   };
-}
-
-/**
- * Which limit would refuse `bytes` more, for work that costs something before its
- * result is saved (a model's reply). Null when there is room.
- */
-export function storageRefusalFor(
-  sqlite: Database.Database,
-  userId: string | null,
-  bytes: number,
-): StorageRefusal | null {
-  const use = storageUse(sqlite, userId ?? "");
-  if (use.closed) return "database_full";
-  if (userId && use.limitBytes > 0 && use.usedBytes + bytes > use.limitBytes) return "storage_full";
-  return null;
 }

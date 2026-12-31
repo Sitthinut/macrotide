@@ -8,10 +8,7 @@ import type { QuoteSource } from "@/lib/market/sources";
 /**
  * Image OCR for the "Add holdings" flow. The user uploads a broker-app
  * screenshot; we ask an OpenRouter vision model to transcribe what it sees
- * into plain text and return that string for downstream use — currently the
- * UI surfaces the transcription to the user, and in the future the advisor
- * agent will turn it into structured holdings rows via chat tool calls
- * (the in-chat vision follow-up).
+ * into plain text and return that string for downstream use.
  *
  * **Why pure transcription instead of structured JSON.** Earlier iterations
  * asked the model to return a Zod-validated `{ rows: ProposedRow[] }`. Free
@@ -24,8 +21,7 @@ import type { QuoteSource } from "@/lib/market/sources";
  * Pure-text transcription compiles to a single `generateText` call that works
  * across every image-capable model. The reasoning that used to happen inside
  * the OCR call (which line is a ticker? which number is units vs. total
- * value?) is deferred to either the user (read the transcription, fill rows
- * manually) or a future advisor flow.
+ * value?) is deferred to the user (read the transcription, fill rows manually).
  *
  * Defaults to a `google/gemini-2.5-flash-lite,google/gemini-3.1-flash-lite`
  * chain (primary,fallback). Override with `OCR_MODELS` (comma-separated) — see
@@ -137,9 +133,8 @@ export interface ProposedRow {
 // from OpenRouter ("No endpoints found", observed 2026-05) which silently
 // broke this endpoint; both the free and paid variants 404'd. The
 // replacement is a maintained, no-train-by-default provider. This OCR utility
-// is intentionally NOT tier-gated — it's a bounded, rate-limited one-shot
-// (unlike the open-ended chat advisor, which the free-tier invariant guards),
-// so it uses the same model for every user for identical UX.
+// is intentionally NOT tier-gated — it's a bounded, rate-limited one-shot, so it
+// uses the same model for every user for identical UX.
 //
 // On primary failure (HTTP 429 / provider error) the route catches
 // OcrProviderUnavailableError, retries once against the fallback model, and only

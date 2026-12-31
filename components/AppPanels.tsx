@@ -4,7 +4,6 @@ import { move } from "@dnd-kit/helpers";
 import { DragDropProvider } from "@dnd-kit/react";
 import { useSortable } from "@dnd-kit/react/sortable";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
-import { ChatThreadList } from "@/components/ChatThreadList";
 import { Icon } from "@/components/Icon";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import {
@@ -16,13 +15,10 @@ import {
 import { invalidate } from "@/lib/fetchers/swr";
 import { computeHealth, summarizeHealth } from "@/lib/portfolio/health";
 import type { Portfolio } from "@/lib/static/types";
-import { useChatUi } from "@/lib/stores/chat-ui";
 import { usePortfolioUi } from "@/lib/stores/portfolio-ui";
 import { useOverlayScrollbar } from "@/lib/useOverlayScrollbar";
 
-export type AppId = "chat" | "portfolios" | "plan" | "notes";
-
-const CHAT_VIEW_STORAGE_KEY = "macrotide-chat-view";
+export type AppId = "portfolios" | "plan" | "notes";
 
 /**
  * A panel scroll body with the desktop/tablet overlay scrollbar.
@@ -53,8 +49,8 @@ function PanelScrollBody({
   );
 }
 
-// Shared "expand to full" toggle (issue #95). Carried by every panel head so the
-// behavior is identical across Advisor, Portfolios, Plan, and Notes. The button
+// Shared "expand to full" toggle. Carried by every panel head so the
+// behavior is identical across Portfolios, Plan, and Notes. The button
 // is absent when `onToggleMax` is — e.g. on the tablet/mobile shells that don't
 // wire it up — so a head without maximize support just renders nothing extra.
 interface PanelMaxProps {
@@ -80,16 +76,13 @@ function PanelMaxButton({ maxed, onToggleMax }: PanelMaxProps) {
 
 interface PanelHeaderProps extends PanelMaxProps {
   title: string;
-  showDot?: boolean;
   onClose: () => void;
 }
 
-function PanelHeader({ title, showDot, onClose, maxed, onToggleMax }: PanelHeaderProps) {
+function PanelHeader({ title, onClose, maxed, onToggleMax }: PanelHeaderProps) {
   return (
     <div className="ra-panel-head">
-      <div className="ra-panel-title">
-        {showDot && <span className="ra-dot"></span>} {title}
-      </div>
+      <div className="ra-panel-title">{title}</div>
       <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
         <PanelMaxButton maxed={maxed} onToggleMax={onToggleMax} />
         <button className="icon-btn" onClick={onClose} aria-label="Close">
@@ -97,129 +90,6 @@ function PanelHeader({ title, showDot, onClose, maxed, onToggleMax }: PanelHeade
         </button>
       </div>
     </div>
-  );
-}
-
-export function ChatPanel({
-  chatSlotRef,
-  onClose,
-  maxed,
-  onToggleMax,
-}: {
-  /** Registers this panel's chat body as the mount-point for the single
-      persistent ChatScreen (owned by App; see its chatHost note). The conversation
-      lives in App and is re-parented here, so it survives the mobile↔wide swap. */
-  chatSlotRef: (el: HTMLElement | null) => void;
-  onClose: () => void;
-  /** Panel "expand to full" state + toggle (issue #95); shared with the other panels. */
-  maxed?: boolean;
-  onToggleMax?: () => void;
-}) {
-  // In-panel view swap (Option B): the chat body and the thread list share one
-  // panel. "All chats" swaps to the list; the back arrow returns to chat.
-  // Persist the sub-view across reloads/resize (mirrors the theme pattern).
-  const [view, setView] = useState<"chat" | "threads">(() => {
-    if (typeof window === "undefined") return "chat";
-    try {
-      const stored = window.localStorage.getItem(CHAT_VIEW_STORAGE_KEY);
-      if (stored === "chat" || stored === "threads") return stored;
-    } catch {}
-    return "chat";
-  });
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(CHAT_VIEW_STORAGE_KEY, view);
-    } catch {}
-  }, [view]);
-  // ChatScreen owns threadId/loadThread/newChat and stays mounted across the
-  // swap; we coordinate through the shared chat UI store so the list can
-  // highlight the active thread and drive load/new — no window-event handshake.
-  const { activeThreadId, requestLoadThread, requestNewChat } = useChatUi();
-
-  const selectThread = (id: string) => {
-    requestLoadThread(id);
-    setView("chat");
-  };
-  const startNewChat = () => {
-    requestNewChat();
-    setView("chat");
-  };
-
-  return (
-    <>
-      {view === "chat" ? (
-        <div className="ra-panel-head">
-          <div className="ra-panel-title">
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setView("threads")}
-              aria-label="All chats"
-              title="All chats"
-            >
-              <Icon name="menu" size={15} />
-            </button>
-            <span className="ra-dot"></span> Advisor
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-            <button
-              type="button"
-              className="chip-btn"
-              onClick={startNewChat}
-              title="Start a new conversation (⌘K)"
-            >
-              <Icon name="sparkle" size={12} /> New chat
-            </button>
-            <PanelMaxButton maxed={maxed} onToggleMax={onToggleMax} />
-            <button className="icon-btn" onClick={onClose} aria-label="Close">
-              <Icon name="close" size={14} />
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="ra-panel-head">
-          <div className="ra-panel-title">
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setView("chat")}
-              aria-label="Back to chat"
-              title="Back to chat"
-            >
-              <Icon name="arrow-left" size={16} />
-            </button>
-            Chats
-          </div>
-          <button
-            type="button"
-            className="chip-btn"
-            onClick={startNewChat}
-            title="Start a new conversation (⌘K)"
-          >
-            <Icon name="sparkle" size={12} /> New
-          </button>
-        </div>
-      )}
-      {/* Mount-point for App's persistent ChatScreen (chatSlotRef). It stays
-          mounted across the in-panel chat↔threads swap (hidden via display:none,
-          not unmounted) AND across the mobile↔wide shell swap (re-parented, not
-          remounted) — so in-flight turns and the active thread always survive. */}
-      <div
-        ref={chatSlotRef}
-        className="ra-panel-body ra-chat-body"
-        style={view === "chat" ? undefined : { display: "none" }}
-      />
-      {view === "threads" && (
-        <ChatThreadList
-          variant="panel"
-          open
-          onClose={() => setView("chat")}
-          activeThreadId={activeThreadId}
-          onSelect={selectThread}
-          onNewChat={startNewChat}
-        />
-      )}
-    </>
   );
 }
 
@@ -482,24 +352,6 @@ export function PlanPanel({
           >
             {headline.title}
           </div>
-          <button
-            type="button"
-            className="btn ghost sm"
-            style={{ marginTop: 8, gap: 4 }}
-            onClick={() =>
-              window.dispatchEvent(
-                new CustomEvent("ai-prompt", {
-                  detail: {
-                    display: headline.prompt,
-                    send: headline.prompt,
-                    context: { screen: "portfolio", intent: "health_review" },
-                  },
-                }),
-              )
-            }
-          >
-            <Icon name="chat" size={12} /> Discuss
-          </button>
         </div>
 
         <div

@@ -17,5 +17,5 @@ export function proxy(req: NextRequest): NextResponse {
 // Next keeps a copy of the body of every request that passes here, so the routes
 // that take large ones stay out of it and make both checks themselves.
 export const config = {
-  matcher: "/api/((?!chat$|import/image$|import/broker/ingest$).*)",
+  matcher: "/api/((?!import/image$|import/broker/ingest$).*)",
 };

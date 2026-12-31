@@ -9,7 +9,6 @@ import {
   feeCheckInlineIntro,
   feeCheckSummary,
   feeChecksButtonLabel,
-  feeSwitchPrompt,
   orderFeeChecks,
   presentFeeChecks,
 } from "./fee-creep-presentation";
@@ -153,58 +152,5 @@ describe("feeCheckCardSummary", () => {
   it("is empty when there is no saving", () => {
     expect(feeCheckCardSummary(finding({ savingsPp: 0 }))).toBe("");
     expect(feeCheckCardSummary(finding({ savingsPp: -0.1 }))).toBe("");
-  });
-});
-
-describe("feeSwitchPrompt", () => {
-  it("scopes the prompt to the held fund + its cheapest alternative", () => {
-    const p = feeSwitchPrompt(finding());
-    expect(p).not.toBeNull();
-    if (!p) return;
-    expect(p.send).toBe(p.display);
-    expect(p.send).toContain("EXAMPLE-FUND-A");
-    expect(p.send).toContain("1.50% TER");
-    // The cheapest alternative (alternatives[0]) drives the comparison.
-    expect(p.send).toContain("EXAMPLE-FUND-B");
-    expect(p.send).toContain("1.05%");
-    expect(p.context).toEqual({
-      screen: "portfolio",
-      intent: "fee_switch",
-      subject: "EXAMPLE-FUND-A",
-      signals: {
-        heldTer: 1.5,
-        alternative: "EXAMPLE-FUND-B",
-        altTer: 1.05,
-        assetClass: "equity",
-      },
-    });
-  });
-
-  it("falls back to a generic asset class when none is set", () => {
-    const p = feeSwitchPrompt(finding({ assetClass: null }));
-    expect(p?.context.signals.assetClass).toBe("same-class");
-    expect(p?.send).toContain("comparable same-class exposure");
-  });
-
-  it("returns null when there is no alternative to switch into", () => {
-    expect(feeSwitchPrompt(finding({ alternatives: [] }))).toBeNull();
-  });
-});
-
-// The Portfolio tab now carries ONE section-level "Ask advisor" for the whole
-// fee-check section: it scopes the single prompt to the most material finding
-// (biggest annual saving) and its cheapest alternative. These helpers compose to
-// that selection, so the screen and tests share one source of truth.
-describe("section-level Ask advisor selection", () => {
-  it("scopes the section prompt to the most material finding (biggest saving)", () => {
-    const findings = [
-      finding({ heldTicker: "SMALL", savingsPp: 0.1 }),
-      finding({ heldTicker: "BIG", savingsPp: 0.8 }),
-      finding({ heldTicker: "MID", savingsPp: 0.4 }),
-    ];
-    const top = orderFeeChecks(findings)[0];
-    expect(top.heldTicker).toBe("BIG");
-    const prompt = feeSwitchPrompt(top);
-    expect(prompt?.context.subject).toBe("BIG");
   });
 });

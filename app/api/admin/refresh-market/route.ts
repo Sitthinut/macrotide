@@ -1,5 +1,5 @@
-// Internal admin endpoint: refreshes cached market data for every indicator in
-// the catalog + every ticker present in `holdings`. Designed to be called from
+// Internal admin endpoint: refreshes cached market data for every ticker
+// present in `holdings`, plus USD/THB. Designed to be called from
 // a cron job — but the scheduled path is now a systemd timer running
 // `npm run jobs:refresh-market` (scripts/refresh-tracked-market.ts), which
 // invokes the same `refreshTrackedMarket` job this route does. Both share the
@@ -16,7 +16,6 @@
 import { NextResponse } from "next/server";
 import { requireOwner } from "@/lib/api/require-owner";
 import { refreshTrackedMarket } from "@/lib/jobs/refresh-tracked-market";
-import { INDICATOR_CATALOG } from "@/lib/market/indicators";
 
 export async function POST() {
   const denied = await requireOwner();
@@ -38,6 +37,5 @@ export async function GET() {
 
   return NextResponse.json({
     hint: "POST this endpoint to refresh market data (provider-chain cache).",
-    indices: INDICATOR_CATALOG.map((i) => i.symbol),
   });
 }

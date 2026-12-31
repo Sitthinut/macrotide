@@ -13,8 +13,8 @@ defined in the canonical
 | Toggle | Env var | Default | Effect |
 | --- | --- | --- | --- |
 | Passkey auth | `AUTH_DISABLED=1` to opt out | required | Bounces visitors to `/login` until a passkey login. |
-| Demo button | (always on) | available | Anyone can spin up an isolated in-memory SQLite, capped at 10 chat turns. |
-| AI key | `OPENROUTER_API_KEY` | unset | Without it, chat returns a friendly stub message; rest of the app works. |
+| Demo button | (always on) | available | Anyone can spin up an isolated in-memory SQLite. |
+| AI key | `OPENROUTER_API_KEY` | unset | Without it, importing from a screenshot answers 503; the rest of the app works. |
 
 ## Sign-in methods
 
@@ -26,7 +26,7 @@ the other later. The `/login` screen shows:
 - **Continue with passkey** — sign in with a passkey on this device.
 - **Create account** (a quiet text link) — registers a passkey. Collects **only a
   name** (no email), guarded by a **Turnstile** gate when configured.
-- **Try the demo** — spins an isolated, in-memory SQLite with capped chat.
+- **Try the demo** — spins an isolated, in-memory SQLite.
 
 Setup commands live in [local development](../how-to/local-development.md) and
 [deploy](../how-to/deploy.md).
@@ -101,50 +101,23 @@ issuer derive from `PUBLIC_APP_URL`. Full detail: [mcp.md](./mcp.md).
 
 ## AI provider — OpenRouter
 
-`/api/chat` resolves the model based on whether the request carries a demo cookie:
+Macrotide calls a model for one thing: reading a screenshot someone imports
+(`POST /api/import/image`). The model is `OCR_MODELS`, a `primary,fallback` chain, the
+same for every user; why these two is in
+[inference-strategy.md](../explanation/inference-strategy.md). OpenRouter gives one key
+and one bill for whichever model is chosen. The demo can't read screenshots.
 
-```text
-                    demo cookie?
-                  /              \
-                yes               no
-                 |                 |
-   resolveDemoProvider()   resolveOwnerProvider()
-   DEMO_OPENROUTER_API_KEY OPENROUTER_API_KEY
-   defaults: openrouter/free   defaults: openrouter/auto
-   capped at 10 turns      no cap, rate-limited
-```
+### Daily allowance
 
-### Why one provider
+Two caps per signed-in user are checked before a picture is sent (either one refuses the
+import, both reset at UTC midnight):
 
-OpenRouter proxies every major model behind one API:
+- **Token cap** — `DAILY_TOKEN_BUDGET_PUBLIC` (default 20k tokens/day) or
+  `DAILY_TOKEN_BUDGET_TRUSTED` (200k), by the user's tier. Always on.
+- **Cost cap** — `DAILY_CENTS_BUDGET_PUBLIC` / `_TRUSTED` (US cents/day). **Off unless
+  set.** The estimate uses `MODEL_PRICES` (USD/Mtok) over a built-in table.
 
-- Anthropic Claude · OpenAI GPT · Google Gemini · Meta Llama · Mistral · DeepSeek · Qwen · ...
-- One key, one billing surface, one set of telemetry.
-- Zero-cost router (`openrouter/free`) covers demo use without billing.
-- Pay per-token credit; load up via the OpenRouter dashboard.
-
-If you want a specific model, set `TRUSTED_TIER_MODELS` to any id from [openrouter.ai/models](https://openrouter.ai/models). It's a comma-separated fallback chain — the first model is tried first, and the next one is used if the previous fails. The default `openrouter/auto` lets OpenRouter pick the best model per prompt. `TRUSTED_TIER_MODELS` also serves `tier='trusted'` users.
-
-### Tier model selection + spend caps
-
-A `tier='public'` user's chat model comes from its **own** `PUBLIC_TIER_MODELS` var
-(default `openrouter/free`), never from `TRUSTED_TIER_MODELS` — so a trusted-chain change
-can't widen public access. To lift public-tier quality, point it at a cheap paid
-model:
-
-```sh
-PUBLIC_TIER_MODELS=google/gemini-2.5-flash
-```
-
-Public-tier spend is bounded by two caps, checked before each request (either
-tripping blocks the turn, both reset at UTC midnight):
-
-- **Token cap** — `DAILY_TOKEN_BUDGET_PUBLIC` (default 20k tokens/day). Always on.
-- **Cost cap** — `DAILY_CENTS_BUDGET_PUBLIC` (US cents/day). **Off unless set**; the
-  right bound for a paid model with asymmetric in/out pricing. The per-turn cost
-  estimate reads `MODEL_PRICES` (USD/Mtok), so set that to match `PUBLIC_TIER_MODELS`.
-
-Owner / `AUTH_DISABLED` mode is never metered. Full var table:
+`AUTH_DISABLED` mode is never metered. Full var table:
 [configuration.md § Quotas + tier gating](./configuration.md#quotas--tier-gating).
 
 ### Account-level spend guard
@@ -154,7 +127,7 @@ The per-user caps above bound a single user. A separate, server-run probe
 watches the **whole account's** OpenRouter spend against the key's monthly limit —
 read live from `GET /api/v1/key`, so the cap lives only in the OpenRouter dashboard
 and never drifts into the repo. It warns as spend nears the limit, before the 403
-that would otherwise break all chat with no warning. Set the key's monthly limit in
+that would otherwise stop every screenshot import with no warning. Set the key's monthly limit in
 the OpenRouter dashboard; spend thresholds are CLI flags on the server job. The
 read is retried on a transient hiccup so a momentary blip doesn't false-alarm. An
 optional `OPENROUTER_BUDGET_HEARTBEAT_URL` does double duty: on a warn or critical
@@ -164,44 +137,9 @@ a dead-man liveness signal. It withholds the ping on critical and indeterminate,
 a critical alert stays a sustained incident and a persistently unreadable API
 surfaces via the dead-man. The job unit + monitor wiring are server-side ops.
 
-### In-chat vision
-
-On an image-bearing chat turn the chat driver stays on the turn (it can't see
-pixels) and reads the image by calling the Advisor's `examine_image` tool, which
-runs its **own** `VISION_CHAT_MODELS` (default
-`google/gemini-2.5-flash-lite,google/gemini-3.1-flash-lite`), not the text
-chains — for the same reason `PUBLIC_TIER_MODELS` is separate: public-tier vision
-derives from a dedicated var and can't widen `TRUSTED_TIER_MODELS`/`PUBLIC_TIER_MODELS`.
-Owner, trusted, and public all use it; public-tier image turns stay bounded by the
-same daily token + optional cents caps above. A chart/factsheet the user is
-reasoning about can escalate to a stronger `VISION_CHAT_ESCALATE_MODELS` (owner/
-trusted only, unset by default). Set `VISION_CHAT_MODELS=off` to
-disable inline chat vision entirely (image turns then get a stub pointing at the
-Add-holdings importer). Demo image upload is **off** unless `DEMO_VISION` is set,
-and when on uses the demo key, bounded by the 10-turn demo cap. Attached images
-are sent to the vision provider to answer the turn and cached only in the user's
-browser for the session — never stored on the server (see [SECURITY.md](../../SECURITY.md)).
-
-The public, demo, and ancillary (title/extract) paths also send
-`reasoning: { effort: "none" }` so a reasoning-capable model the router picks
-doesn't spend hidden chain-of-thought (billed at the output rate, ~8–29s/turn
-vs ~2s) on a turn that doesn't need it. Owner/trusted keep their model-default
-reasoning. Rationale + the when-to-reason policy:
-[inference-strategy.md § Reasoning-token policy](../explanation/inference-strategy.md).
-
-### Demo provider isolation
-
-Demo chat is routed through `DEMO_OPENROUTER_API_KEY`. If unset, it falls back to `OPENROUTER_API_KEY` — that's fine when paired with the `openrouter/free` default model (zero-cost, no billing impact). For stricter isolation, create a second OpenRouter account with prepaid limits and use a separate key.
-
-The `openrouter/free` router picks among ~25 free-tier models per request (volunteer GPUs; subject to OpenRouter's rate limits). For a pinned free model:
-
-```sh
-DEMO_TIER_MODELS=meta-llama/llama-3.3-70b-instruct:free
-```
-
 ## Market data providers (indices / FX / stocks)
 
-Markets-screen indicators and any `market`-sourced holding resolve through a
+Any `market`-sourced symbol (a US stock or ETF, an index, gold, a currency) resolves through a
 provider chain, tried preferred → fallback. Each provider only matches the
 symbols it actually serves, and the keyed ones **drop out of the chain entirely
 when their env var is unset** — so the app degrades gracefully from real index
@@ -217,7 +155,7 @@ FMP (keyed, REAL US indices)
 
 Every upstream fetch is bounded by a 10-second timeout
 (`lib/market/providers/http.ts`), so a hung provider throws and the chain moves on
-rather than stalling the request or the Advisor tool waiting on it.
+rather than stalling the request or the agent waiting on it.
 
 | Provider | Env var | Free tier | Serves |
 | --- | --- | --- | --- |
@@ -285,7 +223,7 @@ good value is served stale rather than blanked.
 
 ## Rate limiting
 
-`/api/chat` is limited to **20 requests/minute** and `/api/import/image` to **10/minute**, per signed-in user (per address without one, as in the demo). A user can have **3** of those running at once, and 3 titles or memory extractions beside them ([lib/ai/in-flight.ts](../../lib/ai/in-flight.ts)): the daily caps are checked before a call and counted after it, so this bounds how far requests sent together can pass them. A reply is ended after **5 minutes** in all and a shorter call after **90 seconds**, so one that never answers gives its place back. Demo sessions add a **10-turn-per-session** cap on top. All are in-memory; replace with Upstash/Redis when you go multi-instance.
+`/api/import/image` is limited to **10 requests/minute** per signed-in user, and a user can have **3** running at once ([lib/ai/in-flight.ts](../../lib/ai/in-flight.ts)): the daily caps are checked before a call and counted after it, so this bounds how far requests sent together can pass them. A model call is ended after **90 seconds**, so one that never answers gives its place back. `OCR_GLOBAL_LIMIT_PER_MIN` caps model calls across everyone. All are in-memory; replace with Upstash/Redis when you go multi-instance.
 
 Limits by address count an IPv6 /64 as one visitor, and an IPv4 address written as IPv6 as that IPv4 address (`clientIp` in [lib/api/rate-limit.ts](../../lib/api/rate-limit.ts)).
 
@@ -297,7 +235,7 @@ Some ceilings are shared by everyone, and each caller has a smaller part of them
 |---|---|---|
 | 600 token calls a minute | 60 a minute per user | Only grants this server issued |
 | 60 requests a minute naming an app nobody has approved yet (its metadata document is fetched) | 10 a minute per address, 20 per app host | Approved apps never count, so they keep working |
-| 200 demo messages an hour | 40 an hour per address (four whole demos) | Only messages that can be answered |
+| `OCR_GLOBAL_LIMIT_PER_MIN` model calls a minute | Twice that in ten minutes per user | Every call that reads a screenshot |
 | 500 price series an hour fetched from a provider for demos | 100 an hour per address (a signed-in user: 500 an hour of their own) | Only series nobody has fetched that day; past it, cached prices are served |
 | 60 screenshot model calls a minute (`OCR_GLOBAL_LIMIT_PER_MIN`) | Twice that in ten minutes per user (60 screenshots by default) | Only readable images |
 
@@ -307,7 +245,7 @@ The demo-message and screenshot ones bound real spending. The OAuth ones are in 
 
 The app is one process, and SQLite reads and the math on them run to the end before anything else can. So each caller's database work goes one block at a time, with other people's requests let in between ([lib/api/work-turns.ts](../../lib/api/work-turns.ts)). After 2 seconds of work in a minute a caller's blocks are spaced out to leave others half the time; after **20 seconds** (demo sessions too, each on its own count), or with 100 requests already waiting, they get 429 `busy` with `Retry-After` until the minute is over. The app's screens wait that long, then load again by themselves. `withDb`, the broker import token and every MCP tool take turns, and code that goes on to heavy work after waiting for something calls `nextTurn()`. There is no limit on how many people are signed in or use the app at once.
 
-Bodies over 2 MB (a sync, a chat with pictures) are held in memory while they arrive: **3** at once per caller, 20 in all, and none may take longer than 2 minutes (408 `too_slow`).
+Bodies over 2 MB (a sync, a screenshot) are held in memory while they arrive: **3** at once per caller, 20 in all, and none may take longer than 2 minutes (408 `too_slow`).
 
 ## Accounts and storage
 

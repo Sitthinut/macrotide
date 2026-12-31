@@ -6,19 +6,14 @@ import { describe, expect, it } from "vitest";
 import { freshMarketDb } from "@/tests/db-helpers";
 import { runWithDbContext } from "../db/context";
 import { createBucket, updateBucket } from "../db/queries/buckets";
-import { upsertFund } from "../db/queries/funds";
-import { listHoldings } from "../db/queries/holdings";
-import { listJournalEntries } from "../db/queries/journal";
-import { createModelPortfolio, listModelPortfolios } from "../db/queries/models";
+import { createJournalEntry } from "../db/queries/journal";
+import { createModelPortfolio } from "../db/queries/models";
 import { getPlan, upsertPlan } from "../db/queries/plan";
 import { createHoldingViaLedger } from "../db/queries/project-holdings";
-import { upsertFundQuote } from "../db/queries/quotes";
-import { upsertShareClasses } from "../db/queries/share-classes";
 import { insertTransactions } from "../db/queries/transactions";
 import { upsertUsSecurities } from "../db/queries/us-securities";
 import * as schema from "../db/schema";
 import { persistPlanEdit } from "../portfolio/apply-plan-edit";
-import { quoteCacheKey } from "../portfolio/derive-rows";
 import { type PortfolioOutput, portfolioModelText } from "./shape";
 import { createAdvisorTools } from "./tools";
 
@@ -69,7 +64,7 @@ function run<T>(tool: { execute?: unknown }, args: T): Promise<unknown> {
   return (tool.execute as Exec<T>)(args);
 }
 
-describe("advisor tools — read_portfolio", () => {
+describe("read tools — read_portfolio", () => {
   it("computes allocation, concentration, and blended TER from real holdings", async () => {
     const out = (await withFresh(async () => {
       createBucket(BUCKET);
@@ -196,7 +191,7 @@ describe("advisor tools — read_portfolio", () => {
   });
 });
 
-describe("advisor tools — read_portfolio per-portfolio (Wave 1)", () => {
+describe("read tools — read_portfolio per-portfolio", () => {
   const TAX = { ...BUCKET, id: "tax", name: "Tax", typeLabel: "SSF" };
 
   async function seedTwoBuckets() {
@@ -369,7 +364,7 @@ describe("advisor tools — read_portfolio per-portfolio (Wave 1)", () => {
   });
 });
 
-describe("advisor tools — read_performance per-portfolio (Wave 1)", () => {
+describe("read tools — read_performance per-portfolio", () => {
   it("an unknown portfolio returns hasData=false with a matching message", async () => {
     const out = (await withFresh(async () => {
       createBucket(BUCKET);
@@ -381,7 +376,7 @@ describe("advisor tools — read_performance per-portfolio (Wave 1)", () => {
   });
 });
 
-describe("advisor tools — read_plan", () => {
+describe("read tools — read_plan", () => {
   it("returns markdown plus parsed spine sections", async () => {
     const out = (await withFresh(async () => {
       upsertPlan({ markdown: "## Risk\n- max 30% drawdown\n\n## Principles\n- index only" });
@@ -394,297 +389,39 @@ describe("advisor tools — read_plan", () => {
   });
 });
 
-describe("advisor tools — journal", () => {
-  it("write_journal persists and read_journal reads it back, filtered by tag", async () => {
+describe("read tools — journal", () => {
+  it("read_journal filters by tag and by kind, and says who wrote an entry", async () => {
     const out = (await withFresh(async () => {
-      const tools = createAdvisorTools({ userId: null });
-      await run(tools.write_journal, {
+      createJournalEntry({
         kind: "decision",
         title: "Rebalanced",
         body: "Trimmed VOO back to target.",
         tags: ["rebalance"],
+        source: "connected_app",
       });
-      await run(tools.write_journal, {
-        kind: "note",
-        body: "Untagged note.",
-      });
+      createJournalEntry({ kind: "note", body: "Untagged note." });
+      createJournalEntry({ kind: "question", body: "Asked in chat.", source: "advisor_tool" });
+      const tools = createAdvisorTools({ userId: null });
       const tagged = await run(tools.read_journal, { tag: "rebalance" });
-      const decisions = await run(tools.read_journal, { kind: "decision" });
-      return { tagged, decisions };
-    })) as {
-      tagged: { count: number; entries: { kind: string; tags: string[] }[] };
-      decisions: { count: number };
-    };
+      const notes = await run(tools.read_journal, { kind: "note" });
+      const asked = await run(tools.read_journal, { kind: "question" });
+      return { tagged, notes, asked };
+    })) as Record<
+      "tagged" | "notes" | "asked",
+      { count: number; entries: Record<string, unknown>[] }
+    >;
     expect(out.tagged.count).toBe(1);
-    expect(out.tagged.entries[0].tags).toContain("rebalance");
-    expect(out.decisions.count).toBe(1);
-  });
-
-  it("write_journal records advisor_tool source", async () => {
-    const rows = await withFresh(async () => {
-      const tools = createAdvisorTools({ userId: null });
-      await run(tools.write_journal, { kind: "note", body: "logged by advisor" });
-      return listJournalEntries();
+    expect(out.tagged.entries[0]).toMatchObject({
+      tags: ["rebalance"],
+      writtenBy: "a connected app, not the user",
     });
-    expect(rows).toHaveLength(1);
-    expect(rows[0].source).toBe("advisor_tool");
+    expect(out.notes.count).toBe(1);
+    expect(out.notes.entries[0].writtenBy).toBe("the user");
+    expect(out.asked.entries[0].writtenBy).toContain("not the user");
   });
 });
 
-describe("advisor tools — propose_plan_edit", () => {
-  it("emits a proposal in the card shape and does NOT mutate the plan", async () => {
-    const result = await withFresh(async () => {
-      upsertPlan({ markdown: "## Principles\n- index only" });
-      const tools = createAdvisorTools({ userId: null });
-      const out = (await run(tools.propose_plan_edit, {
-        section: "Principles",
-        add: "no individual stocks",
-        rationale: "User wants funds only.",
-      })) as { proposal: { section: string; add: string | null; rm: string | null } };
-      const planAfter = getPlan();
-      return { out, planAfter };
-    });
-    // Proposal carries the exact PlanProposal shape the card expects.
-    expect(result.out.proposal.section).toBe("Principles");
-    expect(result.out.proposal.add).toBe("- no individual stocks");
-    expect(result.out.proposal.rm).toBeNull();
-    // Crucially: proposing did NOT change the persisted plan.
-    expect(result.planAfter?.markdown).toBe("## Principles\n- index only");
-  });
-});
-
-describe("advisor tools — propose_holding", () => {
-  it("emits a holding in the card shape and does NOT write a holding", async () => {
-    const result = await withFresh(async () => {
-      createBucket(BUCKET);
-      const tools = createAdvisorTools({ userId: null });
-      const out = (await run(tools.propose_holding, {
-        ticker: "voo",
-        englishName: "Vanguard S&P 500 ETF",
-        units: 12.5,
-        avgCost: 400,
-        assetClass: "equity",
-        region: "US",
-        quoteSource: "market",
-        rationale: "Read from the statement.",
-      })) as {
-        ok: boolean;
-        holding: {
-          ticker: string;
-          englishName: string;
-          units: number;
-          avgCost: number | null;
-          assetClass: string | null;
-          quoteSource: string;
-          bucketId: string | null;
-        };
-      };
-      // Proposing must not have written anything.
-      const holdingsAfter = listHoldings();
-      return { out, count: holdingsAfter.length };
-    });
-    expect(result.out.ok).toBe(true);
-    // A custom (off-catalog) symbol keeps the typed case (#235); only a cataloged
-    // fund is normalized to its official catalog case.
-    expect(result.out.holding.ticker).toBe("voo");
-    expect(result.out.holding.englishName).toBe("Vanguard S&P 500 ETF");
-    expect(result.out.holding.units).toBe(12.5);
-    expect(result.out.holding.avgCost).toBe(400);
-    expect(result.out.holding.assetClass).toBe("equity");
-    expect(result.out.holding.quoteSource).toBe("market");
-    // Crucially: proposing did NOT insert a holding.
-    expect(result.count).toBe(0);
-  });
-
-  it("names the fund a holding under a reused code will be linked to", async () => {
-    const out = (await withFresh(async () => {
-      createBucket(BUCKET);
-      upsertFund({
-        projId: "P-CLOSED",
-        abbrName: "EXAMPLE-REUSED",
-        englishName: "Example Closed Fund",
-        status: "inactive",
-        initDate: "2020-01-01",
-        cancelDate: "2024-09-30",
-      });
-      upsertFund({
-        projId: "P-LIVE",
-        abbrName: "EXAMPLE-REUSED",
-        englishName: "Example Live Fund",
-        initDate: "2024-11-01",
-      });
-      upsertShareClasses([{ projId: "P-LIVE", className: "main", ticker: "EXAMPLE-REUSED" }]);
-      const tools = createAdvisorTools({ userId: null });
-      return run(tools.propose_holding, {
-        ticker: "EXAMPLE-REUSED",
-        englishName: "Example",
-        units: 10,
-        quoteSource: "thai_mutual_fund",
-        bucketId: BUCKET.id,
-        rationale: "Read from the statement.",
-      });
-    })) as { message: string };
-    expect(out.message).toContain(
-      "EXAMPLE-REUSED is a code more than one fund has used: this links to Example Live Fund (Open since Nov 1, 2024).",
-    );
-  });
-
-  it("defaults quoteSource to market and nulls absent optional fields", async () => {
-    const out = (await withFresh(async () => {
-      const tools = createAdvisorTools({ userId: null });
-      return run(tools.propose_holding, {
-        ticker: "K-USA-A",
-        englishName: "K US Equity",
-        units: 100,
-        rationale: "row 1",
-      });
-    })) as { holding: { quoteSource: string; avgCost: number | null; assetClass: string | null } };
-    expect(out.holding.quoteSource).toBe("market");
-    expect(out.holding.avgCost).toBeNull();
-    expect(out.holding.assetClass).toBeNull();
-  });
-
-  it("routes a value-only position into the reviewable importer (no units, no DB write)", async () => {
-    const result = await withFresh(async () => {
-      createBucket(BUCKET);
-      // NAV keyed by the composite source:TICKER — a catalog fund resolves to
-      // thai_mutual_fund, so value÷NAV derives the (estimated) unit count.
-      upsertFundQuote({
-        ticker: quoteCacheKey("thai_mutual_fund", "K-USA-A"),
-        nav: 20,
-        updatedAt: new Date().toISOString(),
-      });
-      upsertFund({
-        projId: "K-USA-A",
-        abbrName: "K-USA-A",
-        englishName: "K-USA-A",
-        assetClass: "equity",
-        fundType: "Equity",
-        status: "active",
-      });
-      upsertShareClasses([
-        { projId: "K-USA-A", className: "main", ticker: "K-USA-A", investorType: "retail" },
-      ]);
-      const tools = createAdvisorTools({ userId: null });
-      const out = (await run(tools.propose_holding, {
-        ticker: "k-usa-a",
-        englishName: "K US Equity",
-        value: 1000, // 1000 ÷ 20 = 50 units, derived (estimated), value kept as the fact
-        pl: 100,
-        rationale: "Read from a single-fund screenshot.",
-      })) as {
-        ok: boolean;
-        holding?: unknown;
-        holdingsImport: {
-          rows: Array<{ ticker: string; units?: number; estimated: boolean; quoteSource: string }>;
-          source: string | null;
-          note: string | null;
-        };
-      };
-      return { out, count: listHoldings().length };
-    });
-    expect(result.out.ok).toBe(true);
-    // Value-only → a holdingsImport batch, NOT a one-tap holding card.
-    expect(result.out.holding).toBeUndefined();
-    expect(result.out.holdingsImport.rows).toHaveLength(1);
-    const row = result.out.holdingsImport.rows[0];
-    expect(row.units).toBeCloseTo(50);
-    expect(row.estimated).toBe(true);
-    expect(row.quoteSource).toBe("thai_mutual_fund");
-    expect(result.out.holdingsImport.note).toBe("Read from a single-fund screenshot.");
-    // Proposing must not write a holding.
-    expect(result.count).toBe(0);
-  });
-});
-
-describe("advisor tools — propose_holdings_import", () => {
-  type ImportOut = {
-    ok: boolean;
-    holdingsImport: {
-      rows: Array<{
-        ticker: string;
-        units?: number;
-        avgCost?: number;
-        quoteSource: string;
-        estimated: boolean;
-        needsUnits: boolean;
-      }>;
-      source: string | null;
-      note: string | null;
-    };
-    message: string;
-  };
-
-  it("derives units from market NAV and returns the holdingsImport payload (no DB write)", async () => {
-    const result = await withFresh(async () => {
-      createBucket(BUCKET);
-      // NAV keyed by the composite source:TICKER, same as the importer (a catalog
-      // fund resolves to thai_mutual_fund).
-      upsertFundQuote({
-        ticker: quoteCacheKey("thai_mutual_fund", "K-USA-A"),
-        nav: 20,
-        updatedAt: new Date().toISOString(),
-      });
-      // Catalog-confirm the fund so the DB-backed source check reads it as a Thai
-      // fund (a priced production fund is always in the catalog).
-      upsertFund({
-        projId: "K-USA-A",
-        abbrName: "K-USA-A",
-        englishName: "K-USA-A",
-        assetClass: "equity",
-        fundType: "Equity",
-        status: "active",
-      });
-      upsertShareClasses([
-        { projId: "K-USA-A", className: "main", ticker: "K-USA-A", investorType: "retail" },
-      ]);
-      const tools = createAdvisorTools({ userId: null });
-      const out = (await run(tools.propose_holdings_import, {
-        rows: [
-          { ticker: "k-usa-a", value: 1000, pl: 100 }, // 1000 ÷ 20 = 50 units
-          { ticker: "VOO", units: 10, avgCost: 5 },
-        ],
-        source: "Broker",
-        note: "Read from a portfolio screenshot.",
-      })) as ImportOut;
-      return { out, count: listHoldings().length };
-    });
-    expect(result.out.ok).toBe(true);
-    expect(result.out.holdingsImport.rows).toHaveLength(2);
-    const usa = result.out.holdingsImport.rows[0];
-    expect(usa.units).toBeCloseTo(50);
-    expect(usa.estimated).toBe(true);
-    expect(usa.quoteSource).toBe("thai_mutual_fund");
-    expect(result.out.holdingsImport.rows[1].units).toBe(10);
-    expect(result.out.holdingsImport.source).toBe("Broker");
-    // Proposing must not write a holding.
-    expect(result.count).toBe(0);
-  });
-
-  it("honors an explicit per-row quoteSource override", async () => {
-    const out = (await withFresh(async () => {
-      const tools = createAdvisorTools({ userId: null });
-      // 'K-USA-A' would infer thai_mutual_fund; override forces market.
-      return run(tools.propose_holdings_import, {
-        rows: [{ ticker: "K-USA-A", units: 1, quoteSource: "market" }],
-      });
-    })) as ImportOut;
-    expect(out.holdingsImport.rows[0].quoteSource).toBe("market");
-  });
-
-  it("flags rows that still need a unit count in the message", async () => {
-    const out = (await withFresh(async () => {
-      const tools = createAdvisorTools({ userId: null });
-      return run(tools.propose_holdings_import, {
-        rows: [{ ticker: "K-NOPRICE-A", value: 500 }],
-      });
-    })) as ImportOut;
-    expect(out.holdingsImport.rows[0].needsUnits).toBe(true);
-    expect(out.message).toMatch(/need/i);
-  });
-});
-
-describe("accept path — persistPlanEdit", () => {
+describe("persistPlanEdit", () => {
   it("applies an additive edit into an existing section and persists it", async () => {
     const md = await withFresh(async () => {
       upsertPlan({ markdown: "## Principles\n- index only\n" });
@@ -708,7 +445,7 @@ describe("accept path — persistPlanEdit", () => {
   });
 });
 
-describe("advisor tools — find_us_securities", () => {
+describe("read tools — find_us_securities", () => {
   const SEED = [
     {
       symbol: "AAPL",
@@ -754,71 +491,5 @@ describe("advisor tools — find_us_securities", () => {
     })) as { count: number; message: string };
     expect(out.count).toBe(0);
     expect(out.message).toMatch(/find_funds/);
-  });
-});
-
-describe("advisor tools — propose_target_model", () => {
-  const mix = [
-    { label: "Global equity", ticker: "EXAMPLE-FUND-A", pct: 60, assetClass: "equity" as const },
-    { label: "Bonds", ticker: "EXAMPLE-FUND-B", pct: 40, assetClass: "bond" as const },
-  ];
-
-  it("emits a target proposal with estimated figures and writes nothing", async () => {
-    const result = await withFresh(async () => {
-      createBucket(BUCKET);
-      const tools = createAdvisorTools({ userId: null });
-      const out = (await run(tools.propose_target_model, {
-        name: "My 60/40",
-        mix,
-        target: "Core",
-        rationale: "A simple balanced mix.",
-      })) as {
-        ok: boolean;
-        targetProposal: {
-          modelId: string | null;
-          target: unknown;
-          figures: { expectedReturn: number; expectedVolatility: number };
-          allocation: { color: string }[];
-        };
-      };
-      return { out, models: listModelPortfolios() };
-    });
-    expect(result.out.ok).toBe(true);
-    expect(result.out.targetProposal.modelId).toBeNull();
-    expect(result.out.targetProposal.target).toEqual({
-      portfolioId: "core",
-      portfolioName: "Core",
-    });
-    expect(result.out.targetProposal.figures.expectedReturn).toBe(5.4);
-    expect(result.out.targetProposal.allocation.every((s) => s.color)).toBe(true);
-    expect(result.models).toHaveLength(0);
-  });
-
-  it("refuses to edit a built-in and a mix that doesn't add up to 100%", async () => {
-    const result = await withFresh(async () => {
-      createModelPortfolio({
-        id: "bi",
-        name: "Built-in",
-        builtIn: true,
-        allocation: [{ label: "Equity", pct: 100, color: "#000" }],
-      });
-      const tools = createAdvisorTools({ userId: null });
-      const builtIn = (await run(tools.propose_target_model, {
-        name: "Edit",
-        model: "bi",
-        mix,
-        rationale: "x",
-      })) as { ok: boolean; message: string };
-      const short = (await run(tools.propose_target_model, {
-        name: "Short",
-        mix: mix.slice(0, 1),
-        rationale: "x",
-      })) as { ok: boolean; message: string };
-      return { builtIn, short };
-    });
-    expect(result.builtIn.ok).toBe(false);
-    expect(result.builtIn.message).toContain("built-ins are read-only");
-    expect(result.short.ok).toBe(false);
-    expect(result.short.message).toContain("60%");
   });
 });

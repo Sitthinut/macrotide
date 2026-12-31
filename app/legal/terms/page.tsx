@@ -18,17 +18,17 @@ export default function TermsPage() {
       <p className="mt-prose-updated">Last updated: {LEGAL_LAST_UPDATED}</p>
 
       <div className="mt-prose-callout">
-        <strong>Macrotide is not financial advice.</strong> It is an informational and educational
-        companion only. Nothing here — including AI responses, scores, charts, or plan suggestions —
+        <strong>Macrotide is not financial advice.</strong> It is for information only. Nothing here
+        — including checks, charts, fund comparisons, or what a connected AI agent says about it —
         is financial, investment, tax, or legal advice, and using Macrotide does not create any
         advisory or fiduciary relationship. You alone are responsible for your decisions.
       </div>
 
       <h2>1. What Macrotide is</h2>
       <p>
-        Macrotide is an AI companion for Thai index investors. It helps you track holdings, plan
-        allocations, keep a journal, and chat with an AI assistant about your situation. It is meant
-        for personal, informational, and educational use.
+        Macrotide keeps a record of your investments, plan and journal, calculates figures from it,
+        and lets AI agents and other apps you connect use that record. It never trades or moves
+        money. It is meant for personal and informational use.
       </p>
       <p>
         This is a small personal and experimental project run by {operator} on a single server. It
@@ -39,10 +39,10 @@ export default function TermsPage() {
       <h2>2. Not financial advice</h2>
       <p>
         Macrotide does not provide financial, investment, tax, or legal advice and is not a licensed
-        adviser, broker, or fiduciary. Anything you see — including AI-generated responses, analysis
-        scores, allocation plans, and market figures — is for general information only and may be
-        delayed, incomplete, estimated, or simply wrong. Market data comes from third-party sources
-        and is not guaranteed to be accurate or timely.
+        adviser, broker, or fiduciary. Anything you see — including checks, allocation plans,
+        comparisons and market figures — is for general information only and may be delayed,
+        incomplete, estimated, or simply wrong. Market data comes from third-party sources and is
+        not guaranteed to be accurate or timely.
       </p>
       <p>
         You are solely responsible for your own investment decisions and their outcomes. Consider
@@ -67,11 +67,11 @@ export default function TermsPage() {
 
       <h2>5. AI and third-party services</h2>
       <p>
-        Chat messages and any statement images you upload for transcription are sent to OpenRouter
-        and the third-party language and vision model providers it routes to, in order to generate
-        responses. Don&apos;t paste anything you wouldn&apos;t want processed by those providers.
-        Availability, models, and limits may change at any time. See the{" "}
-        <a href="/legal/privacy">Privacy Policy</a> for how data is handled.
+        A screenshot you import is sent to OpenRouter and the third-party vision model it routes to,
+        so the text can be read from it. Apps you connect, such as an AI agent, receive what they
+        read from your account, under their own terms; you are responsible for which ones you
+        connect and what you let them do. Availability, models, and limits may change at any time.
+        See the <a href="/legal/privacy">Privacy Policy</a> for how data is handled.
       </p>
 
       <h2>6. No warranty and limit of liability</h2>

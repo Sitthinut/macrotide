@@ -8,7 +8,8 @@ The database is split along a lifecycle boundary into **two** SQLite files, both
 auto-created under the same `data/` volume:
 
 - **`data/app.db`** (`DB_PATH`) — the system of record: accounts, buckets,
-  holdings, plans, journal, models, chat, preferences, user market indicators.
+  holdings, plans, journal, models, and chats and memories saved by earlier
+  versions.
   Precious. **This is the only file backed up.**
 - **`data/market.db`** (`MARKET_DB_PATH`, default `data/market.db`) — regenerable
   market data: fund catalog/fees/performance/portfolio/feeder look-through and
@@ -31,7 +32,7 @@ Two supported modes, both first-class:
 - **Mode A — localhost (single user):** `npm install && npm run dev`. SQLite at
   `data/app.db`, backups in `data/backups/`. Auth required by default; set
   `AUTH_DISABLED=1` in `.env.local` to skip the passkey gate for trusted local
-  dev. Only `OPENROUTER_API_KEY` is needed beyond that for live AI.
+  dev. Add `OPENROUTER_API_KEY` to import from screenshots.
 - **Mode B — single-owner self-host:** one Linux VM, Caddy reverse proxy
   (automatic HTTPS), systemd to keep Node alive, SQLite on disk with daily
   backups mirrored off-VM (e.g. Cloudflare R2 via `rclone`). Owner signs in with
@@ -86,17 +87,12 @@ PUBLIC_APP_URL=https://macrotide.example.com
 # scope passkeys to the whole domain. Leave unset to inherit, or pin it:
 AUTH_RP_ID=macrotide.example.com
 AUTH_SECRET=        # fresh: openssl rand -base64 32 — do NOT reuse a dev secret
+# Reads the screenshots people import:
 OPENROUTER_API_KEY=sk-or-...
-TRUSTED_TIER_MODELS=openrouter/free,openrouter/auto
-# Public-tier chat model (own var, never TRUSTED_TIER_MODELS). Default openrouter/free; point
-# at a cheap paid model to lift public-tier quality, bounded by the caps below.
-# PUBLIC_TIER_MODELS=google/gemini-2.5-flash
-# Public-tier spend caps (checked pre-request, reset UTC midnight). Token cap is
-# always on; the cents cost cap is OFF unless set (the right bound for a paid
-# public-tier model). MODEL_PRICES feeds the cost estimate — match PUBLIC_TIER_MODELS.
+# Daily limits on reading screenshots, per user (reset UTC midnight). The token cap is
+# always on; the cents cap is OFF unless set and uses MODEL_PRICES for its estimate.
 # DAILY_TOKEN_BUDGET_PUBLIC=20000
 # DAILY_CENTS_BUDGET_PUBLIC=50
-# MODEL_PRICES={"google/gemini-2.5-flash":{"in":0.3,"out":2.5}}
 # Storage and account limits (defaults shown; 0 = off). Set DATABASE_LIMIT_MB with the
 # disk in mind: data/backups/ keeps up to 30 daily copies of app.db beside it.
 # USER_STORAGE_LIMIT_MB=50
@@ -104,8 +100,6 @@ TRUSTED_TIER_MODELS=openrouter/free,openrouter/auto
 # MIN_FREE_DISK_MB=1024
 # MAX_ACCOUNTS=10000
 # MAX_SIGNUPS_PER_HOUR=60
-# Separate key so demo traffic never burns the owner quota (hardening item):
-DEMO_OPENROUTER_API_KEY=sk-or-...
 SEC_API_KEY=...     # same subscription key works in every environment
 # Optional crawl extra (uses SEC_API_KEY): adds the dividend-history bulk
 # sweep to the nightly catalog crawl (small, ~40 pages).
@@ -300,14 +294,12 @@ chmod 600 .env.local
 # Edit .env.local — at minimum:
 #   PUBLIC_APP_URL=https://macrotide.yourdomain.com
 #   AUTH_SECRET=$(openssl rand -base64 32)
+#   # To import from screenshots:
 #   OPENROUTER_API_KEY=sk-or-...
-#   TRUSTED_TIER_MODELS=openrouter/auto   (comma-separated fallback chain; ids from openrouter.ai/models)
-#   # Optional: separate key for demo chat — see reference/auth-and-providers.md.
-#   # DEMO_OPENROUTER_API_KEY=sk-or-...
 # Auth is required by default; set AUTH_DISABLED=1 only for trusted local dev.
 ```
 
-Sign up at [openrouter.ai](https://openrouter.ai) and load a few dollars of credit; that's enough for many weeks of personal use.
+To import from screenshots, sign up at [openrouter.ai](https://openrouter.ai) and load a dollar or two of credit: reading one costs a fraction of a cent.
 
 ### 4. systemd unit
 
@@ -402,7 +394,7 @@ sudo ufw --force enable
 
 ### 8. Promote the owner account
 
-New accounts default to the `public` tier (public-model chain only). After you've signed up and registered a passkey on the live URL — so the account exists — grant *your* account the full model chain:
+New accounts default to the `public` tier, which has the smaller daily allowance for reading screenshots. After you've signed up and registered a passkey on the live URL — so the account exists — grant *your* account the larger one:
 
 ```sh
 # In .env.local, set the email you signed up with:
@@ -468,12 +460,11 @@ timer fires; the app process itself schedules nothing. The roster, in run order:
 | `jobs:refresh-catalog` | `refresh-fund-catalog.ts` | SEC crawl — lands raw payloads in `sec_raw`, then transforms → fund catalog + fees + AUM | 11:00 daily |
 | `jobs:transform-catalog` | `transform-catalog.ts` | Re-derive catalog + fees from already-landed `sec_raw` — API-free, seconds (no SEC key). Run after a classification/derivation change instead of a full re-crawl | on demand (not scheduled) |
 | `jobs:refresh-share-classes` | `refresh-share-classes.ts` | Priceable share classes (FK-after catalog) | 11:45 daily |
-| `jobs:refresh-market` | `refresh-tracked-market.ts` | **Freshness** — NAV for held positions + indicators (held `market` positions deepened to `max`) | 12:30 daily |
+| `jobs:refresh-market` | `refresh-tracked-market.ts` | **Freshness** — NAV for held positions + the USD/THB rate (held `market` positions deepened to `max`) | 12:30 daily |
 | `jobs:prewarm-nav` | `prewarm-nav.ts` | **Coverage** — NAV/AUM for the *whole* catalog | one-off backfill; optional daily append 02:00 |
 | `jobs:prewarm-benchmark` | `prewarm-benchmark.ts` | **Coverage** — total-return benchmark series (`benchmark_tr`) for the curated proxy set | one-off backfill; daily append 23:30 |
 | `jobs:refresh-us-securities` | `refresh-us-securities.ts` | US stock/ETF catalog from the Nasdaq directory + a bounded FIGI-identity enrichment (OpenFIGI) + FIGI-detected rename → NAV bridge | 01:30 daily |
 | `jobs:refresh-popular` | `refresh-popular.ts` | **Coverage** — warm the derived popular US set (most-actives dollar-volume + demand) so common charts open instantly | 02:30 daily |
-| `jobs:close-stale` | `close-stale-sessions.ts` | Session-expiry backstop (real-time path is primary) | optional |
 
 `jobs:refresh-market` (freshness) and `jobs:prewarm-nav` (coverage) are a
 deliberate pair: the first keeps *what you track* current on a small daily timer;
@@ -619,21 +610,19 @@ sudo systemctl enable --now macrotide-share-classes.timer
 ### Tracked-market NAV refresh (freshness)
 
 Proactively refresh the cached NAV/quote for everything the app *tracks* — every
-indicator in the catalog (the `market` chain) plus every distinct held position
-(routed by its `quote_source`) — so charts are current on the first view of the
-day and the unattended digest has fresh numbers. This is `scripts/refresh-tracked-market.ts`
+distinct held position (routed by its `quote_source`), plus the USD/THB rate the
+benchmarks need — so charts are current on the first view of the day. This is `scripts/refresh-tracked-market.ts`
 (`npm run jobs:refresh-market`); it's the same `refreshTrackedMarket` job the
 `/api/admin/refresh-market` route invokes, so the route and the timer can't drift.
 
 The Thai SEC publishes the day's NAV after ~17:30 Bangkok (**10:30 UTC**), so the
 timer fires at **12:30 UTC** — past the NAV window and clear of the 11:00/11:45
-SEC crawl. It's a small job (the indicators dominate; only held Thai funds touch
-the SEC), bounded by the 24h cache TTL to ~one fetch per symbol per day.
+SEC crawl. It's a small job (only held Thai funds touch the SEC), bounded by the 24h cache TTL to ~one fetch per symbol per day.
 
 ```sh
 sudo tee /etc/systemd/system/macrotide-refresh-market.service > /dev/null <<'EOF'
 [Unit]
-Description=Macrotide — tracked-market NAV refresh (held + indicators)
+Description=Macrotide — tracked-market NAV refresh
 After=network.target macrotide.service
 
 [Service]
@@ -809,9 +798,9 @@ For a zero-downtime swap behind Caddy: blue/green with two systemd instances on 
 | `503` from Caddy | systemd unit isn't running. `journalctl -u macrotide -n 50`. |
 | Passkey "origin mismatch" in browser | `PUBLIC_APP_URL` doesn't match the URL the browser is on. Fix .env.local + restart. |
 | Account has no Connected apps; log says `Connected apps (MCP) are off` | `PUBLIC_APP_URL` isn't HTTPS. MCP OAuth requires it (plain HTTP works only on localhost). Serve the app over HTTPS and set the `https://` URL. |
-| `/api/chat` always replies with "isn't configured yet" | `OPENROUTER_API_KEY` is missing or invalid in `.env.local`. Restart the systemd unit after editing. |
+| Importing from a screenshot answers 503 | `OPENROUTER_API_KEY` is missing in `.env.local`. Restart the systemd unit after editing. |
 | Demo dashboard renders but data is wrong | Cookie collision across browsers. Clear `macrotide_demo` cookie, hit `/login` again. |
-| `/api/chat` returns 429 immediately | Rate limit, per signed-in user (per address in the demo). The default is 20 RPM; see `lib/api/rate-limit.ts`. |
+| Importing from a screenshot answers 429 | The user's daily AI allowance (`DAILY_TOKEN_BUDGET_*`), or 10 screenshots a minute; the message says which. |
 | Build fails with "out of memory" | ARM64 VMs with <2 GB RAM need a swapfile. `sudo fallocate -l 2G /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile`. |
 | Build fails fetching fonts | `next/font` downloads Google Fonts at **build** time, so the build host needs outbound internet. A no-egress build sandbox fails; the running app doesn't need it. |
 
@@ -821,9 +810,7 @@ Before sharing the URL with anyone:
 
 - [ ] `AUTH_DISABLED` is **not** set in `.env.local` (auth required is the default)
 - [ ] `AUTH_SECRET` is a random 32-byte value (never the default placeholder)
-- [ ] `DEMO_OPENROUTER_API_KEY` is a **separate** key from your owner AI key (avoid quota burn)
-- [ ] Demo turn cap (10/session) still in place in `lib/db/demo.ts`
-- [ ] Rate limit (`/api/chat` 20 RPM) still in place
+- [ ] The OpenRouter key has a monthly limit set in its dashboard
 - [ ] ufw deny-incoming + 22/80/443 only
 - [ ] HTTPS only (Caddy auto-cert + HSTS header)
 - [ ] The proxy in front sets the visitor's address itself: Caddy drops `CF-Connecting-IP` (step 5), or only Cloudflare can reach the server
@@ -832,4 +819,4 @@ Before sharing the URL with anyone:
 - [ ] Off-site backup configured (restic / rclone / borg)
 - [ ] First demo session works from incognito (proves cookie isolation)
 - [ ] Owner data is not visible to a demo session (proves DB context isolation)
-- [ ] Owner account promoted to `trusted` (step 8) — otherwise you're on public-tier models
+- [ ] Owner account promoted to `trusted` (step 8) — otherwise you have the smaller daily allowance for reading screenshots

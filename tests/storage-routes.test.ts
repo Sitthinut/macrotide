@@ -1,33 +1,22 @@
-// A full account through the routes that don't simply save a form: the Advisor, a broker
-// sync with only its import token, and the Account page that shows how much is used.
+// A full account through the routes that don't simply save a form: a broker sync with only its import token, and the Account page that shows how much is used.
 
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ userId: "" as string, model: null as unknown, asked: 0 }));
+const state = vi.hoisted(() => ({ userId: "" as string }));
 vi.mock("@/lib/auth/require-user", () => ({ requireUser: async () => state.userId }));
-vi.mock("@/lib/ai/provider", async (original) => ({
-  ...(await original<typeof import("@/lib/ai/provider")>()),
-  resolveTierProvider: () => {
-    state.asked += 1;
-    return { ready: true, model: state.model, label: "test" };
-  },
-}));
 
 import { GET as usage } from "@/app/api/account/usage/route";
-import { POST as chat } from "@/app/api/chat/route";
 import { PATCH as editHolding } from "@/app/api/holdings/[id]/route";
 import { POST as sync } from "@/app/api/import/broker/ingest/route";
 import { appDb, appSqlite, marketDb, marketSqlite } from "@/lib/db/client";
 import { runWithDbContext } from "@/lib/db/context";
 import { getOrCreateBrokerImportToken } from "@/lib/db/queries/broker-token";
 import { createBucket } from "@/lib/db/queries/buckets";
-import { listThreads } from "@/lib/db/queries/chat";
 import { listHoldings } from "@/lib/db/queries/holdings";
 import { insertTransactions } from "@/lib/db/queries/transactions";
 import { user } from "@/lib/db/schema";
-import { installStorageLimit, STORAGE_MESSAGES, storageUse } from "@/lib/db/storage-limit";
-import { gate, replyAfter } from "@/tests/reply-model";
+import { installStorageLimit, storageUse } from "@/lib/db/storage-limit";
 
 const MB = 1024 * 1024;
 const mine = <T>(fn: () => T) =>
@@ -44,16 +33,11 @@ const post = (path: string, body: unknown, headers: Record<string, string> = {})
     headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
-const say = (content: string) => chat(post("/api/chat", { messages: [{ role: "user", content }] }));
 const used = () => storageUse(appSqlite, state.userId).usedBytes;
 
 beforeEach(() => {
   (globalThis as { __macrotideRateBuckets?: Map<string, unknown> }).__macrotideRateBuckets?.clear();
   state.userId = `user-${randomUUID()}`;
-  state.asked = 0;
-  const { promise, open } = gate();
-  open();
-  state.model = replyAfter(promise);
   appDb
     .insert(user)
     .values({
@@ -64,28 +48,6 @@ beforeEach(() => {
   installStorageLimit(appSqlite, 50 * MB);
 });
 afterAll(() => installStorageLimit(appSqlite));
-
-describe("the Advisor", () => {
-  it("says so before anything is saved or a model asked", async () => {
-    installStorageLimit(appSqlite, 64 * 1024);
-    const res = await say("How are my fees?");
-    expect(await res.text()).toContain(STORAGE_MESSAGES.storage_full);
-    expect(mine(() => listThreads())).toEqual([]);
-    expect(state.asked).toBe(0);
-  });
-
-  it("answers when there is room", async () => {
-    await (await say("How are my fees?")).text();
-    expect(mine(() => listThreads())).toHaveLength(1);
-    expect(used()).toBeGreaterThan(0);
-  });
-
-  it("doesn't keep a message too long to answer", async () => {
-    await (await say("fund ".repeat(200_000))).text();
-    expect(mine(() => listThreads())).toEqual([]);
-    expect(state.asked).toBe(0);
-  });
-});
 
 describe("a broker sync with the import token", () => {
   const order = {

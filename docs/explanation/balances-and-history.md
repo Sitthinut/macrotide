@@ -64,7 +64,7 @@ these are how it *behaves* — kept current here.)
   from under it.
 - **Holdings are derived on read, never a second source you edit.** Your position
   is folded from the ledger **every time it's read** — the holdings list, the
-  History and Position analytics, the Advisor's view all re-derive units and cost
+  History and Position analytics, an agent's view all re-derive units and cost
   from the live NAV, so every surface is fresh to the latest price and they can't
   disagree. You never type a holding's units or average cost directly; you record a
   ledger entry and the position recomputes. (A holdings row still exists for

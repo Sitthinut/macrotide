@@ -96,7 +96,9 @@ export function AccountScreen({
   // Passkeys (reactive — refetches after add/delete)
   const passkeyState = authClient.useListPasskeys();
   // Today's token usage
-  const { data: usageData, isLoading: usageLoading } = useResource<UsageData>("/api/account/usage");
+  const { data: usageData, isLoading: usageLoading } = useResource<UsageData>(
+    isDemo ? null : "/api/account/usage",
+  );
   // Which OAuth providers the operator has configured (so we only offer "Link"
   // for ones that actually work).
   const { data: authConfig } = useResource<AuthConfigData>("/api/auth-config");
@@ -860,95 +862,98 @@ export function AccountScreen({
         </div>
       )}
 
-      {/* ── Today's usage ── */}
-      <div className="section">
-        <div className="section-header">
-          <h3>Today's usage</h3>
-        </div>
-        <div className="card" style={{ padding: 0 }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "12px 14px",
-            }}
-          >
-            <span style={{ fontSize: 12.5, color: "var(--muted)", fontWeight: 500 }}>
-              Input tokens
-            </span>
-            <span
+      {/* ── Today's AI usage; the demo can't import from a screenshot ── */}
+      {!isDemo && (
+        <div className="section">
+          <div className="section-header">
+            <h3>Today's AI usage</h3>
+          </div>
+          <div className="card" style={{ padding: 0 }}>
+            <div
               style={{
-                fontSize: 13,
-                fontFamily: "var(--font-mono)",
-                color: "var(--ink)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                padding: "12px 14px",
               }}
             >
-              {usageLoading ? "…" : fmtTokens(inputTokens)}
-            </span>
+              <span style={{ fontSize: 12.5, color: "var(--muted)", fontWeight: 500 }}>
+                Input tokens
+              </span>
+              <span
+                style={{
+                  fontSize: 13,
+                  fontFamily: "var(--font-mono)",
+                  color: "var(--ink)",
+                }}
+              >
+                {usageLoading ? "…" : fmtTokens(inputTokens)}
+              </span>
+            </div>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                padding: "12px 14px",
+                borderTop: "1px solid var(--line-soft)",
+              }}
+            >
+              <span style={{ fontSize: 12.5, color: "var(--muted)", fontWeight: 500 }}>
+                Output tokens
+              </span>
+              <span
+                style={{
+                  fontSize: 13,
+                  fontFamily: "var(--font-mono)",
+                  color: "var(--ink)",
+                }}
+              >
+                {usageLoading ? "…" : fmtTokens(outputTokens)}
+              </span>
+            </div>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                padding: "12px 14px",
+                borderTop: "1px solid var(--line-soft)",
+                background: "var(--card-soft, var(--paper))",
+                borderRadius: "0 0 var(--r-lg) var(--r-lg)",
+              }}
+            >
+              <span
+                style={{ fontSize: 12.5, color: "var(--ink-soft, var(--muted))", fontWeight: 500 }}
+              >
+                Total
+              </span>
+              <span
+                style={{
+                  fontSize: 14,
+                  fontFamily: "var(--font-mono)",
+                  fontWeight: 600,
+                  color: "var(--ink)",
+                  letterSpacing: "-0.01em",
+                }}
+              >
+                {usageLoading ? "…" : fmtTokens(totalTokens)}
+              </span>
+            </div>
           </div>
           <div
             style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "12px 14px",
-              borderTop: "1px solid var(--line-soft)",
+              fontSize: 11.5,
+              color: "var(--muted)",
+              padding: "8px 4px 0",
+              lineHeight: 1.5,
             }}
           >
-            <span style={{ fontSize: 12.5, color: "var(--muted)", fontWeight: 500 }}>
-              Output tokens
-            </span>
-            <span
-              style={{
-                fontSize: 13,
-                fontFamily: "var(--font-mono)",
-                color: "var(--ink)",
-              }}
-            >
-              {usageLoading ? "…" : fmtTokens(outputTokens)}
-            </span>
-          </div>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "12px 14px",
-              borderTop: "1px solid var(--line-soft)",
-              background: "var(--card-soft, var(--paper))",
-              borderRadius: "0 0 var(--r-lg) var(--r-lg)",
-            }}
-          >
-            <span
-              style={{ fontSize: 12.5, color: "var(--ink-soft, var(--muted))", fontWeight: 500 }}
-            >
-              Total
-            </span>
-            <span
-              style={{
-                fontSize: 14,
-                fontFamily: "var(--font-mono)",
-                fontWeight: 600,
-                color: "var(--ink)",
-                letterSpacing: "-0.01em",
-              }}
-            >
-              {usageLoading ? "…" : fmtTokens(totalTokens)}
-            </span>
+            Importing from a screenshot uses AI to read it. Your tier sets the daily limit, which
+            resets at midnight UTC.
           </div>
         </div>
-        <div
-          style={{
-            fontSize: 11.5,
-            color: "var(--muted)",
-            padding: "8px 4px 0",
-            lineHeight: 1.5,
-          }}
-        >
-          Resets at UTC midnight. Your tier determines which models you can access.
-        </div>
-      </div>
+      )}
 
       {/* ── Storage ── */}
       {storage && storage.limitBytes > 0 && (
@@ -966,7 +971,7 @@ export function AccountScreen({
               }}
             >
               <span style={{ fontSize: 12.5, color: "var(--muted)", fontWeight: 500 }}>
-                Portfolios, chats, journal and memories
+                Saved in your account
               </span>
               <span style={{ fontSize: 13, fontFamily: "var(--font-mono)", color: "var(--ink)" }}>
                 {fmtMegabytes(storage.usedBytes)} of {fmtMegabytes(storage.limitBytes)}
@@ -981,8 +986,8 @@ export function AccountScreen({
               lineHeight: 1.5,
             }}
           >
-            To make room, delete chats you no longer need, then choose Delete forever in Deleted
-            chats, or remove old journal entries.
+            This includes any chats and memories saved when Macrotide had its own chat. To make
+            room, delete old journal entries, transactions or portfolios you no longer need.
           </div>
         </div>
       )}

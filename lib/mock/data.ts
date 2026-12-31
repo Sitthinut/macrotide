@@ -383,7 +383,6 @@ export const PORTFOLIO: AggregatePortfolio = (() => {
 // MARKETS, ANALYSIS, AI_PERSONALITIES moved out of this file. See:
 //   - lib/static/markets.ts      (market chrome — live data replaces this)
 //   - lib/static/analysis.ts     (placeholder analytics — AI tool calls replace this)
-//   - lib/static/personalities.ts (editorial AI persona)
 
 // ===== Model Portfolios — for learning ideal allocations =====
 //
@@ -396,9 +395,8 @@ const DEMO_CUSTOM_MODELS: ModelPortfolio[] = [
   {
     id: "custom_thai_tilt",
     name: "My Thai Tilt",
-    tagline: "Custom · added from chat",
-    blurb:
-      "Tilted toward Thai equity for home-currency stability. Conversation with the advisor on 18 May.",
+    tagline: "Custom · built from scratch",
+    blurb: "Tilted toward Thai equity for home-currency stability.",
     mix: [
       { label: "Thai Equity", pct: 40, ticker: "1DIV", color: "oklch(0.55 0.13 28)" },
       { label: "US Equity", pct: 30, ticker: "ASP-S&P500", color: "var(--accent)" },
@@ -412,7 +410,7 @@ const DEMO_CUSTOM_MODELS: ModelPortfolio[] = [
     risk: "balanced",
     pros: ["FX-stable", "Familiar holdings", "Mid-volatility"],
     cons: ["Higher home bias", "Lower diversification than global"],
-    source: "Built from chat · 18 May 2026",
+    source: "Built 18 May 2026",
     isCustom: true,
   },
 ];
@@ -424,8 +422,8 @@ export const USER_JOURNAL: UserJournal = {
     {
       id: "n1",
       title: "Why rebalance matters",
-      body: "Advisor: 'Rebalancing isn't about timing the market — it's about not letting any one asset class become a bet you didn't choose to make. Drift = invisible risk.'",
-      source: "chat",
+      body: "Rebalancing isn't about timing the market. It's about not letting any one asset class become a bet you didn't choose to make.",
+      source: "connected_app",
       date: "2 days ago",
       tags: ["rebalancing", "basics"],
     },
@@ -441,7 +439,7 @@ export const USER_JOURNAL: UserJournal = {
       id: "n3",
       title: "Dollar-cost averaging beats timing",
       body: "Decades of data: investors who DCA into index funds outperform those trying to time tops/bottoms. Boring works.",
-      source: "chat",
+      source: "connected_app",
       date: "5 days ago",
       tags: ["dca", "basics"],
     },
@@ -521,7 +519,7 @@ export const USER_JOURNAL: UserJournal = {
 export const USER_PLAN: UserPlan = {
   markdown: `## Target
 Bogleheads 3-Fund: 50% US equity (SCBS&P500), 30% International (K-WORLDX), 20% Thai Bonds (K-FIXED).
-Open to advisor's suggestion if there's a better fit.
+Open to a better fit if there is one.
 
 ## Principles
 - Low fees first — TER under 0.7% blended.

@@ -23,8 +23,7 @@ export type SuppressionState = "archived" | "not_for_me";
 
 /**
  * Reason chip keys for "Not for me". The chip — not the free text — selects the
- * deterministic resurface policy (free text is annotation only; the Advisor
- * reads it in Layer 2, out of scope for Wave A). A null/absent reason on a
+ * deterministic resurface policy (free text is annotation only). A null/absent reason on a
  * reject behaves like Archive (material-change), per the locked design.
  *
  * The four starter chips (open for label review, see design §8):
@@ -62,7 +61,7 @@ export const RESURFACE_HIGH_BAR_MIN_PP = 0.5;
 /**
  * Which reasons never resurface deterministically (preference / structural, or
  * free-text the Layer-1 logic can't relate to magnitude). For these, Layer 1 is
- * inert — only the Advisor (Layer 2) may reopen, with context.
+ * inert.
  */
 function isDurableReason(reason: string | null): boolean {
   return reason === "prefer_this_fund" || reason === "already_considered";

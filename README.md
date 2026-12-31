@@ -1,28 +1,30 @@
 # Macrotide
 
-![Macrotide — an honest mirror for your index portfolio. Mobile and desktop screenshots of the portfolio dashboard.](./app/opengraph-image.png)
+![Macrotide — the investing backend for agents. A phone showing a written investing plan and a laptop showing the portfolio.](./app/opengraph-image.png)
 
 [![CI](https://github.com/Sitthinut/macrotide/actions/workflows/ci.yml/badge.svg)](https://github.com/Sitthinut/macrotide/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/Sitthinut/macrotide/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/Sitthinut/macrotide/security/code-scanning)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 
-_An open-source AI investment companion for Thai index investors._
+_The investing backend for agents._
 
-Macrotide closes the gap between index investing's proven theory and how DIY
-investors actually execute it. It pairs education, portfolio analysis, market
-research, and low-fee Thai fund selection with an AI advisor grounded in your
-real holdings.
+Give every agent you use a single source of truth for your portfolio, plan and
+market data. Macrotide keeps the record and does the calculations; your own AI
+agents, connected over [MCP](./docs/how-to/connect-an-app.md), do the reasoning. It's
+built for investors in Thailand, with Thai funds, stocks and cash in one record.
+Why: [product direction](./docs/explanation/product-direction.md).
 
 > ⚠️ **Experimental** — a personal-use project, not investment advice.
 
 ## Features
 
-A responsive app built around **five main tabs** — Portfolio, Markets, Explore,
-Advisor, and Journal — across mobile / tablet / desktop with light/dark/system
-themes. At its core: hold Thai mutual funds plus US stocks and ETFs,
-visualize allocation, fees, and NAV trends, pull a live market view from free
-public sources, and chat with an AI advisor grounded in your real portfolio,
-plan, and journal — including plan edits it proposes as accept/reject cards.
+Agents record, check, compare and plan; the app is for looking, in **three main
+tabs** — Portfolio, Explore, and Journal — on phone, tablet and desktop, with
+light/dark/system themes.
+
+**Agents**
+
+- **Connect your own agents** — let Claude, Claude Code, Codex or any MCP app read your portfolio, performance, plan and journal and search funds, with your own sign-in; allow it to add or also edit if you choose, with every change logged and undoable
 
 **Portfolio, ledger & analytics**
 
@@ -32,21 +34,13 @@ plan, and journal — including plan edits it proposes as accept/reject cards.
 - **Plain-language health checks** — allocation drift, blended fees, cash drag, and look-through diversification (underlying single-name concentration, feeder-aware); fee-creep alerts you can dismiss or snooze
 - **Flexible import** — paste, a screenshot, CSV, or typed rows, all reviewed in one editable list before saving; symbol autocomplete; enter by units or value, in baht or a foreign currency
 - **Broker auto-sync** — connect a broker once and it imports your full order history and keeps it in sync, each account as its own portfolio
-- **Plan & journal** — a markdown investment plan the Advisor proposes edits to, plus notes, decisions, questions, and a reading list
+- **Plan & journal** — a written investment plan your agents can read and add to, plus notes, decisions, questions, and a reading list
 
-**AI Advisor**
-
-- **Grounded streaming chat** — knows your real portfolio, plan, and journal, with tool-calls, accept/reject proposal cards, performance-vs-index and plan-anchored rebalancing guidance
-- **In-chat vision** — attach images for multi-image holdings reconciliation (snapshot vs transaction-history auto-detected) into an editable importer, plus chart and factsheet Q&A
-- **Long-term memory + chat archival** — the Advisor remembers durable facts and preferences across sessions and keeps that memory bounded, current, and self-tidying; you correct it in plain words, and every memory is searchable, shown inline, and reversible
-- **Connect your own apps** — let Claude, Claude Code, Codex or any MCP app read your portfolio, plan, and journal with your own sign-in, and add to or fix them with every change undoable
-- **Built to be reliable** — empty-turn recovery, multi-provider fallback, a configurable cheap-paid public tier with token and cost caps, and a committed eval harness in CI
-
-**Funds & markets**
+**Funds & market data**
 
 - **Fund & stock finder** — fuzzy, feeder-aware search across priceable Thai **share classes** and the full US **stock & ETF** universe; screen by tracked index (S&P 500, SET50…) for the cheapest trackers, ranked by fee, with ticker-aware autofill when you add a holding
 - **Fund & stock detail** — price and fund-size (AUM) history, holdings, and feeder look-through; US names add a daily chart and honest ETF holdings (a leveraged fund shown by its underlying, not its swap counterparty), and link to the cheapest funds with the same exposure — all derived from real holdings, so it stays comprehensive and self-updating
-- **Market data** — live index levels, FX, Thai fund NAVs and history (Thai SEC), and RSS news, over a resilient stale-on-error cache
+- **Market data** — Thai fund NAVs and history (Thai SEC), US prices, benchmark indices and FX, over a resilient stale-on-error cache
 - **Benchmarks & models** — match-or-beat the market on a total-return basis (global, US, regional, and Thai indices); browse, fork, and edit model portfolios with estimated return, risk, and fees, and set one as the target that drives drift and health checks, for the whole plan or each portfolio, leaving out money you keep outside any target
 
 **Platform**
@@ -69,8 +63,9 @@ user + developer guide.
   with [lint-staged](https://github.com/lint-staged/lint-staged) for pre-commit
 - SQLite + [Drizzle ORM](https://orm.drizzle.team/) for persistence; per-session
   in-memory SQLite for the demo mode
-- [Vercel AI SDK](https://sdk.vercel.ai/) via [OpenRouter](https://openrouter.ai/)
-  for chat (one key, every major model)
+- [Model Context Protocol](https://modelcontextprotocol.io/) server for agents, and the
+  [Vercel AI SDK](https://sdk.vercel.ai/) via [OpenRouter](https://openrouter.ai/) to read
+  screenshots
 - [better-auth](https://www.better-auth.com/) + passkeys for sign-in — see
   [auth-and-providers.md](./docs/reference/auth-and-providers.md), [SECURITY.md](./SECURITY.md), [deploy.md](./docs/how-to/deploy.md), [AGENTS.md](./AGENTS.md)
 
@@ -85,10 +80,10 @@ npm run dev
 
 Open <http://localhost:3000>. A fresh boot lands on `/login`; click
 **Try the demo** to spin up an isolated in-memory SQLite seeded with mock
-data (capped at 10 chat turns). For solo localhost dev, copy `.env.example`
+data. For solo localhost dev, copy `.env.example`
 to `.env.local` and set `AUTH_DISABLED=1` to skip the login screen — see
-[auth-and-providers.md](./docs/reference/auth-and-providers.md). Chat returns a friendly stub until you set
-`OPENROUTER_API_KEY`.
+[auth-and-providers.md](./docs/reference/auth-and-providers.md). Importing from a screenshot needs
+`OPENROUTER_API_KEY`; everything else works without it.
 
 Scripts:
 
@@ -108,25 +103,27 @@ macrotide/
 ├── app/
 │   ├── (auth)/login/        Passkey sign-in screen
 │   ├── api/                 Route handlers: buckets, holdings, journal, plan,
-│   │                        models, quotes, settings, chat (+threads),
-│   │                        market, demo, auth/[...all], admin
+│   │                        models, quotes, funds, market, connected apps,
+│   │                        demo, auth/[...all], admin
 │   ├── layout.tsx, page.tsx, error.tsx, globals.css
 ├── components/
-│   ├── screens/             Portfolio, Markets, Advisor (chat), Journal,
-│   │                        Models, Connect, Settings (Explore lives in FundSelect.tsx)
+│   ├── screens/             Portfolio, Journal, Models, Account, Connect,
+│   │                        Connected apps, Settings (Explore lives in FundSelect.tsx)
 │   ├── App.tsx, ClientApp.tsx, AppPanels.tsx, charts.tsx, *Sheet.tsx, …
 ├── lib/
-│   ├── ai/                  OpenRouter provider + chat plumbing
+│   ├── advisor/             Read tools the MCP server gives agents
+│   ├── ai/                  Limits on calls to the screenshot model
 │   ├── api/                 Rate-limit + with-db helpers for route handlers
 │   ├── auth/                better-auth singleton + session helpers
 │   ├── db/                  Drizzle client, schema, migrations, queries,
 │   │                        per-session demo SQLite, daily backup
 │   ├── fetchers/            SWR fetchers (client-side data layer)
 │   ├── market/              Provider registry + cache + indices
+│   ├── mcp/                 MCP server: sign-in, tools, limits, change log
 │   ├── mock/                Seed data + demo seed (used by db:seed)
 │   ├── portfolio/           Allocation/concentration analytics, plan parser,
 │   │                        plan-edit helper
-│   ├── static/              Editorial content (markets/learn/personalities)
+│   ├── static/              Shared types, tax-wrapper notes
 │   │                        and placeholder analytics
 │   ├── format.ts, useViewport.ts, useScrollHide.ts
 ├── packages/
@@ -138,7 +135,7 @@ macrotide/
 │   ├── tutorials/           Learning by doing (getting-started)
 │   ├── how-to/              Tasks (local-development, import, deploy)
 │   ├── reference/           Lookup (configuration, auth-and-providers, api, data-model, design-system)
-│   └── explanation/         Why (architecture, design-principles, memory, decisions/ + research/)
+│   └── explanation/         Why (architecture, design-principles, decisions/ + research/)
 ├── llms.txt                 Machine-readable docs map for AI agents
 ├── README.md, AGENTS.md, SECURITY.md, LICENSE
 ```

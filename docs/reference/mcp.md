@@ -144,9 +144,9 @@ All tools run on the caller's data only. The read tools are marked
 | `find_us_securities` | US stocks and ETFs by symbol or name |
 | `read_target_models` | The caller's templates and the curated ones: id, name, mix, figures (marked when estimated from the mix) and which plan or portfolio each is the target of; plus `withoutTarget`, the portfolios and holdings marked "No target" |
 
-These are the in-app Advisor's tools ([`lib/advisor/tools.ts`](../../lib/advisor/tools.ts)),
-adapted in [`lib/mcp/server.ts`](../../lib/mcp/server.ts), so an agent sees the
-same figures the Advisor does. `read_journal`, `read_transactions` and
+The tools are defined in [`lib/advisor/tools.ts`](../../lib/advisor/tools.ts) and served
+by [`lib/mcp/server.ts`](../../lib/mcp/server.ts), on the same calculations as the
+screens, so an agent sees the same figures the app shows. `read_journal`, `read_transactions` and
 `read_target_models` are MCP-native so they can page and return the ids the edit and delete tools take.
 How the fund tools treat unpublished fees and classes not sold to the public:
 [data-model.md § Parent fund vs. share classes](./data-model.md#parent-fund-vs-share-classes).
@@ -308,8 +308,8 @@ name has been given one.
 
 ### Result conventions
 
-- **`detail`:** every tool takes `detail: "summary"` (default: the compact text
-  view the Advisor gets) or `"full"` (every field and id, as `structuredContent`,
+- **`detail`:** every tool takes `detail: "summary"` (default: a compact text
+  view) or `"full"` (every field and id, as `structuredContent`,
   with the same JSON as text).
 - **Lists say what was cut.** `read_journal` returns `total`, `offset` and a
   `nextCursor`; the summary says "Showing entries 1-20 of 63". Searches say when

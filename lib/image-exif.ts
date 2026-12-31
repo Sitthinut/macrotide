@@ -1,4 +1,4 @@
-// Read an image's EXIF capture time so the Advisor (and the importer) can date a
+// Read an image's EXIF capture time so the importer can date a
 // holdings snapshot from when the photo was actually taken, not when the file was
 // last touched. We parse two tags and combine them deterministically:
 //   - DateTimeOriginal  ("YYYY:MM:DD HH:MM:SS") — local wall-clock, no timezone.

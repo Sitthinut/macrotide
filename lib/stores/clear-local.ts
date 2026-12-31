@@ -1,6 +1,7 @@
-// What the browser keeps of someone's account beyond the session cookie: pictures
-// and proposals from their chats. Signing out on a shared computer should leave
-// none of it. Display settings (theme, panel sizes) stay.
+// What the browser may still keep of someone's account beyond the session cookie:
+// pictures and proposals from chats, saved when the app had its own chat. Nothing
+// writes these any more, but signing out on a shared computer should leave none of
+// it. Display settings (theme, panel sizes) stay.
 const PERSONAL_KEYS = [
   "macrotide_chat_images_v1",
   "macrotide_chat_cards_v1",

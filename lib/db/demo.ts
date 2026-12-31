@@ -28,7 +28,6 @@ type DemoSession = {
   db: ReturnType<typeof drizzle<typeof appSchema>>;
   createdAt: number;
   lastUsed: number;
-  chatTurnsUsed: number;
 };
 
 const globalForDemo = globalThis as unknown as {
@@ -143,7 +142,6 @@ export function createDemoSession(sessionId: string): DemoSession {
     db,
     createdAt: Date.now(),
     lastUsed: Date.now(),
-    chatTurnsUsed: 0,
   };
   map.set(sessionId, session);
   return session;
@@ -167,24 +165,7 @@ export function dropDemoSession(sessionId: string): void {
   map.delete(sessionId);
 }
 
-/**
- * Take one of the session's chat turns, or null when none is left. Taken before the
- * turn is worked on, so turns sent together can't all take the last one. Returns the
- * call that gives it back, for a turn that asked no model anything.
- */
-export function takeChatTurn(sessionId: string): (() => void) | null {
-  const session = sessions().get(sessionId);
-  if (!session || session.chatTurnsUsed >= DEMO_CHAT_TURN_CAP) return null;
-  session.chatTurnsUsed += 1;
-  session.lastUsed = Date.now();
-  return () => {
-    session.chatTurnsUsed -= 1;
-  };
-}
-
 export function demoSessionStats(): { count: number; ids: string[] } {
   const map = sessions();
   return { count: map.size, ids: [...map.keys()] };
 }
-
-export const DEMO_CHAT_TURN_CAP = 10;

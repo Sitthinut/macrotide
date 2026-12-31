@@ -166,29 +166,6 @@ export interface AggregatePortfolio {
   target: { equity: number; bond: number; alternative: number; cash: number };
 }
 
-export interface MarketIndex {
-  sym: string;
-  name: string;
-  val: number;
-  d: number;
-  isYield?: boolean;
-}
-
-export interface NewsItem {
-  tag: string;
-  time: string;
-  title: string;
-  summary: string;
-  impact: string;
-  relevance: "high" | "medium" | "low";
-}
-
-export interface Markets {
-  indices: MarketIndex[];
-  news: NewsItem[];
-  digest: string;
-}
-
 export type InsightSeverity = "good" | "low" | "medium" | "high";
 
 export interface Insight {
@@ -293,18 +270,6 @@ export interface UserJournal {
   savedModels: string[];
 }
 
-export interface LearnArticle {
-  id: string;
-  title: string;
-  blurb: string;
-  readTime: number;
-  tag: string;
-}
-
-export interface LearnContent {
-  startHere: LearnArticle[];
-}
-
 export interface UserPlan {
   markdown: string;
   lastUpdated: string;
@@ -317,10 +282,4 @@ export interface UserGoals {
   monthlyContribution: number;
   targetReturn: number;
   selectedModelId: string;
-}
-
-export interface AIPersonality {
-  label: string;
-  blurb: string;
-  promptStyle: string;
 }

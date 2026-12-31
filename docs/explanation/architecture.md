@@ -1,10 +1,10 @@
 # Architecture
 
-*Last updated: 2026-05-27*
+*Last updated: 2026-12-31*
 
 How Macrotide is put together, and why it's shaped this way. For the working
-rules an agent must follow when editing (the `withDb` contract, streaming
-context re-entry, the `server-only` boundary), see [AGENTS.md](../../AGENTS.md) —
+rules an agent must follow when editing (the `withDb` contract, the
+`server-only` boundary), see [AGENTS.md](../../AGENTS.md) —
 this page builds the mental model those rules sit on.
 
 ## The shape: one process, local SQLite
@@ -24,8 +24,7 @@ documented in [SECURITY.md](../../SECURITY.md) and
 
 The store is split along a lifecycle boundary into **app.db** (the system of
 record — accounts, buckets, the `transactions` ledger + its derived `holdings`
-projection (ADR 0004), plans, journal, chat, preferences, market
-indicators) and **market.db** (regenerable — fund catalog/fees/performance/
+projection (ADR 0004), plans, journal, templates) and **market.db** (regenerable — fund catalog/fees/performance/
 portfolio, feeder look-through, and the NAV/quote cache). A two-handle
 `DbContext` ([lib/db/context.ts](../../lib/db/context.ts)) routes each query to
 the right handle by domain (`getAppDb()` / `getMarketDb()`). **No FK or join
@@ -53,21 +52,21 @@ are lost.
 ```text
 Browser ──HTTPS──▶ Reverse proxy (Caddy) ──▶ Next.js (App Router) ──▶ app.db + market.db (SQLite)
                                                    │
-                                                   └──▶ OpenRouter (AI); FMP/EODHD/Twelve Data/Frankfurter/Yahoo + Thai SEC (market data)
+                                                   └──▶ OpenRouter (reading screenshots); FMP/EODHD/Twelve Data/Frankfurter/Yahoo + Thai SEC (market data)
 ```
 
 ## Layers
 
 | Layer | Lives in | Responsibility |
 |---|---|---|
-| **UI** | [components/](../../components) | Screens (Portfolio, Markets, Explore, Advisor, Journal, Models, Connect, Settings, Account) and shared components. Client-rendered; never imports server-only code or mock data directly. |
+| **UI** | [components/](../../components) | Screens (Portfolio, Explore, Journal, Models, Connect, Connected apps, Settings, Account) and shared components. Client-rendered; never imports server-only code or mock data directly. |
 | **Client data** | [lib/fetchers/](../../lib/fetchers) | SWR fetchers — the only way components reach the API. |
 | **API** | [app/api/](../../app/api) | Route handlers. Validate, run inside `withDb`, call queries. See [api reference](../reference/api.md). |
-| **Domain logic** | [lib/portfolio/](../../lib/portfolio), [lib/market/](../../lib/market), [lib/memory/](../../lib/memory), [lib/advisor/](../../lib/advisor), [lib/ai/](../../lib/ai) | Pure-ish helpers and integrations: analytics, market providers, memory, Advisor tools, model provider. |
+| **Domain logic** | [lib/portfolio/](../../lib/portfolio), [lib/market/](../../lib/market), [lib/advisor/](../../lib/advisor), [lib/ai/](../../lib/ai) | Pure-ish helpers and integrations: analytics, market providers, the read tools agents get, limits on reading screenshots. |
 | **Persistence** | [lib/db/](../../lib/db) | Drizzle client, [schema](../../lib/db/schema) (split app/market), the two-handle context, migrations, and all queries (`server-only`). |
 | **Auth** | [lib/auth/](../../lib/auth) | better-auth singleton (including the OAuth server for MCP clients), session helpers, providers. |
-| **MCP** | [lib/mcp/](../../lib/mcp) | The MCP endpoint's auth gate, the server over the Advisor's read tools, API keys, connected apps. See [mcp reference](../reference/mcp.md). |
-| **Content** | [lib/static/](../../lib/static) | Editorial strings and placeholder analytics, shipped in the bundle. |
+| **MCP** | [lib/mcp/](../../lib/mcp) | The MCP endpoint's auth gate, the server over the read tools, API keys, connected apps. See [mcp reference](../reference/mcp.md). |
+| **Content** | [lib/static/](../../lib/static) | Shared types, short reference texts and placeholder analytics, shipped in the bundle. |
 
 A strict boundary: **components never import `lib/db/queries/*` or
 `lib/mock/data`.** They go through a fetcher → API route → query. Queries are
@@ -81,7 +80,7 @@ traffic from the same code:
 - **Owner** — the authenticated user; app data persists in `app.db` at `DB_PATH`.
 - **Demo** — anyone who clicked *Try the demo*; gets a private, **in-memory**
   app.db seeded from [lib/mock/demo-seed.ts](../../lib/mock/demo-seed.ts), keyed
-  by the `macrotide_demo` cookie, swept after 1h idle, capped at 10 chat turns.
+  by the `macrotide_demo` cookie, swept after 1h idle.
   It **shares the real market.db** (read-write, like a real user), so demo charts
   use — and warm — the same fund/index cache as real users (no per-session
   re-fetch; market data is global, so demo writes are just shared cache fills).
@@ -94,11 +93,10 @@ to the right app.db automatically. **Any route that queries must run inside
 It is also where a request waits for its caller's turn, so one person's heavy
 requests don't hold up everyone on the one thread ([fair turns](../reference/auth-and-providers.md#fair-turns)).
 
-The subtle case: `streamText`'s `onFinish` callback fires *after* `withDb`
-returns, so the chat route captures the context and re-enters it with
-`runWithDbContext`. This pattern is mandatory for any deferred write — the
-canonical example is [app/api/chat/route.ts](../../app/api/chat/route.ts), and
-the rule is spelled out in
+The subtle case is work that finishes *after* `withDb` returns: it has lost the scope, so
+it must capture the context and re-enter it with `runWithDbContext`, as the MCP endpoint
+does for the user its credential names ([lib/mcp/handler.ts](../../lib/mcp/handler.ts)).
+The rule is spelled out in
 [AGENTS.md](../../AGENTS.md#db-routing--read-before-touching-a-route-handler).
 
 ## Request lifecycle (a typical read)
@@ -112,23 +110,21 @@ the rule is spelled out in
 
 Writes follow the same path with POST/PATCH/DELETE and revalidation.
 
-## The chat path
+## The agent path
 
-`POST /api/chat` is the most involved route:
+People's own AI agents reach the same data through `/mcp`:
 
-1. Resolve the model provider by tier and demo status ([lib/ai/provider.ts](../../lib/ai/provider.ts)).
-   Public/demo traffic is pinned to the public model chain in code so it can never
-   resolve to a paid model.
-2. Inject the user's active memory into the system prompt
-   ([lib/memory/inject.ts](../../lib/memory/inject.ts)), frozen for the session.
-3. Stream the response with the Advisor's tool surface available
-   ([lib/advisor/tools.ts](../../lib/advisor/tools.ts), [lib/memory/tools.ts](../../lib/memory/tools.ts)) —
-   reading portfolio/plan/journal, proposing plan edits, saving preferences.
-4. On finish (re-entering the DB context), persist the turn, meter usage, and —
-   on session close — extract durable facts into memory.
+1. The handler checks the bearer credential (an OAuth token or an API key) and that the
+   grant behind it is still live, then enters that user's owner context.
+2. The server registers the tools the grant allows: read tools for everyone, tools that
+   add when the user ticked that, and tools that edit and delete when they ticked that
+   too ([lib/mcp/server.ts](../../lib/mcp/server.ts)).
+3. A read tool runs the same queries and calculations as the screens
+   ([lib/advisor/tools.ts](../../lib/advisor/tools.ts)) and returns a compact text view
+   ([shape.ts](../../lib/advisor/shape.ts)) or every field.
+4. A change is saved in one transaction with a change-log row that can undo it.
 
-The full memory + session-lifecycle design is its own document:
-[memory.md](./memory.md).
+Detail: [mcp.md](../reference/mcp.md).
 
 ## Market data
 
@@ -207,7 +203,7 @@ nightly refresh.
 ## Client UI state: typed external stores
 
 Cross-component UI signals that aren't server data (e.g. the Portfolios
-panel↔screen handshake, Chat UI events) go through small typed
+panel↔screen handshake) go through small typed
 `useSyncExternalStore` stores in [lib/stores/](../../lib/stores) — replacing the
 earlier ad-hoc `window`-event buses. The store is the single source of truth, is
 type-checked end to end, and integrates cleanly with React's concurrent
@@ -225,8 +221,6 @@ anti-tinkering index app, so the only way an item comes back passively is a
 In the fee-check UI these controls live on a dedicated **"See details" page**,
 not on the Portfolio tab. On the tab the section is **information-only** — each
 held fund, its cheaper comparable alternative(s), and the annual saving — with
-exactly one section-level **Ask advisor** (a single fee-focused Advisor prompt
-scoped to the most material finding and its cheapest comparable alternative) and
 one **See details** button for the whole section. "See details" opens a
 full-height detail `Modal` (the same dialog primitive as the fund detail sheet,
 a sub-view of Portfolio rather than a new route) that houses all the management
@@ -265,7 +259,7 @@ A **"Not for me"** also writes a **Journal ▸ Feedback** entry in the same
 rating rides in a `rating:up|down` tag) rather than a new table. The adapter
 ([lib/portfolio/adapter.ts](../../lib/portfolio/adapter.ts)) reads those entries
 back into the Journal Feedback subtab, and the rejection (with its reason) is
-available to the Advisor's "don't repeat rejected advice" context.
+there for a connected agent that reads the journal.
 
 ## Where it lives
 
@@ -275,21 +269,21 @@ the source):
 ```text
 app/api/                  HTTP route handlers (run inside withDb)
 app/(auth)/login/         Passkey / OAuth / demo sign-in screen
-components/screens/        The seven app screens + Account
-components/                Shared UI, charts, sheets, thread list
+components/screens/        The app screens
+components/                Shared UI, charts, sheets
 lib/api/with-db.ts         Owner-vs-demo DB routing (AsyncLocalStorage)
 lib/db/context.ts          Two-handle DB context (app.db + market.db)
 lib/db/schema/             The data model — app.ts + market.ts (source of truth)
 lib/db/queries/            All DB access, server-only
 lib/auth/                  better-auth singleton + session helpers
-lib/ai/                    OpenRouter provider, summarization
-lib/advisor/, lib/memory/  Advisor tools + long-term memory
+lib/ai/                    Limits on calls to the screenshot model
+lib/advisor/               Read tools served to agents, and their text views
 lib/mcp/                   MCP endpoint: auth gate, server, API keys
 lib/market/                Provider registry, cache, index/FX chain + Thai SEC
 lib/search/                In-memory MiniSearch indexes (fund + US security)
 lib/stores/                Typed useSyncExternalStore UI stores
 lib/portfolio/             Analytics, plan parsing, plan-edit, OCR, health/score
-lib/static/                Editorial content + placeholder analytics
+lib/static/                Shared types, reference texts, placeholder analytics
 lib/mock/                  Seed data (db:seed) + demo seed (never imported by UI)
 ```
 

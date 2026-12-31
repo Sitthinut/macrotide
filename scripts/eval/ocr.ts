@@ -19,31 +19,15 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import type { LanguageModel } from "ai";
 import sharp from "sharp";
-import { createVisionTools } from "@/lib/advisor/vision-tool";
 import { extractStructuredHoldings, extractTransactionRows } from "@/lib/portfolio/ocr";
 import { type ExpectedRow, OCR_CASES, type OcrTestCase } from "./ocr-ground-truth";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIX_DIR = join(HERE, "fixtures", "ocr");
 
-// Build an OpenRouter vision model for the `visual` journey (chart/factsheet
-// Q&A). The holdings/txn journeys build the model inside the production extractor
-// (via OCR_MODELS); the visual journey calls the production examine_image tool
-// directly, so it needs a model handle here. Mirrors lib/ai/provider's openrouter
-// helper (that module is server-only; we replicate the minimal call).
-const orProvider = createOpenAICompatible({
-  name: "openrouter",
-  baseURL: "https://openrouter.ai/api/v1",
-  apiKey: process.env.OPENROUTER_API_KEY ?? "",
-  headers: { "HTTP-Referer": "https://macrotide.local", "X-Title": "Macrotide (eval)" },
-});
-const visionModel = (id: string): LanguageModel => orProvider(id);
-
 // Published OpenRouter prices ($/Mtok). Keep roughly in sync with
-// lib/db/queries/usage.ts BUILTIN_PRICES + scripts/eval/run.ts PRICES.
+// lib/db/queries/usage.ts BUILTIN_PRICES.
 const PRICES: Record<string, { in: number; out: number }> = {
   "google/gemini-2.5-flash": { in: 0.3, out: 2.5 },
   "google/gemini-2.5-flash-lite": { in: 0.1, out: 0.4 },
@@ -81,8 +65,8 @@ const realCases: OcrTestCase[] = REAL_DIR
   : [];
 const allCases: OcrTestCase[] =
   REAL_DIR && process.env.EVAL_OCR_REAL_ONLY ? realCases : [...OCR_CASES, ...realCases];
-// EVAL_OCR_JOURNEY=visual|holdings|txn runs just that journey (e.g. the G2
-// chart-Q&A pass) so a focused sweep doesn't spend on every case.
+// EVAL_OCR_JOURNEY=holdings|txn runs just that journey, so a focused sweep
+// doesn't spend on every case.
 const ONLY_JOURNEY = process.env.EVAL_OCR_JOURNEY;
 const CASES: OcrTestCase[] = ONLY_JOURNEY
   ? allCases.filter((c) => (c.journey ?? "holdings") === ONLY_JOURNEY)
@@ -202,61 +186,11 @@ async function scoreTxn(
   };
 }
 
-// Visual journey (G2): score chart/factsheet Q&A through the PRODUCTION
-// examine_image tool — exactly what the Advisor calls in chat. Each question's
-// answer must CONTAIN every expected token (case-insensitive). Synthetic
-// fixtures print precise values, so this is deterministic — no LLM judge.
-async function scoreVisual(
-  model: string,
-  c: OcrTestCase,
-  img: { data: Buffer; mimeType: string },
-  t0: number,
-): Promise<CaseScore> {
-  const tools = createVisionTools({
-    images: [{ data: img.data, mimeType: img.mimeType }],
-    vision: visionModel(model),
-  });
-  const examine = (
-    tools.examine_image as unknown as {
-      execute: (i: { question: string }, o: unknown) => Promise<{ observation: string }>;
-    }
-  ).execute;
-  const qs = c.questions ?? [];
-  let ok = 0;
-  for (const { q, expect } of qs) {
-    let answer = "";
-    try {
-      const out = await examine({ question: q }, {});
-      answer = out.observation ?? "";
-    } catch (err) {
-      console.error(`  ! ${model} ${c.label} visual threw: ${(err as Error).message}`);
-    }
-    const lower = answer.toLowerCase();
-    const pass = expect.every((e) => lower.includes(e.toLowerCase()));
-    if (pass) ok++;
-    console.log(`    ${pass ? "✓" : "✗"} ${q}  ⟶  ${answer.replace(/\s+/g, " ").slice(0, 110)}`);
-  }
-  return {
-    model,
-    fixture: c.label,
-    variant: "clean",
-    ms: Date.now() - t0,
-    rowsFound: qs.length,
-    rowsExpected: qs.length,
-    matched: ok,
-    hallucinated: 0,
-    fieldOk: ok,
-    fieldTotal: qs.length,
-    fieldAcc: qs.length ? ok / qs.length : 0,
-  };
-}
-
 async function scoreCase(model: string, c: OcrTestCase, hard: boolean): Promise<CaseScore> {
   const img = await renderFixture(c, hard);
   process.env.OCR_MODELS = model; // single-model chain → no fallback → measures THIS model alone
 
   const t0 = Date.now();
-  if (c.journey === "visual") return scoreVisual(model, c, img, t0);
   if (c.journey === "txn") return scoreTxn(model, c, img, t0, hard);
   let got: Awaited<ReturnType<typeof extractStructuredHoldings>> = [];
   try {
@@ -309,9 +243,8 @@ async function main() {
   const rows: CaseScore[] = [];
   for (const model of MODELS) {
     for (const c of CASES) {
-      // Real images run as-is; visual Q&A is about reasoning not digit fidelity;
-      // only synthetic holdings/txn fixtures get the degraded-JPEG variant.
-      const variants = c.image || c.journey === "visual" || !RUN_HARD ? [false] : [false, true];
+      // Real images run as-is; only synthetic fixtures get the degraded-JPEG variant.
+      const variants = c.image || !RUN_HARD ? [false] : [false, true];
       for (const hard of variants) {
         const s = await scoreCase(model, c, hard);
         rows.push(s);

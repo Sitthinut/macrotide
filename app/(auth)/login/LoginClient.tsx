@@ -388,8 +388,8 @@ function LoginInner({ connectingApp }: { connectingApp: string | null }) {
             <>Sign in to connect {connectingApp ?? "an app"} to Macrotide.</>
           ) : mode === "intro" ? (
             <>
-              An honest mirror for your index portfolio. Track holdings, watch fees, ask the
-              Advisor.
+              The investing backend for agents. One record of your portfolio and plan, for you and
+              every agent you connect.
             </>
           ) : (
             <>Create your account — we'll set up a passkey on this device.</>
@@ -434,7 +434,6 @@ function LoginInner({ connectingApp }: { connectingApp: string | null }) {
                 </button>
                 <div style={hint}>
                   Demo data lives only in your browser session — nothing is saved to a real account.
-                  The Advisor is limited to 10 messages in demo mode.
                 </div>
               </>
             )}

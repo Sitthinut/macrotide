@@ -109,7 +109,7 @@ Requirements and behavior:
 - Uses a vision model by default (`OCR_MODELS`, `google/gemini-2.5-flash-lite`) with an
   automatic fallback on provider/rate-limit errors. The same model serves every
   user, but the spend is metered: a signed-in non-owner's calls count against the
-  same daily usage cap as chat (a `429` when over), and the process-wide OCR
+  daily AI allowance (a `429` when over), and the process-wide OCR
   breaker counts each model call (a detect-then-route import is two). The owner is
   uncapped. Both models are configurable — see the
   [env-var table](../reference/configuration.md#ai--model-selection).

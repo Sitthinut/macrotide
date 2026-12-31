@@ -22,7 +22,6 @@ import {
   holdings as holdingsTable,
   transactions as txTable,
 } from "@/lib/db/schema";
-import { applyHoldingProposal } from "@/lib/portfolio/apply-holding-proposal";
 import {
   recordTransactions,
   type TransactionInput,
@@ -182,23 +181,6 @@ describe("a stated fund on the ledger", () => {
     expect(ledger()[0]).toMatchObject({ fundProjId: null, fundClassName: null });
   });
 
-  it("stores the Advisor holding card's pick on its opening row", () => {
-    const result = run(() =>
-      applyHoldingProposal({
-        bucketId: "b1",
-        ticker: CODE,
-        englishName: "Example",
-        units: 5,
-        quoteSource: "thai_mutual_fund",
-        fundProjId: "P-ACTIVE",
-      }),
-    );
-    expect(result.ok).toBe(true);
-    expect(ledger()).toEqual([
-      expect.objectContaining({ fundProjId: "P-ACTIVE", fundClassName: "main" }),
-    ]);
-  });
-
   it("stores a holding's pick only when it is a Thai fund", () => {
     const create = (quoteSource: string) =>
       run(() =>
@@ -212,7 +194,11 @@ describe("a stated fund on the ledger", () => {
         }),
       );
     create("manual");
-    expect(ledger()[0]).toMatchObject({ fundProjId: null, fundClassName: null });
+    create("thai_mutual_fund");
+    expect(ledger()).toEqual([
+      expect.objectContaining({ fundProjId: null, fundClassName: null }),
+      expect.objectContaining({ fundProjId: "P-CLOSED", fundClassName: "main" }),
+    ]);
   });
 
   describe("an edit", () => {

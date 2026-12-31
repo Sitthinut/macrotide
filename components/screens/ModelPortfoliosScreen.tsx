@@ -4,7 +4,6 @@ import { useState } from "react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ModelDonut } from "@/components/charts";
 import { Icon } from "@/components/Icon";
-import { Modal } from "@/components/Modal";
 import { TemplateSheet } from "@/components/TemplateSheet";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { useModelPortfoliosView } from "@/lib/fetchers/legacy";
@@ -31,7 +30,6 @@ export function ModelPortfoliosScreen({
 }: ModelPortfoliosScreenProps) {
   const { models, isLoading, error } = useModelPortfoliosView();
   const [openId, setOpenId] = useState<string | null>(null);
-  const [addOpen, setAddOpen] = useState(false);
   const [buildOpen, setBuildOpen] = useState(false);
   const [duplicateError, setDuplicateError] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "curated" | "custom">("all");
@@ -167,7 +165,7 @@ export function ModelPortfoliosScreen({
         <button
           className="icon-btn"
           aria-label="Add custom"
-          onClick={() => setAddOpen(true)}
+          onClick={() => setBuildOpen(true)}
           style={{ borderColor: "var(--accent)" }}
         >
           <svg
@@ -196,7 +194,7 @@ export function ModelPortfoliosScreen({
         >
           Time-tested index-investing strategies. Pick one as your{" "}
           <strong style={{ fontWeight: 500 }}>target allocation</strong>, duplicate one to make it
-          yours, or design your own with the advisor.
+          yours, or build your own.
         </p>
       </div>
 
@@ -333,7 +331,7 @@ export function ModelPortfoliosScreen({
             alignItems: "center",
             gap: 12,
           }}
-          {...onActivate(() => setAddOpen(true))}
+          {...onActivate(() => setBuildOpen(true))}
         >
           <div
             style={{
@@ -370,7 +368,7 @@ export function ModelPortfoliosScreen({
               Add custom template
             </div>
             <div style={{ fontSize: 12, color: "var(--muted)" }}>
-              Build it yourself or with the Advisor
+              Pick funds or stocks and set each one&apos;s weight
             </div>
           </div>
         </div>
@@ -391,14 +389,6 @@ export function ModelPortfoliosScreen({
         </div>
       </div>
 
-      <AddCustomModelSheet
-        open={addOpen}
-        onClose={() => setAddOpen(false)}
-        onBuild={() => {
-          setAddOpen(false);
-          setBuildOpen(true);
-        }}
-      />
       <TemplateSheet
         open={buildOpen}
         model={null}
@@ -677,25 +667,6 @@ function ModelDetail({
             <Icon name="trash" size={13} /> Delete this template
           </button>
         )}
-        <button
-          className="btn ghost full"
-          style={{ marginTop: 8 }}
-          onClick={() => {
-            window.dispatchEvent(new CustomEvent("nav", { detail: "chat" }));
-            const prompt = `Tell me more about the ${model.name} strategy — when does it work best and when does it struggle?`;
-            window.dispatchEvent(
-              new CustomEvent("ai-prompt", {
-                detail: {
-                  display: prompt,
-                  send: prompt,
-                  context: { screen: "models", intent: "strategy_explain", subject: model.name },
-                },
-              }),
-            );
-          }}
-        >
-          <Icon name="chat" size={13} /> Ask the advisor about this
-        </button>
       </div>
 
       <ConfirmDialog
@@ -736,82 +707,3 @@ const NOTE_ITEM: React.CSSProperties = {
   marginBottom: 4,
   color: "var(--ink-soft)",
 };
-
-function AddCustomModelSheet({
-  open,
-  onClose,
-  onBuild,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onBuild: () => void;
-}) {
-  // Two real paths: build the mix yourself in the template sheet, or hand off to
-  // the Advisor, which asks a few questions and proposes a template you confirm
-  // (propose_target_model). Real URL/text/image ingestion is a follow-up.
-  const startChat = () => {
-    window.dispatchEvent(
-      new CustomEvent("ai-prompt", {
-        detail:
-          "Help me design a custom template. Ask me a few questions about what I want and propose a mix I can save.",
-      }),
-    );
-    onClose();
-  };
-
-  return (
-    <Modal open={open} onClose={onClose} variant="form" labelledBy="acm-title">
-      <Modal.Header
-        title="Add a custom template"
-        subtitle="Build a mix yourself, design one with the Advisor, or duplicate any template and tweak the copy."
-        id="acm-title"
-      />
-      <Modal.Body gap={10}>
-        <div className="card" style={{ padding: 14 }}>
-          <div style={CHOICE_TITLE}>Build it yourself</div>
-          <div style={{ ...CHOICE_TEXT, color: "var(--ink-soft)" }}>
-            Pick funds or stocks, set each one's weight, and see the estimated return, volatility
-            and fee as you go.
-          </div>
-          <button type="button" className="btn sm primary" onClick={onBuild}>
-            <Icon name="plus" size={12} /> Start building
-          </button>
-        </div>
-        <div
-          className="card"
-          style={{
-            background: "var(--accent-soft)",
-            borderColor: "transparent",
-            padding: 14,
-          }}
-        >
-          <div style={{ ...CHOICE_TITLE, color: "var(--accent-ink)" }}>Build with the Advisor</div>
-          <div style={{ ...CHOICE_TEXT, color: "var(--accent-ink)", opacity: 0.85 }}>
-            The Advisor asks a few questions about what you want and proposes a template, which is
-            saved once you confirm.
-          </div>
-          <button type="button" className="btn sm primary" onClick={startChat}>
-            <Icon name="chat" size={12} /> Start conversation
-          </button>
-        </div>
-        <div style={{ fontSize: 11.5, color: "var(--muted)", lineHeight: 1.5 }}>
-          Prefer a starting point? Open any template and choose Duplicate. The copy is yours to
-          edit.
-        </div>
-      </Modal.Body>
-      <Modal.Footer>
-        <button type="button" className="btn ghost" onClick={onClose}>
-          Cancel
-        </button>
-      </Modal.Footer>
-    </Modal>
-  );
-}
-
-const CHOICE_TITLE: React.CSSProperties = {
-  fontSize: 14,
-  fontWeight: 500,
-  marginBottom: 6,
-  letterSpacing: "-0.01em",
-};
-const CHOICE_TEXT: React.CSSProperties = { fontSize: 12.5, lineHeight: 1.5, marginBottom: 12 };

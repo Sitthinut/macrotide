@@ -28,22 +28,9 @@ export interface ExpectedRow {
   amount?: number;
 }
 
-/**
- * A chart/factsheet visual-Q&A probe (the `visual` journey). The model reads the
- * image via the production examine_image tool; the answer is scored by checking
- * it CONTAINS every `expect` token (case-insensitive). Synthetic fixtures print
- * precise values, so this is deterministic — no LLM judge needed. This is the
- * gate (G2) that decides whether `VISION_CHAT_ESCALATE_MODELS` earns its cost.
- */
-export interface VisualQuestion {
-  q: string;
-  /** Substrings the correct answer must all contain (e.g. ["-8.2"], ["2024"]). */
-  expect: string[];
-}
-
 export interface OcrTestCase {
   /** Which extractor/journey this case exercises (default holdings). */
-  journey?: "holdings" | "txn" | "visual";
+  journey?: "holdings" | "txn";
   /** SVG fixture filename under `fixtures/ocr/` (rendered to PNG at run time). */
   svg?: string;
   /**
@@ -58,8 +45,6 @@ export interface OcrTestCase {
   /** Which numeric fields the image actually shows (only these are scored). */
   fields: Array<keyof Omit<ExpectedRow, "ticker">>;
   rows: ExpectedRow[];
-  /** For the `visual` journey: chart/factsheet questions with checkable answers. */
-  questions?: VisualQuestion[];
   /**
    * Trap notes — non-holding text in the image the extractor must NOT turn into
    * a row or a field. Any extra row beyond `rows` counts as a hallucination.
@@ -157,34 +142,5 @@ export const OCR_CASES: OcrTestCase[] = [
     ],
     traps:
       "dates are GROUP HEADERS each row inherits; BE year −543; สับเปลี่ยน splits into sell-out + buy-in.",
-  },
-  // ── Visual-Q&A journey (G2): chart + factsheet reading via examine_image.
-  // These have NO holdings rows; `fields`/`rows` stay empty and scoring is by
-  // answer-contains-expected. Mix of factual reads and light visual reasoning.
-  {
-    journey: "visual",
-    svg: "chart-performance.svg",
-    label: "chart-perf",
-    fields: [],
-    rows: [],
-    questions: [
-      { q: "What 1-year (1Y) return is shown?", expect: ["-8.2"] },
-      { q: "What 3-year (3Y) return is shown?", expect: ["24.5"] },
-      { q: "In which calendar year did the NAV reach its peak?", expect: ["2024"] },
-      { q: "Over the most recent year, is the NAV trend up or down?", expect: ["down"] },
-    ],
-  },
-  {
-    journey: "visual",
-    svg: "factsheet.svg",
-    label: "factsheet",
-    fields: [],
-    rows: [],
-    questions: [
-      { q: "What is the fund's 1-year (1Y) trailing return?", expect: ["12.5"] },
-      { q: "What is the total expense ratio (TER)?", expect: ["0.45"] },
-      { q: "What is the fund's risk level?", expect: ["6"] },
-      { q: "What is the single largest top holding and its weight?", expect: ["Apple", "7.2"] },
-    ],
   },
 ];

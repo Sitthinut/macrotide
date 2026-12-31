@@ -16,28 +16,13 @@ import {
   updateBucket,
 } from "@/lib/db/queries/buckets";
 import {
-  appendMessage,
-  createThread,
-  listMessages,
-  markIdle,
-  purgeThread,
-  restoreThread,
-  softDeleteThread,
-  upsertSummary,
-} from "@/lib/db/queries/chat";
-import {
   archiveJournalEntry,
   createJournalEntry,
   deleteJournalEntry,
   listJournalEntries,
   updateJournalEntry,
 } from "@/lib/db/queries/journal";
-import {
-  getUserIndicatorSymbols,
-  setUserIndicatorSymbols,
-} from "@/lib/db/queries/market-indicators";
 import { upsertPlan } from "@/lib/db/queries/plan";
-import { forget, save } from "@/lib/db/queries/preferences";
 import {
   deleteTransaction,
   insertTransactions,
@@ -55,16 +40,13 @@ import {
   installStorageLimit,
   recountStorage,
   STORAGE_MESSAGES,
-  storageRefusalFor,
   storageRefusalOf,
   storageUse,
 } from "@/lib/db/storage-limit";
-import { DEFAULT_INDICATOR_SYMBOLS } from "@/lib/market/indicators";
 import { makeWriter } from "@/lib/mcp/write-tools";
 import { makeTestDbContext } from "@/tests/db-helpers";
 
 const KB = 1024;
-const INDICATORS = DEFAULT_INDICATOR_SYMBOLS;
 const ANN = "user-ann";
 const BEN = "user-ben";
 
@@ -106,6 +88,32 @@ const buy = (bucketId: string, i: number, extra: Partial<TransactionInsert> = {}
   amount: 100,
   ...extra,
 });
+
+/**
+ * What an account stored when the app had its own chat, memory and market list: the
+ * app no longer writes these tables, but their rows still count until they are deleted.
+ */
+function storeOldChat(userId: string): void {
+  const at = "2025-01-01T00:00:00Z";
+  const run = (sql: string, ...values: unknown[]) => ctx.appSqlite.prepare(sql).run(...values);
+  run(
+    "INSERT INTO chat_threads (id, user_id, title, created_at, updated_at) VALUES ('t1', ?, 'Fees', ?, ?)",
+    ...[userId, at, at],
+  );
+  run(
+    "INSERT INTO chat_messages (thread_id, role, content, created_at) VALUES ('t1', 'user', 'ค่าธรรมเนียม', ?)",
+    at,
+  );
+  run(
+    `INSERT INTO user_preferences (user_id, category, content, source, valid_from, created_at, updated_at)
+     VALUES (?, 'user', 'likes index funds', 'advisor_tool', ?, ?, ?)`,
+    ...[userId, at, at, at],
+  );
+  run(
+    "INSERT INTO user_market_indicators (user_id, symbol, position) VALUES (?, '^GSPC', 0)",
+    userId,
+  );
+}
 
 beforeEach(() => {
   ctx = makeTestDbContext();
@@ -162,13 +170,9 @@ describe("what counts", () => {
       ]);
       ctx.appSqlite.prepare("UPDATE transactions SET bucket_id = 'b' WHERE id = ?").run(rows[0].id);
       deleteTransaction(rows[1].id, [a.id, b.id]);
-      const thread = createThread({ title: "Fees" });
-      appendMessage({ threadId: thread.id, role: "user", content: "ค่าธรรมเนียม" });
-      upsertSummary(thread.id, "short");
-      upsertSummary(thread.id, "a longer summary");
+      storeOldChat(ANN);
       upsertPlan({ markdown: "# Plan" });
       upsertPlan({ markdown: "# Plan\n- more" });
-      save({ category: "user", content: "likes index funds", source: "advisor_tool" });
       const entry = createJournalEntry({ kind: "note", body: "x" });
       updateJournalEntry(entry.id, { body: "longer" });
     });
@@ -180,8 +184,7 @@ describe("what counts", () => {
     // Rows that go with their parent are taken off too.
     as(ANN, () => {
       for (const b of listBuckets()) deleteBucket(b.id);
-      for (const id of ctx.appSqlite.prepare("SELECT id FROM chat_threads").pluck().all())
-        ctx.appSqlite.prepare("DELETE FROM chat_threads WHERE id = ?").run(id);
+      ctx.appSqlite.exec("DELETE FROM chat_threads");
     });
     expect(ctx.appSqlite.prepare("SELECT count(*) FROM transactions").pluck().get()).toBe(0);
     expect(ctx.appSqlite.prepare("SELECT count(*) FROM chat_messages").pluck().get()).toBe(0);
@@ -232,18 +235,15 @@ describe("what counts", () => {
 describe("a full account", () => {
   it("can't add in any way, and keeps everything it has", () => {
     const bucket = as(ANN, () => createBucket({ id: "a", name: "One", brokerage: "x" }));
-    const thread = as(ANN, () => createThread({ title: "Fees" }));
+    storeOldChat(ANN);
     as(ANN, note("kept"));
     setLimit(used(ANN) + 100);
     const writes: Record<string, () => unknown> = {
       journal: note("x"),
-      message: () => appendMessage({ threadId: thread.id, role: "user", content: "x" }),
-      thread: () => createThread({}),
       portfolio: () => createBucket({ id: "b", name: "Two", brokerage: "x" }),
       ledger: () => insertTransactions([buy(bucket.id, 1)]),
       sync: () => insertTransactionsDeduped([buy(bucket.id, 1, { externalId: "s:1:1" })]),
       plan: () => upsertPlan({ markdown: "x" }),
-      memory: () => save({ category: "user", content: "x", source: "extracted" }),
       longer: () => updateBucket(bucket.id, { notes: "x".repeat(200) }),
     };
     const before = counted(ANN);
@@ -273,22 +273,12 @@ describe("a full account", () => {
       createBucket({ id: "b", name: "Two", brokerage: "x" });
       return insertTransactions([buy(b.id, 1), buy(b.id, 1), buy(b.id, 2)]);
     });
-    const thread = as(ANN, () => {
-      const t = createThread({ title: "Fees" });
-      appendMessage({ threadId: t.id, role: "user", content: "hello" });
-      return t;
-    });
+    storeOldChat(ANN);
     const entry = as(ANN, note("x".repeat(3000)));
-    const memory = as(ANN, () => save({ category: "user", content: "a", source: "advisor_tool" }));
     setLimit(1); // as when the limit is set below what an account already holds
 
     as(ANN, () => {
-      expect(listMessages(thread.id)).toHaveLength(1);
       expect(listJournalEntries()).toHaveLength(1);
-      markIdle(thread.id);
-      softDeleteThread(thread.id);
-      restoreThread(thread.id);
-      forget(String(memory.id));
       archiveJournalEntry(entry.id);
       updateJournalEntry(entry.id, { body: "short" });
       reorderBuckets(["b", "a"]);
@@ -296,7 +286,7 @@ describe("a full account", () => {
       // Each delete rebuilds the holdings, which are never refused.
       deleteTransaction(rows[2].id, ["a", "b"]);
       deleteTransaction(rows[1].id, ["a", "b"]);
-      purgeThread(thread.id);
+      ctx.appSqlite.exec("DELETE FROM chat_threads");
       deleteJournalEntry(entry.id);
       deleteBucket("a");
     });
@@ -316,13 +306,6 @@ describe("a full account", () => {
     expect(refusal(() => as(ANN, note("x".repeat(100_000))))).toBeNull();
     setLimit(1);
     expect(refusal(() => as(null, note("x".repeat(100_000))))).toBeNull();
-  });
-
-  it("is asked before a model is, so a reply always has room", () => {
-    setLimit(10 * KB);
-    expect(storageRefusalFor(ctx.appSqlite, ANN, 9 * KB)).toBeNull();
-    expect(storageRefusalFor(ctx.appSqlite, ANN, 11 * KB)).toBe("storage_full");
-    expect(storageRefusalFor(ctx.appSqlite, null, 11 * KB)).toBeNull();
   });
 });
 
@@ -393,7 +376,7 @@ describe("the whole database", () => {
     checkDatabaseRoom(ctx.appSqlite, { databaseBytes: 1, freeDiskBytes: 0 });
     for (const who of [ANN, BEN, null])
       expect(refusal(() => as(who, note("x")))).toBe("database_full");
-    expect(storageRefusalFor(ctx.appSqlite, null, 1)).toBe("database_full");
+    expect(storageUse(ctx.appSqlite, ANN).closed).toBe(true);
     as(ANN, () => {
       updateJournalEntry(entry.id, { body: "k" });
       deleteJournalEntry(entry.id);
@@ -416,15 +399,6 @@ describe("what the app writes itself while closed", () => {
     close();
     expect(refusal(() => as(ANN, () => provisionNewUser(ANN)))).toBeNull();
     expect(as(ANN, () => listBuckets())).toEqual([]);
-  });
-
-  it("keeps the market indicators someone had when the new list isn't saved", () => {
-    as(ANN, () => setUserIndicatorSymbols(INDICATORS.slice(0, 2)));
-    close();
-    expect(refusal(() => as(ANN, () => setUserIndicatorSymbols(INDICATORS.slice(1, 3))))).toBe(
-      "database_full",
-    );
-    expect(as(ANN, () => getUserIndicatorSymbols())).toEqual(INDICATORS.slice(0, 2));
   });
 });
 
@@ -460,7 +434,7 @@ describe("the answer", () => {
     setLimit(1);
     const attempt = () =>
       runWithDbContext(ctx, () =>
-        runWithUserScope(ANN, () => save({ category: "user", content: "x", source: "extracted" })),
+        runWithUserScope(ANN, () => createJournalEntry({ kind: "note", body: "x" })),
       );
     expect(refusal(attempt)).toBe("storage_full");
   });

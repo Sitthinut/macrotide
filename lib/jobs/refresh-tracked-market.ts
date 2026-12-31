@@ -3,7 +3,6 @@ import { appDb } from "@/lib/db/client";
 import { holdings } from "@/lib/db/schema";
 import { refreshSymbols } from "@/lib/market/cache";
 import { BASE_CURRENCY, inferHoldingCurrency } from "@/lib/market/currency";
-import { INDICATOR_CATALOG } from "@/lib/market/indicators";
 import type { SeriesRange } from "@/lib/market/providers/types";
 import { quoteCacheKey } from "@/lib/market/sources";
 
@@ -11,6 +10,9 @@ interface SymbolRef {
   source: string;
   ticker: string;
 }
+
+/** The USD→THB rate, as the market chain knows it. */
+const USD_THB: SymbolRef = { source: "market", ticker: "THB=X" };
 
 /** The distinct native currencies of the held positions: a security infers
  * from its symbol, cash carries its own `currency`. Drives which FX series to warm. */
@@ -39,7 +41,7 @@ function listHeldCurrencies(): string[] {
 function fxRefsForCurrencies(currencies: string[]): SymbolRef[] {
   const foreign = currencies.filter((c) => c && c !== BASE_CURRENCY);
   if (foreign.length === 0) return [];
-  const tickers = new Set<string>(["THB=X"]);
+  const tickers = new Set<string>([USD_THB.ticker]);
   for (const c of foreign) if (c !== "USD") tickers.add(`${c}=X`);
   return [...tickers].map((ticker) => ({ source: "market", ticker }));
 }
@@ -63,7 +65,7 @@ function listHeldRefs(): SymbolRef[] {
 }
 
 export interface RefreshTrackedMarketOptions {
-  /** Depth for indicators + held funds. Held `market` positions always warm to
+  /** Depth for held funds and the USD/THB rate. Held `market` positions always warm to
    * `max` regardless (see below). Default "6mo". */
   range?: SeriesRange;
   /** Test seam — enumerate held refs. */
@@ -76,29 +78,27 @@ export interface RefreshTrackedMarketOptions {
 
 /**
  * Refresh the cached NAV/quote for everything the app *actively tracks*: every
- * indicator in `INDICATOR_CATALOG` (the `market` provider chain) plus every
- * distinct held position (routed by its own `quote_source`). De-dups by
- * `${source}:${ticker}` so a held index isn't fetched twice.
+ * distinct held position (routed by its own `quote_source`), plus USD/THB, which
+ * turns the USD benchmark series into baht for everyone (lib/market/benchmarks.ts).
+ * De-dups by `${source}:${ticker}` so nothing is fetched twice. The benchmarks
+ * themselves are warmed by `prewarmBenchmark`.
  *
- * This is the **freshness** job (issue #23): bounded to what's tracked, it runs
+ * This is the **freshness** job: bounded to what's tracked, it runs
  * on a daily timer so charts are current without a user trigger. It is distinct
- * from `prewarmNav` (issue #104), the heavy **coverage** crawl that warms NAV
+ * from `prewarmNav`, the heavy **coverage** crawl that warms NAV
  * for the *whole* fund catalog. Keep the boundary: this one never enumerates the
  * catalog.
  *
  * **Depth split.** Held `market`-sourced positions (a foreign ETF, gold, an
- * index held as a position) are warmed to `max`; indicators and held funds stay
- * at the shallow default. A held fund is deepened by `prewarmNav`, and an
- * indicator only needs a recent window for the Markets screen — but a held
- * non-fund position has *no* coverage job of its own, so the portfolio "All"
+ * index held as a position) are warmed to `max`; held funds stay at the shallow
+ * default. A held fund is deepened by `prewarmNav`, but a held non-fund position has *no* coverage job of its own, so the portfolio "All"
  * chart's depth for it rides on this pass. Warming it here means a cold first
  * "All" open is already deep instead of paying an on-demand backfill. This keeps
  * the freshness/coverage boundary intact: the boundary is about *scope* (never
  * enumerate the catalog), not depth — held refs are still only what's tracked.
  *
- * The deep batch is built first so that a symbol that is both held-as-market and
- * a catalog indicator claims the `max` slot before the shallow indicator
- * duplicate is de-duped away. (After day one the cache's `widerRange` protects
+ * The deep batch is built first so that USD/THB claims the `max` slot when a held
+ * position needs it, before its shallow duplicate is de-duped away. (After day one the cache's `widerRange` protects
  * recorded depth regardless; the ordering only matters for the cold first run.)
  *
  * Shared by the admin `refresh-market` route and the scheduled job script so the
@@ -114,10 +114,6 @@ export async function refreshTrackedMarket(
   const listHeld = opts._listHeld ?? listHeldRefs;
   const listCurrencies = opts._listHeldCurrencies ?? listHeldCurrencies;
 
-  const indexRefs: SymbolRef[] = INDICATOR_CATALOG.map((i) => ({
-    source: "market",
-    ticker: i.symbol,
-  }));
   const heldRefs = listHeld();
 
   const seen = new Set<string>();
@@ -130,13 +126,13 @@ export async function refreshTrackedMarket(
     });
 
   // Deep first (held market positions + the FX series their baht chart needs → max),
-  // then the shallow rest (indicators + held funds/manual). De-dup is shared across
+  // then the shallow rest (held funds/manual + USD/THB). De-dup is shared across
   // both, so the deep claim wins.
   const deepRefs = dedupe([
     ...heldRefs.filter((r) => r.source === "market"),
     ...fxRefsForCurrencies(listCurrencies()),
   ]);
-  const shallowRefs = dedupe([...indexRefs, ...heldRefs.filter((r) => r.source !== "market")]);
+  const shallowRefs = dedupe([USD_THB, ...heldRefs.filter((r) => r.source !== "market")]);
 
   const deepResults = deepRefs.length > 0 ? await refresh(deepRefs, "max") : [];
   const shallowResults = shallowRefs.length > 0 ? await refresh(shallowRefs, shallowRange) : [];

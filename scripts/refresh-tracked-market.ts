@@ -1,12 +1,12 @@
-// CLI entry point for the tracked-market refresh job (issue #23).
+// CLI entry point for the tracked-market refresh job.
 //
 // Usage:
 //   npm run jobs:refresh-market
 //
-// Refreshes cached NAV/quote for every catalog indicator + every distinct held
-// position — the *freshness* job. Run it on a daily timer after the Thai SEC
+// Refreshes cached NAV/quote for every distinct held position, plus
+// USD/THB — the *freshness* job. Run it on a daily timer after the Thai SEC
 // ~17:30 Bangkok NAV window so charts are current without a user trigger. For
-// full-catalog *coverage*, see `jobs:prewarm-nav` (issue #104).
+// full-catalog *coverage*, see `jobs:prewarm-nav`.
 //
 // Set DISABLE_JOBS=1 to make the script exit cleanly without doing anything.
 // Loads .env.local via tsx's --env-file flag (configured in package.json).
@@ -20,7 +20,7 @@ async function main() {
     return;
   }
 
-  console.log("Refreshing tracked market data (indicators + held positions)…");
+  console.log("Refreshing tracked market data (held positions and USD/THB)…");
   const r = await refreshTrackedMarket();
 
   console.log("\nDone.");

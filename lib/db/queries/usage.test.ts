@@ -1,4 +1,4 @@
-// Quotas + tier gating. Locks in the invariants the chat route
+// Quotas + tier gating. Locks in the invariants the screenshot import
 // depends on:
 //   - tier defaults to 'public' when there's no account_tier row;
 //   - the daily cap reads env budgets with the documented defaults;

@@ -6,13 +6,7 @@ import "overlayscrollbars/overlayscrollbars.css";
 import { useOverlayScrollbars } from "overlayscrollbars-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  type AppId,
-  ChatPanel,
-  NotesPanel,
-  PlanPanel,
-  PortfoliosPanel,
-} from "@/components/AppPanels";
+import { type AppId, NotesPanel, PlanPanel, PortfoliosPanel } from "@/components/AppPanels";
 import { CashNudgeCard } from "@/components/CashNudgeCard";
 import { FundSelectScreen } from "@/components/FundSelect";
 import { Icon } from "@/components/Icon";
@@ -21,12 +15,10 @@ import { RecordSheet, type RecordTarget } from "@/components/RecordSheet";
 import { AccountScreen } from "@/components/screens/AccountScreen";
 import { AdminScreen } from "@/components/screens/AdminScreen";
 import { AppChangesScreen } from "@/components/screens/AppChangesScreen";
-import { ChatScreen, type SeedPrompt } from "@/components/screens/ChatScreen";
 import { ConnectBrokerScreen } from "@/components/screens/ConnectBrokerScreen";
 import { ConnectedAppsScreen } from "@/components/screens/ConnectedAppsScreen";
 import { HistoryScreen } from "@/components/screens/HistoryScreen";
-import { JournalScreen, type JournalTab } from "@/components/screens/JournalScreen";
-import { MarketsScreen } from "@/components/screens/MarketsScreen";
+import { JournalScreen } from "@/components/screens/JournalScreen";
 import { ModelPortfoliosScreen } from "@/components/screens/ModelPortfoliosScreen";
 import { PortfolioScreen } from "@/components/screens/PortfolioScreen";
 import { PortfoliosScreen } from "@/components/screens/PortfoliosScreen";
@@ -40,15 +32,12 @@ import { usePortfolioView, useSelectedModelId } from "@/lib/fetchers/legacy";
 import { usePlan } from "@/lib/fetchers/portfolio";
 import { invalidate, useResource } from "@/lib/fetchers/swr";
 import { clearBackLayers, pushBackLayer } from "@/lib/nav/back-stack";
-import type { AdvisorScreenContext } from "@/lib/portfolio/chat-suggestions";
-import type { ExtractedTxnRow } from "@/lib/portfolio/ocr";
 import type { FundLink } from "@/lib/portfolio/record-transactions";
 import { savedToLine } from "@/lib/portfolio/reused-code";
 import type { CashNudge } from "@/lib/portfolio/settlement-cash";
 import { getScrollRoot, saveScreenScroll } from "@/lib/screenScroll";
 import type { Portfolio } from "@/lib/static/types";
 import { clearPersonalLocalData } from "@/lib/stores/clear-local";
-import { type ImportSeedRow, useImportSeed } from "@/lib/stores/import-seed";
 import { setActiveId, usePortfolioUi } from "@/lib/stores/portfolio-ui";
 import { syncThemeColor } from "@/lib/theme-color";
 import { usePointer } from "@/lib/usePointer";
@@ -76,9 +65,7 @@ type Screen =
   | "portfolios"
   | "activity"
   | "position"
-  | "markets"
   | "funds"
-  | "chat"
   | "journal"
   | "models"
   | "settings"
@@ -88,61 +75,24 @@ type Screen =
   | "connected-apps"
   | "app-changes";
 
-// Map the app shell's `screen` onto the small vocabulary the Advisor suggestion
-// layer understands, so dock chat chips reflect the screen behind them. Screens
-// the suggestion layer has nothing tailored for (settings/account/admin) map to
-// null — it falls back to portfolio + evergreen prompts. "funds" is the Explore
-// catalog; "chat" maps to itself (mobile, where chat is the screen).
-function toAdvisorScreen(screen: Screen): AdvisorScreenContext | null {
-  switch (screen) {
-    case "portfolio":
-      return "portfolio";
-    case "markets":
-      return "markets";
-    case "funds":
-      return "explore";
-    case "journal":
-      return "journal";
-    case "models":
-      return "models";
-    case "chat":
-      return "chat";
-    default:
-      return null;
-  }
-}
-
-// Screen ids stay stable ("funds"/"chat") — only the visible labels changed:
-// Funds → Explore (it's the catalog discovery tool, not a holdings list),
-// Chat → Advisor (it's the AI investment advisor, not a generic chat).
-const MOBILE_NAV: { id: Screen; icon: string; label: string }[] = [
+// The "funds" id is Explore: the catalog discovery tool, not a holdings list.
+const NAV: { id: Screen; icon: string; label: string }[] = [
   { id: "portfolio", icon: "home", label: "Portfolio" },
-  { id: "markets", icon: "pulse", label: "Markets" },
   { id: "funds", icon: "search", label: "Explore" },
-  { id: "chat", icon: "chat", label: "Advisor" },
   { id: "journal", icon: "book", label: "Journal" },
 ];
 
 // The bottom-tab roots: switching between them is lateral, not a drill-in, so a
 // tab tap abandons any open drill-in rather than stacking onto Back history.
-const ROOT_SCREENS = new Set<Screen>(["portfolio", "markets", "funds", "chat", "journal"]);
+const ROOT_SCREENS = new Set<Screen>(NAV.map((item) => item.id));
 
 // The heavy root tabs are KEPT MOUNTED once visited (hidden, not unmounted) so all
 // their state — filters, scroll, open sheets, sub-tabs — survives leaving and
-// returning, like a browser tab. Chat is excluded: it already persists via its own
-// re-parented host. Transient sub-screens (position, settings, …) still unmount.
-const KEEPALIVE_ROOTS: Screen[] = ["portfolio", "markets", "funds", "journal"];
-
-// Wide shell drops "chat" from the rail — chat lives in the right dock instead.
-const WIDE_NAV: { id: Screen; icon: string; label: string }[] = [
-  { id: "portfolio", icon: "home", label: "Portfolio" },
-  { id: "markets", icon: "pulse", label: "Markets" },
-  { id: "funds", icon: "search", label: "Explore" },
-  { id: "journal", icon: "book", label: "Journal" },
-];
+// returning, like a browser tab. Transient sub-screens (position, settings, …)
+// still unmount.
+const KEEPALIVE_ROOTS: Screen[] = ["portfolio", "funds", "journal"];
 
 const APPS_RAIL: { id: AppId; icon: string; label: string }[] = [
-  { id: "chat", icon: "chat", label: "Advisor" },
   { id: "portfolios", icon: "chart", label: "Portfolios" },
   { id: "plan", icon: "insight", label: "Plan" },
   { id: "notes", icon: "book", label: "Notes" },
@@ -153,7 +103,7 @@ const ACTIVE_APP_STORAGE_KEY = "macrotide-active-app";
 const PANEL_WIDTH_STORAGE_KEY = "macrotide-panel-width";
 const PANEL_MAX_STORAGE_KEY = "macrotide-panel-max";
 
-// Resizable Advisor panel (issue #95). The panel is a grid column on desktop
+// Resizable side panel. The panel is a grid column on desktop
 // (widening it eats into main, so main keeps a floor) and a fixed overlay on
 // tablet (no main to squeeze — it grows until its left edge meets the nav rail).
 // The two modes treat the drag endpoint differently:
@@ -214,21 +164,17 @@ function readStoredPanelWidth(): number {
   return PANEL_MIN_WIDTH;
 }
 
-const APP_IDS: AppId[] = ["chat", "portfolios", "plan", "notes"];
+const APP_IDS: AppId[] = APPS_RAIL.map((app) => app.id);
 
 // Persisted dock state. We encode `null` (closed) as the literal string
-// "null" so a closed panel is a remembered choice, not an absent key — that
-// distinction is how we tell "user closed it" (restore closed) apart from
-// "very first visit" (default-open chat on desktop).
-function readStoredActiveApp(): AppId | null | undefined {
-  if (typeof window === "undefined") return undefined;
+// "null". Anything else, such as a panel the app no longer has, also reads as closed.
+function readStoredActiveApp(): AppId | null {
+  if (typeof window === "undefined") return null;
   try {
     const stored = window.localStorage.getItem(ACTIVE_APP_STORAGE_KEY);
-    if (stored === null) return undefined;
-    if (stored === "null") return null;
     if (APP_IDS.includes(stored as AppId)) return stored as AppId;
   } catch {}
-  return undefined;
+  return null;
 }
 
 export function App({ isDemo }: { isDemo: boolean }) {
@@ -379,27 +325,13 @@ export function App({ isDemo }: { isDemo: boolean }) {
     setConnectAtInstall(false);
     navigate("connect");
   };
-  const [pendingPrompt, setPendingPrompt] = useState<SeedPrompt | null>(null);
-  // Deep-link target for the Journal screen's subtab (e.g. the chat memory
-  // chip's "view in Memory" chevron). Cleared once JournalScreen applies it.
-  const [journalTab, setJournalTab] = useState<JournalTab | null>(null);
   // One "Add to portfolio" sheet with a Holdings (snapshot) / Activity (ledger)
-  // toggle — both write to the same ledger (ADR 0004). `addMode` picks the entry
-  // form; the seeds carry rows handed in by the Advisor importer or the
-  // scope-guard so the user needn't re-enter them.
+  // toggle — both write to the same ledger (ADR 0004). `addMode` picks the entry form.
   const [addOpen, setAddOpen] = useState(false);
   const [addMode, setAddMode] = useState<AddMode>("snapshot");
   // Which family the Add modal opens in (#149 split button): "investment" (default)
   // or "cash" (the "+ Add ▾ → Add cash" path).
   const [addEntryMode, setAddEntryMode] = useState<"investment" | "cash">("investment");
-  // Rows the Advisor's in-chat holdings table hands to the importer (via the
-  // import-seed store), copied into local state so the sheet keeps them after
-  // the consumable store intent is cleared.
-  const [importSeed, setImportSeed] = useState<ImportSeedRow[] | null>(null);
-  // `txnSeed` carries rows handed off from the holdings importer's scope-guard
-  // into the Add sheet's Activity mode. The all-activity ledger is now its own
-  // screen (setScreen("activity")), not a modal.
-  const [txnSeed, setTxnSeed] = useState<ExtractedTxnRow[] | null>(null);
   // A holding the Add sheet opens on (a closed fund's "Record payout or switch").
   const [recordTarget, setRecordTarget] = useState<RecordTarget | null>(null);
   const recordHolding = (t: RecordTarget) => {
@@ -419,60 +351,16 @@ export function App({ isDemo }: { isDemo: boolean }) {
   // Ticker for the per-position drill-in screen (One Truth: a holding opens its
   // own record — summary above the history that produced it).
   const [positionTicker, setPositionTicker] = useState<string | null>(null);
-  const {
-    seedRows: seedRequest,
-    openNonce: seedNonce,
-    consumeImportSeed,
-    txnRows: txnRequest,
-    txnNonce,
-    consumeTxnImportSeed,
-  } = useImportSeed();
-  const handledSeedNonce = useRef(0);
-  useEffect(() => {
-    if (seedNonce > 0 && seedNonce !== handledSeedNonce.current && seedRequest) {
-      handledSeedNonce.current = seedNonce;
-      setTxnSeed(null);
-      setImportSeed(seedRequest);
-      setAddMode("snapshot");
-      setAddOpen(true);
-      consumeImportSeed();
-    }
-  }, [seedNonce, seedRequest, consumeImportSeed]);
-  // Parallel handoff for the Advisor's transaction-history import card: seed the
-  // Add modal with trade rows (→ buy/sell/dividend), not Starting balances.
-  const handledTxnNonce = useRef(0);
-  useEffect(() => {
-    if (txnNonce > 0 && txnNonce !== handledTxnNonce.current && txnRequest) {
-      handledTxnNonce.current = txnNonce;
-      setImportSeed(null);
-      setTxnSeed(txnRequest);
-      setAddMode("snapshot");
-      setAddOpen(true);
-      consumeTxnImportSeed();
-    }
-  }, [txnNonce, txnRequest, consumeTxnImportSeed]);
-  const [, setSavedReading] = useState<unknown[]>([]);
   const planSelectedModelId = useSelectedModelId();
   const { data: plan } = usePlan();
   const [selectedModelOverride, setSelectedModelOverride] = useState<string | null>(null);
   const selectedModelId = selectedModelOverride ?? planSelectedModelId ?? "bogle3";
-  // Which app panel is open on the right.
-  // Default behavior depends on viewport (thresholds mirror useViewport):
-  //   - Desktop (≥1000): chat opens by default — side-by-side fits.
-  //   - Tablet (700–999):  closed by default — panel is an overlay.
-  //   - Mobile (<700):     no panel rail at all; chat lives as its own screen.
-  const [activeApp, setActiveApp] = useState<AppId | null>(() => {
-    if (typeof window === "undefined") return "chat";
-    // Restore the last persisted dock state on reload/rotate/resize. Only on a
-    // user's very first visit (nothing stored) do we fall back to the
-    // viewport default: desktop (≥1000) opens chat, narrower stays closed.
-    const stored = readStoredActiveApp();
-    if (stored !== undefined) return stored;
-    return window.innerWidth >= 1000 ? "chat" : null;
-  });
+  // Which panel is open on the right (tablet and desktop only). Closed until the
+  // user opens one; the last choice is restored on reload.
+  const [activeApp, setActiveApp] = useState<AppId | null>(readStoredActiveApp);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
-  // Resizable Advisor panel (issue #95). `panelWidth` drives the desktop grid
+  // Resizable side panel. `panelWidth` drives the desktop grid
   // column (via a `--ra-panel-width` CSS var on the shell); `panelMaxed` is the
   // Notion-style "expand to full" state that hides main and lets the panel span.
   // Both persist; the width is re-clamped on read and on viewport resize so a
@@ -515,31 +403,6 @@ export function App({ isDemo }: { isDemo: boolean }) {
     }
   }, [screenSlot]);
 
-  // The Advisor chat is the same conversation in two shells: a full screen on
-  // mobile (renderScreen) and the right dock on wide (ChatPanel). Rendering a
-  // <ChatScreen> in each meant crossing the 700px breakpoint UNMOUNTED one and
-  // MOUNTED the other, wiping the in-memory conversation (restore-on-mount only
-  // reloaded persisted turns, and not reliably — a reload was needed). Fix (#225):
-  // one persistent ChatScreen lives in a host <div> created once; whichever shell
-  // shows chat renders an empty mount-point and a layout effect re-parents the
-  // host into it. The host keeps its stable React-tree position (portaled from the
-  // single return below), so the conversation is reconciled, never remounted —
-  // exactly the screenHost pattern, applied to chat. When neither shell shows chat
-  // the host is simply detached (the ChatScreen stays mounted, hidden), so the
-  // conversation survives until chat is opened again.
-  const chatHostRef = useRef<HTMLDivElement | null>(null);
-  if (chatHostRef.current === null && typeof document !== "undefined") {
-    chatHostRef.current = document.createElement("div");
-    chatHostRef.current.className = "chat-host";
-  }
-  const [chatSlot, setChatSlot] = useState<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    const host = chatHostRef.current;
-    if (host && chatSlot && host.parentNode !== chatSlot) {
-      chatSlot.appendChild(host);
-    }
-  }, [chatSlot]);
-
   // PortfolioSheet lives at the App level so it survives the mobile↔wide
   // layout swap (which remounts everything below App). Without this lift,
   // an open edit dialog disappears the moment the viewport crosses 700px.
@@ -578,7 +441,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
     } catch {}
   }, [activeApp]);
 
-  // Persist the resizable-panel choices (issue #95), mirroring the dock pattern.
+  // Persist the resizable-panel choices, mirroring the dock pattern.
   useEffect(() => {
     try {
       window.localStorage.setItem(PANEL_WIDTH_STORAGE_KEY, String(panelWidth));
@@ -601,14 +464,14 @@ export function App({ isDemo }: { isDemo: boolean }) {
     return () => window.removeEventListener("resize", reclamp);
   }, [viewport]);
 
-  // The Chat and Portfolios screens are mobile-only — on wide they live in the
-  // right dock, not as a full screen. If we resize mobile → wide while on one of
-  // them, the screen would otherwise persist in `main` alongside its dock panel
-  // (two of the same thing). Exit to the portfolio home (their parent tab). We
-  // do NOT force the dock open — that would clobber a user who explicitly closed
-  // it; the persisted `activeApp` already holds their choice.
+  // The Portfolios screen is mobile-only — on wide it lives in the right dock, not
+  // as a full screen. If we resize mobile → wide while on it, the screen would
+  // otherwise persist in `main` alongside its dock panel (two of the same thing).
+  // Exit to the portfolio home (its parent tab). We do NOT force the dock open —
+  // that would clobber a user who explicitly closed it; the persisted `activeApp`
+  // already holds their choice.
   useEffect(() => {
-    if (isWide && (screen === "chat" || screen === "portfolios")) {
+    if (isWide && screen === "portfolios") {
       navigate("portfolio");
     }
   }, [isWide, screen, navigate]);
@@ -740,48 +603,6 @@ export function App({ isDemo }: { isDemo: boolean }) {
     setActiveId("all");
   }
 
-  // Cross-screen events
-  useEffect(() => {
-    const navHandler = (e: Event) => {
-      const target = (e as CustomEvent<Screen>).detail;
-      if (isWide && target === "chat") setActiveApp("chat");
-      else navigate(target);
-    };
-    const promptHandler = (e: Event) => {
-      // detail is either a plain string (shown verbatim) or a { display, send }
-      // split — the OCR handoff uses the latter to keep the raw transcription
-      // out of the visible user bubble.
-      setPendingPrompt((e as CustomEvent<SeedPrompt>).detail);
-      if (isWide) setActiveApp("chat");
-      else navigate("chat");
-    };
-    const saveReadingHandler = (e: Event) => {
-      const article = (e as CustomEvent<unknown>).detail;
-      setSavedReading((prev) => [...prev, article]);
-    };
-    // Open the Journal screen on a specific subtab (chat memory chip → Memory).
-    const openJournalHandler = (e: Event) => {
-      setJournalTab((e as CustomEvent<JournalTab>).detail);
-      navigate("journal");
-    };
-    window.addEventListener("nav", navHandler);
-    window.addEventListener("ai-prompt", promptHandler);
-    window.addEventListener("save-reading", saveReadingHandler);
-    window.addEventListener("open-journal", openJournalHandler);
-    return () => {
-      window.removeEventListener("nav", navHandler);
-      window.removeEventListener("ai-prompt", promptHandler);
-      window.removeEventListener("save-reading", saveReadingHandler);
-      window.removeEventListener("open-journal", openJournalHandler);
-    };
-  }, [isWide, navigate]);
-
-  // Helper: opening chat goes to dock on wide, screen on mobile.
-  const openChat = () => {
-    if (isWide) setActiveApp("chat");
-    else navigate("chat");
-  };
-
   // Mobile screens carry a top-right kebab that opens the account menu. The
   // wide shell hides it — the rail avatar holds the menu there.
   const openMobileMenu = () => setAccountMenuOpen(true);
@@ -840,7 +661,6 @@ export function App({ isDemo }: { isDemo: boolean }) {
           onOpenSettings={openMobileMenu}
           showMenu={!isWide}
           onOpenModels={() => navigate("models")}
-          onOpenChat={openChat}
           onOpenImport={() => {
             setAddEntryMode("investment");
             setAddMode("snapshot");
@@ -861,28 +681,23 @@ export function App({ isDemo }: { isDemo: boolean }) {
         />
       );
     }
-    if (s === "markets") {
-      return <MarketsScreen onOpenSettings={openMobileMenu} showMenu={!isWide} />;
-    }
     if (s === "funds") {
       return <FundSelectScreen onOpenSettings={openMobileMenu} showMenu={!isWide} />;
     }
     if (s === "journal") {
       return (
         <JournalScreen
-          onOpenChat={openChat}
           onOpenModels={() => navigate("models")}
+          onOpenConnectedApps={() => navigate("connected-apps")}
           onOpenSettings={openMobileMenu}
           showMenu={!isWide}
-          initialTab={journalTab}
-          onTabConsumed={() => setJournalTab(null)}
         />
       );
     }
     return null;
   };
 
-  // Transient screens — sub-screens (and mobile chat) that render only while
+  // Transient screens — sub-screens that render only while
   // active and unmount on leave.
   const renderTransient = () => {
     if (screen === "portfolios") {
@@ -936,14 +751,6 @@ export function App({ isDemo }: { isDemo: boolean }) {
           onRecordHolding={recordHolding}
         />
       );
-    }
-    // Mobile full-screen chat: an empty mount-point for the persistent chat host
-    // (see chatHost note); the single ChatScreen is portaled into it. Guarded to
-    // mobile — on wide, `screen === "chat"` is transient (the effect at L509
-    // redirects to portfolio) and chat lives in the dock, so we never mount a
-    // second chat-slot in main alongside the panel's.
-    if (screen === "chat" && !isWide) {
-      return <div ref={setChatSlot} className="chat-mount" />;
     }
     if (screen === "models") {
       return (
@@ -1015,7 +822,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
 
   // Keep every visited root tab mounted; show the active one (boxless, so layout
   // is unchanged), hide the rest with display:none — which also removes them from
-  // tab order and the accessibility tree. A transient sub-screen (or mobile chat)
+  // tab order and the accessibility tree. A transient sub-screen
   // renders on top only while it's the active screen.
   const renderScreen = () => (
     <>
@@ -1053,20 +860,14 @@ export function App({ isDemo }: { isDemo: boolean }) {
         defaultKind={addMode === "activity" ? "buy" : "opening"}
         defaultMode={addEntryMode}
         defaultBucketId={activeId === "all" ? undefined : activeId}
-        holdingsSeed={importSeed}
-        txnSeed={txnSeed}
         target={recordTarget}
         onClose={() => {
           setAddOpen(false);
-          setImportSeed(null);
-          setTxnSeed(null);
           setRecordTarget(null);
           setAddEntryMode("investment"); // next open defaults to Investment
         }}
         onConnectBroker={() => {
           setAddOpen(false);
-          setImportSeed(null);
-          setTxnSeed(null);
           setRecordTarget(null);
           openConnect();
         }}
@@ -1119,7 +920,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
           )}
           {!hideNav && (
             <nav className="bottom-nav">
-              {MOBILE_NAV.map((item) => (
+              {NAV.map((item) => (
                 <button
                   key={item.id}
                   data-active={screen === item.id}
@@ -1132,7 +933,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
             </nav>
           )}
           {/* Account menu opens from each screen's top-right control (the
-                settings gear, or the kebab on Chat) — see openMobileMenu. */}
+                kebab) — see openMobileMenu. */}
           {accountMenuOpen && (
             <>
               <button
@@ -1149,14 +950,14 @@ export function App({ isDemo }: { isDemo: boolean }) {
     );
   })();
 
-  // ===== Resizable Advisor panel (issue #95) =====
+  // ===== Resizable side panel =====
   // The handle sits on the panel's LEFT edge, so the panel grows as the pointer
   // moves left: width = (window right edge − apps rail) − pointerX. The apps rail
   // is the panel's right anchor and differs by mode (desktop grid column 76px vs
   // tablet overlay `right: 72px`). Resizing works on both desktop and the tablet
   // overlay; only mobile (separate shell, no panel) opts out.
   const railOffset = viewport === "tablet" ? TABLET_APPS_RAIL : APPS_RAIL_WIDTH;
-  // Shared by every panel head's Maximize/Restore toggle (issue #95).
+  // Shared by every panel head's Maximize/Restore toggle.
   const toggleMax = () => setPanelMaxed((m) => !m);
   // Apply a freshly-computed width during a resize. On the tablet overlay the
   // nav rail is the maximized endpoint: once the drag gets within `snap` of it
@@ -1242,7 +1043,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
         {/* ===== Left nav rail ===== */}
         <aside className="ra-rail">
           <nav className="ra-rail-nav">
-            {WIDE_NAV.map((item) => (
+            {NAV.map((item) => (
               <button
                 key={item.id}
                 className="ra-rail-item"
@@ -1323,14 +1124,6 @@ export function App({ isDemo }: { isDemo: boolean }) {
                   onKeyDown={onPanelResizeKeyDown}
                 />
               )}
-              {activeApp === "chat" && (
-                <ChatPanel
-                  chatSlotRef={setChatSlot}
-                  onClose={() => setActiveApp(null)}
-                  maxed={panelMaxed}
-                  onToggleMax={toggleMax}
-                />
-              )}
               {activeApp === "portfolios" && (
                 <PortfoliosPanel
                   onClose={() => setActiveApp(null)}
@@ -1385,22 +1178,6 @@ export function App({ isDemo }: { isDemo: boolean }) {
   return (
     <>
       {screenHostRef.current && createPortal(renderScreen(), screenHostRef.current)}
-      {/* The single persistent Advisor chat (see chatHost note). Portaled into the
-          stable host node, which the layout effect re-parents into the active
-          shell's chat mount-point — so the conversation survives the shell swap.
-          `activeScreen` is the screen behind the dock on wide; on mobile chat is
-          the screen, so there's nothing behind it. */}
-      {chatHostRef.current &&
-        createPortal(
-          <ChatScreen
-            persona="advisor"
-            seedPrompt={pendingPrompt}
-            onPromptConsumed={() => setPendingPrompt(null)}
-            onOpenMenu={() => setAccountMenuOpen(true)}
-            activeScreen={isWide ? toAdvisorScreen(screen) : "chat"}
-          />,
-          chatHostRef.current,
-        )}
       {isWide ? wideShell : mobileShell}
       {sharedModals}
       <NoRoomDialog />

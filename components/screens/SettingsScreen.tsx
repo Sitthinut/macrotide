@@ -314,17 +314,6 @@ export function SettingsScreen({
           under <strong style={{ fontWeight: 500, color: "var(--ink-soft)" }}>Connections</strong>.
         </div>
       </div>
-
-      <div className="section">
-        <div className="section-header">
-          <h3>Memory</h3>
-        </div>
-        <div className="card" style={{ fontSize: 12.5, color: "var(--muted)", lineHeight: 1.5 }}>
-          What Advisor remembers about you lives in{" "}
-          <strong style={{ fontWeight: 500, color: "var(--ink-soft)" }}>Journal → Memory</strong> —
-          review, forget, or ask Advisor to change a memory there.
-        </div>
-      </div>
     </div>
   );
 }

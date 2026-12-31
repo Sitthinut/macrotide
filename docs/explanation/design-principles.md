@@ -1,6 +1,6 @@
 # Design principles
 
-*Last updated: 2026-05-24*
+*Last updated: 2026-12-31*
 
 The durable ideas that shape decisions across Macrotide. Where a principle has
 an operational home, this page explains the *why* and links to the canonical
@@ -14,25 +14,20 @@ A fresh clone with no env vars set:
 
 - refuses to render the dashboard until a passkey login (`AUTH_DISABLED=1` opts
   out, for trusted local dev only),
-- returns a friendly stub for AI chat (no `OPENROUTER_API_KEY` to leak),
+- can't read a screenshot (no `OPENROUTER_API_KEY` to leak),
 - throws on boot in production if `AUTH_SECRET` is unset.
 
 Misconfiguration fails **closed**, not open. The full posture and threat model
 live in [SECURITY.md](../../SECURITY.md); the auth specifics in
 [auth-and-providers.md](../reference/auth-and-providers.md).
 
-## The AI is "Advisor"
+## Agents reason, Macrotide calculates
 
-The product's AI persona is always called **Advisor** — never "agent", "bot",
-"assistant", or "AI" in user-facing copy. This is a voice decision (formal,
-friendly, plain English) and it extends into code identifiers and DB enum values
-(`source = 'advisor_tool'`). A single, non-dismissible disclaimer sits under the
-chat input on every session, in exact wording:
-
-> *Advisor is AI and can make mistakes.*
-
-The complete copy/vocabulary rules — memory/session terms, timestamp handling —
-are the single source of truth in
+There is no AI persona in the app. People bring their own agents, and Macrotide gives
+them a record and figures they can trust; which side does what is set out in
+[product direction](./product-direction.md#macrotide-calculates-agents-reason). In copy,
+an AI that connects is an **agent**, and it acts for the user, never for Macrotide. The
+complete copy and vocabulary rules are in
 [AGENTS.md § Product copy](../../AGENTS.md#product-copy--vocabulary).
 
 ## Personal data never gets committed
@@ -74,8 +69,8 @@ than in a risky big-bang cutover. The data shape is in
 ## Demo mode is fully isolated
 
 Anyone can explore the app without an account via an isolated, in-memory
-SQLite — seeded with realistic mock data, swept after idle, and capped so it
-can't run up an AI bill. It shares **no** state with the owner database; the
+SQLite — seeded with realistic mock data, swept after idle, and unable to call
+a model. It shares **no** state with the owner database; the
 isolation is enforced at the DB-routing layer, not by convention. See
 [architecture § owner vs demo databases](./architecture.md#owner-vs-demo-databases).
 
@@ -115,8 +110,8 @@ worker pool) or behind a cache — the "real scaling trigger" the
 defers until it actually appears.
 
 **Out of scope.** The budget governs what we control — SQLite-local work — not
-the network or the model. Two paths are deliberately excluded: **streaming / AI**
-(Advisor chat is inherently multi-second) and calls **bound by an external
+the network or the model. Two paths are deliberately excluded: **reading a
+screenshot** (a model call is inherently multi-second) and calls **bound by an external
 provider** (market data on a cache miss → FMP / EODHD / Thai SEC, rate-limited).
 For those, an honest loading state — see below — is correct, not a failure.
 

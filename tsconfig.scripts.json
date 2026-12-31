@@ -2,7 +2,7 @@
 //
 // Why this exists: app modules guard themselves with `import "server-only"`,
 // a package Next's bundler provides but plain Node/tsx cannot resolve. Scripts
-// that import the app's db/query layer (e.g. scripts/close-stale-sessions.ts)
+// that import the app's db/query layer (e.g. scripts/refresh-tracked-market.ts)
 // therefore crash with "Cannot find module 'server-only'" under tsx.
 //
 // We alias `server-only` to the existing no-op test shim ONLY for script runs,

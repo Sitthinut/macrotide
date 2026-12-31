@@ -4,13 +4,12 @@ import { useEffect, useMemo, useState } from "react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ModelDonut } from "@/components/charts";
 import { Icon } from "@/components/Icon";
-import { MemoryNotes } from "@/components/MemoryNotes";
 import { Modal } from "@/components/Modal";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { authClient } from "@/lib/auth/client";
 import { useJournalView, useModelPortfoliosView, useSelectedModelId } from "@/lib/fetchers/legacy";
 import { usePlan } from "@/lib/fetchers/portfolio";
-import { invalidate } from "@/lib/fetchers/swr";
+import { invalidate, useResource } from "@/lib/fetchers/swr";
 import { writeFetch } from "@/lib/fetchers/write";
 import { fmtRelativeDate } from "@/lib/format";
 import {
@@ -21,37 +20,26 @@ import {
 } from "@/lib/portfolio/plan-parser";
 import type { ModelPortfolio, Note, ReadingItem } from "@/lib/static/types";
 import { onActivate } from "@/lib/ui-events";
+import { CONNECTED_APPS_KEY, type ConnectedAppsData } from "./ConnectedAppsScreen";
 
-export type JournalTab = "plan" | "notes" | "memory" | "models" | "reading";
+type JournalTab = "plan" | "notes" | "models" | "reading";
 
 export interface JournalScreenProps {
-  onOpenChat: () => void;
   onOpenModels: () => void;
+  /** Open Account → Connected apps, to connect an agent. */
+  onOpenConnectedApps: () => void;
   onOpenSettings: () => void;
   /** Show the top-right kebab that opens the account menu (mobile only). */
   showMenu?: boolean;
-  /** Deep-link the screen to a subtab (e.g. from the chat memory chip). */
-  initialTab?: JournalTab | null;
-  /** Called once `initialTab` has been applied so the parent can clear it. */
-  onTabConsumed?: () => void;
 }
 
 export function JournalScreen({
-  onOpenChat,
   onOpenModels,
+  onOpenConnectedApps,
   onOpenSettings,
   showMenu = true,
-  initialTab,
-  onTabConsumed,
 }: JournalScreenProps) {
   const [tab, setTab] = useState<JournalTab>("plan");
-  // Apply a deep-link (e.g. the chat "view in Memory" chevron) then clear it.
-  useEffect(() => {
-    if (initialTab) {
-      setTab(initialTab);
-      onTabConsumed?.();
-    }
-  }, [initialTab, onTabConsumed]);
   const { journal } = useJournalView();
   // No better-auth user ⇒ demo / AUTH_DISABLED session. Real accounts don't
   // get the "DEMO" chip.
@@ -76,7 +64,6 @@ export function JournalScreen({
           [
             { id: "plan", label: "Plan" },
             { id: "notes", label: "Notes" },
-            { id: "memory", label: "Memory" },
             { id: "models", label: "Templates" },
             { id: "reading", label: "Reading" },
           ] as { id: JournalTab; label: string }[]
@@ -87,9 +74,13 @@ export function JournalScreen({
         ))}
       </div>
 
-      {tab === "plan" && <JournalPlan onOpenModels={onOpenModels} onOpenChat={onOpenChat} />}
+      {tab === "plan" && (
+        <JournalPlan
+          onOpenModels={onOpenModels}
+          onConnectAgent={isDemo ? undefined : onOpenConnectedApps}
+        />
+      )}
       {tab === "notes" && <JournalNotes notes={journal?.notes ?? []} />}
-      {tab === "memory" && <MemoryNotes />}
       {tab === "models" && (
         <JournalModels saved={journal?.savedModels ?? []} onOpenModels={onOpenModels} />
       )}
@@ -100,10 +91,11 @@ export function JournalScreen({
 
 function JournalPlan({
   onOpenModels,
-  onOpenChat,
+  onConnectAgent,
 }: {
   onOpenModels: () => void;
-  onOpenChat: () => void;
+  /** Absent without an account, which connecting an agent needs. */
+  onConnectAgent?: () => void;
 }) {
   const [editorOpen, setEditorOpen] = useState(false);
   const { data: plan, isLoading: planLoading } = usePlan();
@@ -111,7 +103,14 @@ function JournalPlan({
   const planSelectedModelId = useSelectedModelId();
 
   const markdown = plan?.markdown ?? "";
+  const isEmpty = !planLoading && !markdown.trim();
   const parsed = useMemo(() => parsePlan(markdown), [markdown]);
+  // Only the empty state offers to connect an agent, and only where agents can: the
+  // request fails on a deployment that doesn't serve them (plain HTTP).
+  const { data: connectedApps } = useResource<ConnectedAppsData>(
+    isEmpty && onConnectAgent ? CONNECTED_APPS_KEY : null,
+    { shouldRetryOnError: false },
+  );
   const targetModel = models?.find((m) => m.id === planSelectedModelId);
 
   // Returns success so the editor can stay open (draft intact) on failure.
@@ -140,8 +139,6 @@ function JournalPlan({
     );
   }
 
-  const isEmpty = !markdown.trim();
-
   if (isEmpty) {
     return (
       <div>
@@ -169,15 +166,17 @@ function JournalPlan({
               }}
             >
               A short brief about what you care about, your target allocation, and rules you set for
-              yourself. The advisor reads it before every conversation.
+              yourself. The agents you connect can read it before they answer you.
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <button className="btn primary" onClick={() => setEditorOpen(true)}>
                 <Icon name="plus" size={13} /> Write your plan
               </button>
-              <button className="btn ghost" onClick={onOpenChat}>
-                <Icon name="chat" size={13} /> Build with advisor
-              </button>
+              {onConnectAgent && connectedApps && (
+                <button className="btn ghost" onClick={onConnectAgent}>
+                  Connect an agent
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -208,14 +207,9 @@ function JournalPlan({
               {plan?.updatedAt ? `Updated ${fmtRelativeDate(plan.updatedAt)}` : "Not saved yet"}
             </div>
           </div>
-          <div style={{ display: "flex", gap: 6 }}>
-            <button className="btn ghost sm" onClick={() => setEditorOpen(true)}>
-              <Icon name="settings" size={12} /> Edit
-            </button>
-            <button className="btn ghost sm" onClick={onOpenChat}>
-              <Icon name="chat" size={12} /> Ask AI
-            </button>
-          </div>
+          <button className="btn ghost sm" onClick={() => setEditorOpen(true)}>
+            <Icon name="settings" size={12} /> Edit
+          </button>
         </div>
 
         <PlanSpineCard
@@ -495,9 +489,6 @@ function PlanExtraCard({ title, body }: { title: string; body: string }) {
             <div
               // biome-ignore lint/suspicious/noArrayIndexKey: markdown-parsed lines — content can repeat, list fully re-renders on edit
               key={i}
-              {...onActivate(() =>
-                window.dispatchEvent(new CustomEvent("ai-prompt", { detail: q })),
-              )}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -505,21 +496,11 @@ function PlanExtraCard({ title, body }: { title: string; body: string }) {
                 padding: "8px 10px",
                 borderRadius: 8,
                 background: "var(--card-soft)",
-                cursor: "pointer",
                 fontSize: 13,
               }}
             >
               <span style={{ color: "var(--accent)", fontWeight: 500 }}>?</span>
               <span style={{ flex: 1 }}>{q}</span>
-              <span
-                style={{
-                  fontSize: 10.5,
-                  color: "var(--accent-ink)",
-                  fontFamily: "var(--font-mono)",
-                }}
-              >
-                ASK AI →
-              </span>
             </div>
           ))}
         </div>
@@ -612,8 +593,8 @@ Comfortable with 20% drawdowns. Won't sell.
         title="Edit your plan"
         subtitle={
           <>
-            Free-form. Use <code>## Heading</code> for sections. The advisor reads this before every
-            conversation.
+            Free-form. Use <code>## Heading</code> for sections. The agents you connect can read
+            this.
           </>
         }
         id="plan-editor-title"
@@ -707,11 +688,11 @@ function EmptyTab({ title, body }: { title: string; body: string }) {
   );
 }
 
-// Friendly labels for a note's provenance. A reply you bookmark from chat is
-// stored source `user_tool` → "CHAT"; keep others readable rather than raw enum.
+// Friendly labels for a note's provenance, rather than the raw enum. `user_tool` and
+// `advisor_tool` mark notes saved from the chat the app used to have.
 const NOTE_SOURCE_LABEL: Record<string, string> = {
   user_tool: "CHAT",
-  advisor_tool: "ADVISOR",
+  advisor_tool: "CHAT",
   manual: "NOTE",
   connected_app: "APP",
 };
@@ -746,7 +727,7 @@ function JournalNotes({ notes }: { notes: Note[] }) {
     return (
       <EmptyTab
         title="No notes yet"
-        body="Insights you save from chat or analysis appear here. The advisor reads them for context in future conversations."
+        body="Decisions, questions and research that the agents you connect save for you appear here, and any other agent you connect can read them."
       />
     );
   }
@@ -761,8 +742,7 @@ function JournalNotes({ notes }: { notes: Note[] }) {
             lineHeight: 1.5,
           }}
         >
-          Insights you&apos;ve saved from chat and analysis. The advisor uses these as context when
-          answering future questions.
+          Decisions, questions and research saved for you. The agents you connect can read them.
         </p>
         {notes.map((n) => (
           <div key={n.id} className="card" style={{ marginBottom: 8 }}>
@@ -858,7 +838,7 @@ function JournalModels({ saved, onOpenModels }: { saved: string[]; onOpenModels:
       <div>
         <EmptyTab
           title="No saved templates"
-          body="Pin index strategies from Templates to track them here. The advisor can suggest one when you ask 'what should I hold?'"
+          body="Pin index strategies from Templates to track them here."
         />
         <div className="section" style={{ textAlign: "center" }}>
           <button className="btn ghost sm" onClick={onOpenModels}>
@@ -942,7 +922,7 @@ function JournalReading({ reading }: { reading: ReadingItem[] }) {
     return (
       <EmptyTab
         title="No saved reading"
-        body="Save articles from Markets › Learn, or ask the advisor to summarize a link — they land here for later."
+        body="Articles and links that the agents you connect save for you land here for later."
       />
     );
   }
@@ -957,7 +937,7 @@ function JournalReading({ reading }: { reading: ReadingItem[] }) {
             lineHeight: 1.5,
           }}
         >
-          Articles saved from Markets &gt; Learn, or links you&apos;ve asked the advisor to read.
+          Articles and links saved for you to read later.
         </p>
         {reading.map((r) => (
           <div key={r.id} className="article-card">

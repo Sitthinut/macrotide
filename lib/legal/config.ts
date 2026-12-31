@@ -12,7 +12,7 @@ import "server-only";
  * it whenever you edit the Terms or Privacy copy — the legal text lives in code
  * alongside this constant, so the date does too.
  */
-export const LEGAL_LAST_UPDATED = "2026-05-24";
+export const LEGAL_LAST_UPDATED = "2026-12-31";
 
 /** Name of the person/entity operating this instance, or null when unset. */
 export function operatorName(): string | null {

@@ -291,9 +291,8 @@ export function AdminScreen({ onBack }: AdminScreenProps) {
             lineHeight: 1.5,
           }}
         >
-          <strong>public</strong> = the public-tier model chain only (zero cost by default).{" "}
-          <strong>trusted</strong> = full owner model chain. Changes take effect on the user's next
-          chat turn.
+          The tier sets how much AI a user may use a day to import from screenshots.{" "}
+          <strong>trusted</strong> gets the larger daily limit. Changes take effect at once.
         </div>
       </div>
     </div>

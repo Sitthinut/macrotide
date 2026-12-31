@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { Holding, MixSlice } from "@/lib/static/types";
-import { buildChatSuggestions } from "./chat-suggestions";
 import { buildNamedChecks } from "./checks";
 import { computeHealth, rebalanceHint, summarizeHealth } from "./health";
 import { scorePortfolio } from "./score";
@@ -89,16 +88,7 @@ describe("drift with no-target money", () => {
     expect(s.byClass[0].pct).toBe(100);
     expect(s.concentration.top?.ticker).toBe("EXAMPLE-MANAGED");
     // But never the thing to trim.
-    const words = [
-      summarizeHealth(s, "T").body,
-      summarizeHealth(s, null).title,
-      ...buildChatSuggestions({
-        screen: "portfolio",
-        health: s,
-        targetName: "T",
-        hasHoldings: true,
-      }).map((x) => JSON.stringify(x)),
-    ].join(" ");
+    const words = [summarizeHealth(s, "T").body, summarizeHealth(s, null).title].join(" ");
     expect(words).not.toContain("EXAMPLE-MANAGED");
   });
 

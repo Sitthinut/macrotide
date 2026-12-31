@@ -1,20 +1,18 @@
-// Unit tests for the tracked-market refresh job (issue #23) + the held-market
-// deep-warm (issue #141).
+// Unit tests for the tracked-market refresh job + the held-market deep-warm.
 //
 // Strategy: inject the held-ref lister and the refreshSymbols batcher so these
 // run without a DB or network. Assertions are on the depth split: held `market`
 // positions warm to "max" (processed first so they win the de-dup), while
-// indicators and held funds/manual stay at the shallow range.
+// USD/THB and held funds/manual stay at the shallow range.
 
 import { describe, expect, it, vi } from "vitest";
-import { INDICATOR_CATALOG } from "../market/indicators";
 import { refreshTrackedMarket } from "./refresh-tracked-market";
 
 type Ref = { source: string; ticker: string };
 const okResults = (refs: Ref[]) => refs.map((r) => ({ ...r, ok: true }));
 
 describe("refreshTrackedMarket — depth split", () => {
-  it("warms held market positions at max and the indicators at the shallow range", async () => {
+  it("warms held market positions at max and USD/THB at the shallow range", async () => {
     const refresh = vi.fn(async (refs: Ref[], _range?: string) => okResults(refs));
     const held: Ref[] = [{ source: "market", ticker: "VWO" }];
 
@@ -25,31 +23,28 @@ describe("refreshTrackedMarket — depth split", () => {
       _refreshSymbols: refresh,
     });
 
-    // Two batches: deep (held market → max) first, then shallow (indicators).
+    // Two batches: deep (held market → max) first, then shallow (USD/THB, for the benchmarks).
     expect(refresh).toHaveBeenCalledTimes(2);
     const [deepRefs, deepRange] = refresh.mock.calls[0];
-    const [, shallowRange] = refresh.mock.calls[1];
+    const [shallowRefs, shallowRange] = refresh.mock.calls[1];
+    expect(shallowRefs).toEqual([{ source: "market", ticker: "THB=X" }]);
     expect(deepRange).toBe("max");
     expect(deepRefs).toEqual([{ source: "market", ticker: "VWO" }]);
     expect(shallowRange).toBe("6mo");
   });
 
-  it("a held-market symbol that is also a catalog indicator wins the max slot", async () => {
+  it("USD/THB takes the max slot when a held position needs it, and is fetched once", async () => {
     const refresh = vi.fn(async (refs: Ref[], _range?: string) => okResults(refs));
-    const indicator = INDICATOR_CATALOG[0].symbol; // also held as a market position
-    const held: Ref[] = [{ source: "market", ticker: indicator }];
 
     await refreshTrackedMarket({
-      _listHeld: () => held,
-      _listHeldCurrencies: () => [],
+      _listHeld: () => [{ source: "market", ticker: "VOO" }],
+      _listHeldCurrencies: () => ["USD"],
       _refreshSymbols: refresh,
     });
 
-    const [deepRefs] = refresh.mock.calls[0];
-    const [shallowRefs] = refresh.mock.calls[1];
-    // It appears once, in the deep batch — and is de-duped out of the shallow one.
-    expect(deepRefs).toEqual([{ source: "market", ticker: indicator }]);
-    expect(shallowRefs.some((r: Ref) => r.ticker === indicator)).toBe(false);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh.mock.calls[0][0]).toContainEqual({ source: "market", ticker: "THB=X" });
+    expect(refresh.mock.calls[0][1]).toBe("max");
   });
 
   it("keeps held funds / manual positions at the shallow range (only market deepens)", async () => {
@@ -126,8 +121,7 @@ describe("refreshTrackedMarket — depth split", () => {
       _refreshSymbols: refresh,
     });
 
-    // Only the deep batch is ours to gate; the shallow indicators may legitimately
-    // include an FX indicator (a Markets currency row). No FX ref was added here.
+    // USD/THB stays in the shallow batch, where the benchmarks need it.
     const [deepRefs] = refresh.mock.calls[0];
     expect((deepRefs as Ref[]).some((r) => r.ticker.endsWith("=X"))).toBe(false);
   });

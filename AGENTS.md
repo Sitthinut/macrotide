@@ -134,14 +134,14 @@ ask the user — never invent one and commit it as if it were real.
 
 Two SQLite files split by lifecycle: **app.db** (precious system of record —
 accounts, the `transactions` ledger + its derived `holdings` projection, plans,
-chat; `getAppDb()`/`getDb()`) and **market.db**
+journal; `getAppDb()`/`getDb()`) and **market.db**
 (regenerable — catalog/fees + NAV/quote cache; `getMarketDb()`). No FK or join
 crosses the boundary; a module needing both reads each handle and joins app-side.
 Full model (schema split, demo routing, why): [architecture.md § Two databases](./docs/explanation/architecture.md#two-databases-split-by-lifecycle).
 
 - **Every route handler that queries MUST run inside `withDb`** ([lib/api/with-db.ts](./lib/api/with-db.ts)) — it reads the `macrotide_demo` cookie and routes to the right app.db (owner singleton vs per-session demo). Skip it and demo writes leak into the owner DB.
 - **Bearer-authenticated routes are the one exception** (the broker import token's `withImportToken`, `/mcp` in [lib/mcp/handler.ts](./lib/mcp/handler.ts)): they carry no cookie, so they resolve the user from the credential and enter that user's owner context with `runWithDbContext`. The user id must never be null there (null reads the shared rows).
-- **`streamText`'s `onFinish` fires after `withDb` returns** — capture the context and re-enter with `runWithDbContext(ctx, …)`, or demo writes land in the owner DB. Canonical pattern: `app/api/chat/route.ts`.
+- **Work that finishes after `withDb` returns** has lost its scope — capture the context and re-enter with `runWithDbContext(ctx, …)`, or demo writes land in the owner DB.
 - **MULTI-USER — "owner" ≠ sole user.** The persistent `app.db` holds every user's rows (`user_id`-stamped; demo/built-in NULL). "Owner singleton" = that DB instance (vs demo); `OWNER_EMAIL` = the admin account. So **request** queries scope per user (`ownedBy`/`ownedBucketIds`); a **batch job** (no request — nightly prewarm/reconcile) reads all users directly — intended, not a leak. Don't make a batch job single-user.
 - Queries are `import "server-only"` ([lib/db/queries/](./lib/db/queries)); never import one into a client component — go through a fetcher.
 - **`holdings` is a DERIVED projection of the `transactions` ledger, not a thing you write directly** ([ADR 0004](./docs/explanation/decisions/0004-unified-ledger-positions-derived.md)). The ledger is the source of truth for positions; a `holdings` row is the home for user-editable instrument metadata (name, asset class, quote source, portfolio) that has no place in the ledger. It **stores no position at all** — `units`/`avg_cost` are folded from the ledger on READ: `listHoldings`/`getHolding` re-fold and overlay the live position ([holdings.ts](./lib/db/queries/holdings.ts) `overlayLive` → `projectBucketPositions`), so the returned `Holding` (= `HoldingRow` + computed `{units, avgCost}`) always reflects the latest NAV and can't disagree with analytics. A rebuild only reconciles which metadata rows exist (one per held ticker) — it writes no position columns. To add/edit/delete a position, write a ledger event — `createHoldingViaLedger`/`editHoldingViaLedger`/`deleteHoldingViaLedger` and `insertTransactions`/`updateTransaction`/`deleteTransaction` ([project-holdings.ts](./lib/db/queries/project-holdings.ts), [transactions.ts](./lib/db/queries/transactions.ts)) all rebuild the projection. Don't re-add `units`/`avg_cost` columns to `holdings` — they'd be a stale copy of regenerable math.
@@ -154,10 +154,9 @@ session; market.db is the shared real one. Full model:
 [architecture.md § Owner vs demo databases](./docs/explanation/architecture.md#owner-vs-demo-databases).
 
 - Demo state is ephemeral — **never persist it to disk.** 1h idle TTL, hard cap
-  200 concurrent, swept every request; chat capped at 10 turns (defends the
-  OpenRouter budget).
-- **Test the demo path whenever you touch `/api/chat`, `/api/plan`, or any route
-  that writes.**
+  200 concurrent, swept every request. The demo never calls a model, so it can't
+  spend the OpenRouter budget: keep screenshot import out of it.
+- **Test the demo path whenever you touch `/api/plan` or any route that writes.**
 
 ## Where things live
 
@@ -226,12 +225,10 @@ same commit.
 
 Two invariants protect cost/security — don't regress them:
 
-- The public tier chain derives ONLY from `PUBLIC_TIER_MODELS`
-  (default `openrouter/free`) in code
-  ([lib/ai/provider.ts](./lib/ai/provider.ts) `resolveTierProvider`), never from
-  `TRUSTED_TIER_MODELS` — so a trusted-chain change can't widen public access. Pointing public at
-  a paid model is a deliberate `PUBLIC_TIER_MODELS` change, bounded by the daily token
-  cap + optional `DAILY_CENTS_BUDGET_*` cost cap.
+- Every paid model call (today only reading an imported screenshot) needs a signed-in
+  user and passes the daily token cap + optional `DAILY_CENTS_BUDGET_*` cost cap
+  ([lib/ai/meter.ts](./lib/ai/meter.ts)) and the running-at-once limit
+  ([lib/ai/in-flight.ts](./lib/ai/in-flight.ts)) before the first call.
 - `AUTH_SECRET` is required in production (boot throws); `PUBLIC_APP_URL` is pinned
   in prod — changing it breaks existing passkeys.
 
@@ -286,49 +283,33 @@ nothing fits, and say so; a bespoke redesign was rejected and rebuilt on these.
 
 These are durable rules for user-facing copy in Macrotide. Apply them
 when writing UI strings, toasts, banners, page titles, button labels, or
-chat-system prompts — anywhere a user sees words.
+MCP tool descriptions — anywhere a user or their agent sees words.
 
 **Voice:** formal and friendly. Plain English over jargon. No emojis in
 product copy unless the user explicitly asks.
 
 **Write "Macrotide"** in prose; `macrotide` only in identifiers (repo, paths, hostnames, code).
 
-**The AI is "Advisor".** Never "agent", "bot", "assistant", or "AI" in
-running copy. Page titles, system prompts, marketing pages all use
-"Advisor". Internal/code identifiers (variable names, DB enum values
-like `source = 'advisor_tool'`, log lines) follow the same convention.
-
-**Persistent disclaimer.** Below the chat input on every session, a
-single muted line:
-
-> *Advisor is AI and can make mistakes.*
-
-That exact phrasing — not paraphrased — is the project-wide AI-warning
-copy. Reuse it verbatim anywhere else a similar disclaimer is needed.
-Not dismissible; not a banner.
-
-**Memory / chat-session vocabulary:** "Archived" (not "Compressed"/"Wrapped up"),
-"Summarizing…" (not "Compressing…"), "Deleted chats" (not "Trash"). The Advisor's
-learned items are **"memories"** — surfaced in **Journal → Memory** with a "Memory
-updated" status chip and a browsable list of saved memories. Never call them
-"notes" or "facts" in user-facing copy. **"Notes"** is reserved for the user's own saved
-entries in **Journal → Notes** (`read_journal`) — a distinct surface (and a future
-Advisor context source), so the two names must not collide. "preference" stays
-internal-only (the `save_preference` tool family, the `user_preferences` table). Full
-table: [memory.md](./docs/explanation/memory.md).
+**Agents are the user's own.** The app has no AI persona, chat or memory
+([non-goals](./docs/explanation/product-direction.md#non-goals)). An AI that connects over
+MCP is an **"agent"** ("your agents", "the agents you connect"); name one (Claude, Claude
+Code, Codex) only where the docs say it can connect. In **Account → Connected apps** the
+connection itself is an "app", since any app can use it. Agents act for the user, so copy
+never says Macrotide advises, recommends or decides: Macrotide keeps the record and
+calculates. The "Advisor" name stays only in code (`lib/advisor/`, `source =
+'advisor_tool'` on old rows).
 
 **Timestamps:** store UTC, render in the viewer's **device-local** timezone
 (`Intl.DateTimeFormat().resolvedOptions().timeZone`, resolved client-side — keep
 tz-dependent rendering client-only to avoid SSR hydration mismatch). Market-
-context labels may hardcode `Asia/Bangkok`. Timezone is **not** stored as a
-memory.
+context labels may hardcode `Asia/Bangkok`.
 
 - **Never print the timezone** — no `timeZoneName`, no "GMT+7"/"ICT" suffix. The
   device already renders local; a label is noise (and `"short"` yields "GMT+7",
   not "ICT", anyway).
 - **Date-only values** (a NAV/trade/calendar date, no clock) render as a plain
   date, UTC-pinned so the offset can't shift the day — parse as `…T00:00:00Z`
-  with `timeZone: "UTC"`. Only true instants (message time, created-at) render
+  with `timeZone: "UTC"`. Only true instants (created-at, updated-at) render
   device-local.
 - **Client "today" is the LOCAL day** — build it from `getFullYear/Month/Date`,
   not `toISOString().slice(0,10)` (UTC; off by a day near midnight).

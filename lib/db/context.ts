@@ -47,9 +47,8 @@ export function runWithDbContext<T>(ctx: DbContext, fn: () => T | Promise<T>): T
 /**
  * Run `fn` with the CURRENT context's DB handles but a specific user id, so
  * `ownedBy` scoping inside resolves to that user's rows (`null` → the
- * single-owner NULL set). This is how trusted batch jobs sweep per user
- * without bypassing row scoping: enumerate ids (admin's `listUserIds`), then
- * re-enter once per user. Inherits the ambient handles, so a test's in-memory
+ * single-owner NULL set). For trusted batch jobs that sweep per user
+ * without bypassing row scoping: re-enter once per user. Inherits the ambient handles, so a test's in-memory
  * context or a job's owner singletons both pass through unchanged.
  */
 export function runWithUserScope<T>(

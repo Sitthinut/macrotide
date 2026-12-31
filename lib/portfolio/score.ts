@@ -21,8 +21,8 @@
 // same way when no holding publishes one: unknown is not free.
 //
 // NOTE: this composite is no longer the user's headline (the Portfolio screen
-// leads with a plain-language headline + named checks). It is kept for the
-// Advisor's internal reasoning and /api/analysis. See portfolio-health.md.
+// leads with a plain-language headline + named checks). It is kept for
+// /api/analysis. See portfolio-health.md.
 
 import { assessConcentration, driftTone, type HealthSignals } from "./health";
 

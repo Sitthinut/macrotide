@@ -208,29 +208,6 @@ export const OCR_USER_RATE_LIMIT: RateLimitConfig = {
   windowMs: 10 * 60_000,
 };
 
-export const CHAT_RATE_LIMIT: RateLimitConfig = {
-  scope: "chat",
-  limit: 20,
-  windowMs: 60_000, // 20 chat turns / minute / user (a demo: per address, and 10 a session)
-};
-
-/**
- * Demo Advisor turns an hour across all demo sessions. Each session has its own
- * small cap, but sessions are free to make, so this bounds what they cost together.
- */
-export const DEMO_CHAT_GLOBAL_RATE_LIMIT: RateLimitConfig = {
-  scope: "demo-chat-global",
-  limit: 200,
-  windowMs: 60 * 60_000,
-};
-
-/** One address's part of it: four whole demos, a fifth of the hour's turns. */
-export const DEMO_CHAT_ADDRESS_RATE_LIMIT: RateLimitConfig = {
-  scope: "demo-chat-address",
-  limit: 40,
-  windowMs: 60 * 60_000,
-};
-
 export const AUTH_RATE_LIMIT: RateLimitConfig = {
   scope: "auth",
   limit: 10,

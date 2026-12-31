@@ -50,21 +50,6 @@ export function listUsers(date: string = utcDate()): AdminUserRow[] {
 }
 
 /**
- * Every registered user id, oldest first. For TRUSTED batch jobs that must
- * sweep each user's rows in turn (e.g. the stale-session close + trash purge) —
- * pair each id with `runWithUserScope` so per-user `ownedBy` scoping stays
- * intact inside the sweep. Never call from a user-facing request path.
- */
-export function listUserIds(): string[] {
-  return getDb()
-    .select({ id: user.id })
-    .from(user)
-    .orderBy(user.createdAt)
-    .all()
-    .map((r) => r.id);
-}
-
-/**
  * Set a user's tier (upsert). Returns false if the user does not exist (so the
  * caller can 404 rather than silently inserting an orphan account_tier row that
  * would violate the FK anyway).

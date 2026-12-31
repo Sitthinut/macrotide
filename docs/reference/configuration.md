@@ -10,7 +10,7 @@ production (e.g. a systemd `EnvironmentFile`; see [deploy.md](../how-to/deploy.m
 
 - `.env.example` is a **thin template** — copy it to `.env.local` and fill in.
 - The app is **secure by default**: a fresh checkout with no vars set refuses to
-  render the dashboard (auth required) and returns AI chat stubs (no key). You
+  render the dashboard (auth required) and can't read screenshots (no key). You
   opt *in* to riskier or richer behavior. See
   [design principles](../explanation/design-principles.md).
 
@@ -23,46 +23,17 @@ keep it in sync with [.env.example](../../.env.example) when adding/renaming var
 
 ### AI / model selection
 
-This table is the SSOT for each var's **default** + behavior. For the **suggested**
-model per surface (with fallback) and the reasoning policy at a glance, see
-[inference-strategy.md § Routing at a glance](../explanation/inference-strategy.md#routing-at-a-glance).
-
-> **Every `*_MODELS` fallback chain is capped at 3.** OpenRouter's `models[]` array
-> rejects more than 3 entries (a longer chain 400s and dead-fails *every* request), so
-> `openrouter()` trims to the first 3 (best-by-order); a 4th+ slug is silently dropped.
-> Keep recommended chains ≤ 3.
+The app calls a model for one thing: reading a screenshot someone imports. Why these
+models: [inference-strategy.md](../explanation/inference-strategy.md).
 
 | Var | Default | Read by | Notes |
 | --- | --- | --- | --- |
-| `OPENROUTER_API_KEY` | — (required for live AI) | [lib/ai/provider.ts](../../lib/ai/provider.ts), [lib/portfolio/ocr.ts](../../lib/portfolio/ocr.ts) | Chat returns a stub response without it; OCR returns 503. |
-| `TRUSTED_TIER_MODELS` | `openrouter/free,openrouter/auto` | [lib/ai/provider.ts](../../lib/ai/provider.ts) | Comma-separated owner-chat fallback chain (also used by `tier='trusted'`). First model is primary. |
-| `PUBLIC_TIER_MODELS` | `openrouter/free` | [lib/ai/provider.ts](../../lib/ai/provider.ts) | Model chain for `tier='public'` chat. Read from its OWN var, never from `TRUSTED_TIER_MODELS` (the invariant below). Defaults to the zero-cost free router; point it at a cheap PAID model (e.g. `google/gemini-2.5-flash`) to lift public-tier quality — bounded by the daily token + optional cents caps. |
-| `REASONING_GATE` | `on` | [lib/advisor/intent.ts](../../lib/advisor/intent.ts), [app/api/chat/route.ts](../../app/api/chat/route.ts) | Owner/trusted only: a deterministic classifier raises reasoning `effort` to `medium` on genuine multi-step turns (rebalance, SSF-vs-RMF, plan-anchored tilt); otherwise trusted runs at its floor (`TRUSTED_REASONING_FLOOR`). Set `off` to inherit each model's default reasoning instead. Tune the trigger set against the eval (`EVAL_TIER=complex EVAL_REASONING=medium`). |
-| `TRUSTED_REASONING_FLOOR` | `low` | [lib/ai/provider.ts](../../lib/ai/provider.ts) | Minimum reasoning `effort` for owner/trusted chat; the intent gate may raise above it but never below. Eval-backed: the trusted primary (grok-4.3) saves explicit memory requests ~41% at `none` vs ~100% at `low`. One of `none\|minimal\|low\|medium\|high`. |
-| `PUBLIC_REASONING_EFFORT` | `none` | [lib/ai/provider.ts](../../lib/ai/provider.ts) | Fixed reasoning `effort` for `tier='public'` chat (not intent-gated — cost-protected). Default `none` keeps cheap models fast; set `low` if you point `PUBLIC_TIER_MODELS` at a reasoning model (e.g. grok) so its tool-calling lands. One of `none\|minimal\|low\|medium\|high`. |
-| `DEMO_REASONING_EFFORT` | `none` | [lib/ai/provider.ts](../../lib/ai/provider.ts) | Fixed reasoning `effort` for demo chat — parity with `PUBLIC_REASONING_EFFORT`. Default `none`. |
-| `DEMO_OPENROUTER_API_KEY` | falls back to `OPENROUTER_API_KEY` | [lib/ai/provider.ts](../../lib/ai/provider.ts) | Separate key for demo traffic so demo can't burn owner quota. |
-| `DEMO_TIER_MODELS` | `openrouter/free` | [lib/ai/provider.ts](../../lib/ai/provider.ts) | Demo-chat model chain. Free-only by default. |
-| `TITLE_MODELS` | `openrouter/free` | [lib/ai/provider.ts](../../lib/ai/provider.ts) | Cheap model for auto-titling a chat after its first turn pair (`POST /api/chat/threads/[id]/title`). **Never pin a Claude or GPT model here** — titling is a 3–5-word task and any non-mainstream free model (DeepSeek V3, Qwen3 small, etc.) is more than enough. Comma-separated chain accepted; first model is primary. |
-| `EXTRACT_MODELS` | →`TITLE_MODELS`→`openrouter/free` | [lib/ai/provider.ts](../../lib/ai/provider.ts) `resolveExtractorProvider` | Model chain for session-close durable-fact extraction (strict JSON). Comma-separated; first is primary. **Suggested `google/gemini-2.5-flash-lite,google/gemini-3.1-flash-lite,openai/gpt-4.1-mini`** (paid primary + cross-provider tail): a probe found free extraction is a quality lottery (1–6 facts, empty/unparseable JSON at default reasoning) vs 9/9 clean facts on flash-lite at ~$0.0005/run. Runs reasoning-`none` — a summarize-extract pass doesn't need chain-of-thought; it would only spend the output budget (the bad JSON above is the weak free models, not reasoning, which rides its own channel). |
-| `CONSOLIDATE_MODELS` | `openai/gpt-oss-20b:free,cohere/north-mini-code:free,openrouter/free` | [lib/ai/provider.ts](../../lib/ai/provider.ts) `resolveConsolidateProvider` | Model chain for the **offline memory-consolidation sweep** (`jobs:consolidate-memory`). UNLIKE extraction this runs a true **reasoning** model — the sweep is offline + infrequent, so chain-of-thought to judge near-duplicates is affordable. Defaults to a **free reasoning chain** ending in `openrouter/free` as an availability fallback (it too forces reasoning — verified — but is a model-quality lottery, so it sits last; does NOT fall back to `EXTRACT_MODELS`/`TITLE_MODELS` — an unset value keeps reasoning). Comma-separated; first is primary. The two free pins are on different providers (so one provider's free-tier throttle can't kill both); all four slugs were probed on the real prompt 2026-06-24. For a reliable paid backstop if a sweep must never skip, swap the trailing `openrouter/free` for `google/gemini-3.1-flash-lite` → `openai/gpt-oss-20b:free,cohere/north-mini-code:free,google/gemini-3.1-flash-lite` (~$0.10–0.40/M, bounded reasoning — NOT a thinking-only model, which truncates the JSON). |
-| `CONSOLIDATE_REASONING_EFFORT` | `low` | [lib/ai/provider.ts](../../lib/ai/provider.ts) `resolveConsolidateProvider` | Reasoning `effort` for the consolidation sweep. Reasoning is **ON** here (the pinned models return CoT in their own channel, so JSON stays clean). One of `none\|minimal\|low\|medium\|high`; `low` is plenty for dedup judgment. |
+| `OPENROUTER_API_KEY` | — (required to read screenshots) | [lib/portfolio/ocr.ts](../../lib/portfolio/ocr.ts), [app/api/import/image/route.ts](../../app/api/import/image/route.ts), [scripts/check-openrouter-budget.ts](../../scripts/check-openrouter-budget.ts) | Importing from a screenshot returns 503 without it; the rest of the app works. |
 | `OCR_MODELS` | `google/gemini-2.5-flash-lite,google/gemini-3.1-flash-lite` | [lib/portfolio/ocr.ts](../../lib/portfolio/ocr.ts) | Add-holdings image extraction (vision), as a comma-separated `primary,fallback` chain. NOT tier-gated — same model for all users (bounded, rate-limited one-shot). Each must be vision-capable. Auto-retries on the primary's provider error / rate-limit against the chain's second model; a single-model value pins one model with no fallback. |
-| `OCR_GLOBAL_LIMIT_PER_MIN` | `60` | [lib/api/rate-limit.ts](../../lib/api/rate-limit.ts) (`OCR_GLOBAL_RATE_LIMIT`) | Process-wide ceiling on total vision/OCR **model calls** per minute across ALL callers — an IP-independent circuit breaker on top of the per-IP limit, bounding owner-key spend even if the per-IP key is bypassed or spread across demo sessions. Charged per model call: a detect-then-route image import counts as two (classify + extract). One user may use twice this number in ten minutes. |
-| `VISION_CHAT_MODELS` | `google/gemini-2.5-flash-lite,google/gemini-3.1-flash-lite` | [lib/ai/provider.ts](../../lib/ai/provider.ts) `resolveVisionProvider`, [lib/advisor/vision-tool.ts](../../lib/advisor/vision-tool.ts), [app/api/chat/route.ts](../../app/api/chat/route.ts) | Vision model the Advisor's `examine_image` tool runs to READ an image on an **image-bearing chat turn** (the chat driver stays on the turn and can't see pixels — it calls the tool). Across owner/trusted/public. Must be vision-capable; comma-separated fallback chain accepted. Read from its OWN var, never from `TRUSTED_TIER_MODELS`/`PUBLIC_TIER_MODELS` — so public-tier vision can't widen the text chains (and stays bounded by the daily token + optional cents caps). Set to `off` (or `none`/`false`/empty) to disable inline chat vision entirely → image turns get a stub pointing at the Add-holdings importer. |
-| `VISION_CHAT_ESCALATE_MODELS` | unset | [lib/ai/provider.ts](../../lib/ai/provider.ts) `resolveVisionEscalateProvider`, [app/api/chat/route.ts](../../app/api/chat/route.ts) | OPTIONAL stronger vision chain the `examine_image` tool escalates to for a chart/factsheet the user is reasoning ABOUT. **Owner/trusted only** — public/demo never escalate (cost invariant). Unset → no escalation; the cheap `VISION_CHAT_MODELS` serves charts too. Escalated turns count against the daily caps. |
-| `DEMO_VISION` | `off` | [lib/advisor/image-turn.ts](../../lib/advisor/image-turn.ts), [app/api/chat/route.ts](../../app/api/chat/route.ts), [app/api/chat/capabilities/route.ts](../../app/api/chat/capabilities/route.ts) | Opt-in (`on`/`1`/`true`/`yes`) to allow **demo** chat sessions to upload images. Off by default — demo hides the attach button and stubs image turns. When on, demo image turns use `VISION_CHAT_MODELS` with the demo key (`DEMO_OPENROUTER_API_KEY`), bounded by the 10-turn demo cap. |
-| `DEBUG_ADVISOR` | unset | [lib/advisor/turn-persist.ts](../../lib/advisor/turn-persist.ts), [app/api/chat/route.ts](../../app/api/chat/route.ts) | Set to `1` to log one diagnostic line per chat turn to the server console — served model, the step/finish-reason chain, and each tool call's full input (the extracted rows). Local-dev debugging aid; leave unset in production. The durable per-turn record is the persisted `chat_messages.cards` column. |
+| `OCR_GLOBAL_LIMIT_PER_MIN` | `60` | [lib/api/rate-limit.ts](../../lib/api/rate-limit.ts) (`OCR_GLOBAL_RATE_LIMIT`) | Process-wide ceiling on total vision/OCR **model calls** per minute across ALL callers — a circuit breaker on top of the per-user limit, bounding owner-key spend even if the per-user limit is spread across accounts. Charged per model call: a detect-then-route image import counts as two (classify + extract). One user may use twice this number in ten minutes. |
 
-The public tier chain derives ONLY from `PUBLIC_TIER_MODELS`
-(default `openrouter/free`) in code
-([lib/ai/provider.ts](../../lib/ai/provider.ts) `resolveTierProvider`) and is
-deliberately NOT derived from `TRUSTED_TIER_MODELS` — so a slip in the trusted chain can
-never widen public-tier access. Pointing public at a cheap paid model is a separate,
-conscious operator act (`PUBLIC_TIER_MODELS=…`), and public spend stays bounded by the
-daily token cap plus the optional cents cost cap (see **Quotas + tier gating**).
-`tier='trusted'` uses the `TRUSTED_TIER_MODELS` owner chain. Tier is stored in
-`account_tier`; promote via SQL (`UPDATE account_tier SET tier='trusted' WHERE user_id=?`).
+`tier` (`public` or `trusted`, in `account_tier`) sets only how large a user's daily
+allowance is; every tier uses the same model. The owner changes it in **Admin**.
 
 ### Auth (better-auth)
 
@@ -119,20 +90,20 @@ an env var). Sign-up consent is an inline notice under the create-account button
 
 Per-user metering only applies to **authenticated** requests. Single-owner /
 `AUTH_DISABLED` mode (`getUserId()` === null) is never metered, and demo
-sessions are bounded by the demo turn cap, not these budgets.
+sessions can't read screenshots at all.
 
 | Var | Default | Read by | Notes |
 | --- | --- | --- | --- |
-| `DAILY_TOKEN_BUDGET_PUBLIC` | `20000` | [lib/db/queries/usage.ts](../../lib/db/queries/usage.ts) | Daily input+output token cap per `tier='public'` user. Checked before forwarding to OpenRouter; resets at UTC midnight. Malformed/≤0 → default. Always on (the floor). |
+| `DAILY_TOKEN_BUDGET_PUBLIC` | `20000` | [lib/db/queries/usage.ts](../../lib/db/queries/usage.ts) | Daily input+output token cap per `tier='public'` user. Checked before a screenshot is sent to OpenRouter; resets at UTC midnight. Malformed/≤0 → default. Always on (the floor). |
 | `DAILY_TOKEN_BUDGET_TRUSTED` | `200000` | [lib/db/queries/usage.ts](../../lib/db/queries/usage.ts) | Same, for `tier='trusted'` users. |
-| `DAILY_CENTS_BUDGET_PUBLIC` | unset → **cost cap OFF** | [lib/db/queries/usage.ts](../../lib/db/queries/usage.ts) | Optional daily **cost** ceiling in US cents per `tier='public'` user — the right bound when `PUBLIC_TIER_MODELS` is a paid model with asymmetric in/out pricing. Checked alongside the token cap (either tripping blocks the turn). Unset or malformed/≤0 → disabled (no invented money cap; the token cap still applies). |
+| `DAILY_CENTS_BUDGET_PUBLIC` | unset → **cost cap OFF** | [lib/db/queries/usage.ts](../../lib/db/queries/usage.ts) | Optional daily **cost** ceiling in US cents per `tier='public'` user. Checked alongside the token cap (either tripping refuses the import). Unset or malformed/≤0 → disabled (no invented money cap; the token cap still applies). |
 | `DAILY_CENTS_BUDGET_TRUSTED` | unset → **cost cap OFF** | [lib/db/queries/usage.ts](../../lib/db/queries/usage.ts) | Same, for `tier='trusted'` users. |
-| `USER_STORAGE_LIMIT_MB` | `50` | [lib/db/storage-limit.ts](../../lib/db/storage-limit.ts) | What one account may store in app.db, in MB: chats, ledger, journal, plan, memories, portfolios, targets, broker links, API keys and the change log. At the limit new data is refused (413 `storage_full`); reading, exporting, archiving and deleting always work, and nothing stored is removed. `0` = no limit. Read at startup; blank or malformed → the default, as for the four below. |
+| `USER_STORAGE_LIMIT_MB` | `50` | [lib/db/storage-limit.ts](../../lib/db/storage-limit.ts) | What one account may store in app.db, in MB: ledger, journal, plan, portfolios, targets, broker links, API keys, the change log, and any chats and memories saved by earlier versions. At the limit new data is refused (413 `storage_full`); reading, exporting, archiving and deleting always work, and nothing stored is removed. `0` = no limit. Read at startup; blank or malformed → the default, as for the four below. |
 | `DATABASE_LIMIT_MB` | `2048` | [lib/db/storage-limit.ts](../../lib/db/storage-limit.ts) | Size of app.db at which everyone's new data is refused (503 `database_full`) until it is raised or room is made. Checked every few seconds. `0` = no limit. |
 | `MIN_FREE_DISK_MB` | `1024` | [lib/db/storage-limit.ts](../../lib/db/storage-limit.ts) | Free disk space to keep. Below it new data is refused the same way, and the daily backup is skipped when the copy would go below it. `0` = off. |
 | `MAX_ACCOUNTS` | `10000` | [lib/auth/sign-up-limits.ts](../../lib/auth/sign-up-limits.ts) | Accounts there may be in all. Past it nobody new can sign up, by passkey or Google; signing in is never affected. An account never finished (no passkey or Google link, and no live session) doesn't count. `0` = no ceiling. |
 | `MAX_SIGNUPS_PER_HOUR` | `60` | [lib/auth/sign-up-limits.ts](../../lib/auth/sign-up-limits.ts) | New accounts an hour from every address together; one address may make a sixth of them. `0` = no brake. |
-| `MODEL_PRICES` | built-in table | [lib/db/queries/usage.ts](../../lib/db/queries/usage.ts) | JSON map `{"<model-id>":{"in":<USD/Mtok>,"out":<USD/Mtok>}}` keyed by the model id OpenRouter reports back, merged OVER the built-in prices. Drives the per-turn cost estimate that feeds `DAILY_CENTS_BUDGET_*`. Set it to match whatever `PUBLIC_TIER_MODELS` resolves to. Unpriced (zero-cost) models contribute 0 cost. Malformed JSON → built-ins. |
+| `MODEL_PRICES` | built-in table | [lib/db/queries/usage.ts](../../lib/db/queries/usage.ts) | JSON map `{"<model-id>":{"in":<USD/Mtok>,"out":<USD/Mtok>}}` keyed by the model id OpenRouter reports back, merged OVER the built-in prices. Drives the cost estimate that feeds `DAILY_CENTS_BUDGET_*`. Set it when `OCR_MODELS` names a model the built-in table doesn't price. Unpriced (zero-cost) models contribute 0 cost. Malformed JSON → built-ins. |
 
 The cost cap is **off by default** — until you both set a `DAILY_CENTS_BUDGET_*`
 and run a priced model, only the token cap bites. Cost is an *estimate*
@@ -145,7 +116,7 @@ A separate guard from the per-user caps above: a server-run probe
 that watches the **whole account's** OpenRouter spend against the key's monthly
 limit — read live from `GET /api/v1/key`, so the cap lives only in the OpenRouter
 dashboard and can't drift into the repo — and signals when spend nears it, before
-the 403 that would break all chat.
+the 403 that would stop every screenshot import.
 
 | Var | Default | Read by | Notes |
 | --- | --- | --- | --- |
@@ -159,7 +130,7 @@ the 403 that would break all chat.
 | `SEC_INGEST_DIVIDENDS` | off | [lib/jobs/refresh-fund-catalog.ts](../../lib/jobs/refresh-fund-catalog.ts) | `1` adds the full dividend-payment-history bulk sweep to the catalog crawl (the endpoint has no date filter, so each pass re-reads all payments — small in practice, ~40 pages). Lands in `fund_dividend_history`. |
 | `FMP_API_KEY` | — (chain falls through to EODHD → ETF proxy → Yahoo) | [lib/market/providers/fmp.ts](../../lib/market/providers/fmp.ts) | Financial Modeling Prep. REAL US index levels for `^GSPC`/`^NDX`/`^DJI` via `/api/v3/historical-price-full`. Free tier ≈ 250 req/day — first in the `market` chain for the US indices it covers. Matches only those symbols + only when set. |
 | `EODHD_API_KEY` | — (chain falls through to ETF proxy → Yahoo) | [lib/market/providers/eodhd.ts](../../lib/market/providers/eodhd.ts) | EOD Historical Data. REAL global index levels via `{CODE}.INDX` (e.g. `GSPC.INDX`, `NDX.INDX`, `N225.INDX`, **`SET.INDX`** for Thailand). Free tier ≈ 20 req/day — second in the chain; covers Nikkei + SET that FMP's free tier lacks. Matches only mapped index symbols + only when set. |
-| `TWELVE_DATA_API_KEY` | — (falls back to keyless Yahoo, which 429s from datacenter IPs) | [lib/market/providers/twelvedata.ts](../../lib/market/providers/twelvedata.ts) | ETF-proxy layer for `market`-sourced series (Markets indicators, FX, stocks). When set, used after FMP/EODHD; maps index symbols to tracking ETFs (SPY/QQQ/DIA/THD/…) since raw index symbols aren't on the free plan, and serves arbitrary US stocks/ETFs (AAPL, VOO). Free tier ≈ 800 req/day, 8 req/min. ACWI stays an ETF; Gold stays XAU/USD. |
+| `TWELVE_DATA_API_KEY` | — (falls back to keyless Yahoo, which 429s from datacenter IPs) | [lib/market/providers/twelvedata.ts](../../lib/market/providers/twelvedata.ts) | ETF-proxy layer for `market`-sourced series (indices, FX, stocks). When set, used after FMP/EODHD; maps index symbols to tracking ETFs (SPY/QQQ/DIA/THD/…) since raw index symbols aren't on the free plan, and serves arbitrary US stocks/ETFs (AAPL, VOO). Free tier ≈ 800 req/day, 8 req/min. ACWI stays an ETF; Gold stays XAU/USD. |
 | `ALPACA_API_KEY_ID` + `ALPACA_API_SECRET_KEY` | — (chain falls through to keyless Yahoo) | [lib/market/providers/alpaca.ts](../../lib/market/providers/alpaca.ts) | Alpaca daily bars (IEX feed). Keyed fallback for arbitrary US stocks & ETFs, used after Twelve Data and — unlike Yahoo — answers from datacenter IPs. Free tier ≈ 200 req/min, 7+ yr history, no card/KYC (a paper account suffices), and **no "personal use only" clause** (cleanest free terms for a multi-user server). Both vars required; matches only equity-shaped `market` tickers (skips caret indices + FX pairs). Credentials ride the `APCA-API-KEY-ID` / `APCA-API-SECRET-KEY` headers. Note: the free IEX close is exchange-sourced, not the official consolidated print — fine for a rarely-hit fallback on liquid names. Also powers the **most-actives screener** ([lib/market/screener.ts](../../lib/market/screener.ts)) that seeds the US popular-prewarm warm set. |
 | `OPENFIGI_API_KEY` | — (anonymous tier: 25 req/min, 10/batch) | [lib/market/figi.ts](../../lib/market/figi.ts) | OpenFIGI key (free, no card — [openfigi.com](https://www.openfigi.com)). Maps a US ticker → its composite **FIGI**, the rename-persistent, MIT-licensed anchor stored on a US holding (`holdings.catalog_figi`) so a renamed ticker (FB→META) still resolves to its current symbol + NAV. Optional: a key lifts the limit to 25 req/6s + 100 symbols/batch, speeding the nightly `us_securities.figi` backfill. Unset ⇒ enrichment still runs (slower); a US holding then anchors on its bare ticker until enriched. Header `X-OPENFIGI-APIKEY`; never logged. |
 
@@ -185,12 +156,7 @@ Disconnect ([lib/db/queries/broker-token.ts](../../lib/db/queries/broker-token.t
 
 | Var | Default | Read by | Notes |
 | --- | --- | --- | --- |
-| `CODEX_AUTH_FILE` | OS-default Codex auth path | [lib/ai/codex.local.ts](../../lib/ai/codex.local.ts) | Path to a Codex CLI auth JSON file, used by the local-codex integration during development. Test-only outside of dev. |
 | `DEV_ALLOWED_ORIGIN` | unset (localhost only) | [next.config.ts](../../next.config.ts) | One extra origin added to Next's `allowedDevOrigins` so the dev server trusts a non-localhost host (reverse proxy, Codespaces, LAN IP, tunnel). Hostname only, no scheme; a leading wildcard (`*.example.ts.net`) covers several hosts. Without it, a non-localhost dev host has its HMR/RSC requests blocked as cross-origin and React never hydrates (buttons dead, plain links still work; the dev log says "Blocked cross-origin request to Next.js dev resource"). No effect on prod builds. |
-| `MEMORY_USER_CAP` | `150` | [lib/memory/inject.ts](../../lib/memory/inject.ts) | Max **About you** memories injected into a chat (the hot-set bound). Past it, lowest-priority memories become recall-only. Co-primary with the char budget. |
-| `MEMORY_USER_CHAR_BUDGET` | `24000` | [lib/memory/inject.ts](../../lib/memory/inject.ts) | Max characters of injected **About you** memories (cost ceiling). Must be ≥ 1000 (several × the ~600 per-row content cap) — boot throws otherwise. Whichever of cap/budget binds first stops selection. |
-| `MEMORY_ADVISOR_CAP` | `30` | [lib/memory/inject.ts](../../lib/memory/inject.ts) | Max **About Advisor** memories injected (generous — these are few + high-value). |
-| `MEMORY_CONSOLIDATE_MAX_CHARS` | `32000` | [lib/jobs/consolidate-memory.ts](../../lib/jobs/consolidate-memory.ts) | Char budget (content + detail) for the **holistic** consolidation pass: the sweep hands a whole category to the model at once for the best dedup/contradiction recall, but above this it falls back to lexical-cluster batching to bound the model payload (a genuinely large store). A normal store stays well under it. |
 
 ### Framework
 

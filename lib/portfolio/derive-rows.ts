@@ -9,11 +9,9 @@ import { type DerivedRow, deriveRow, type ExtractedRow } from "./ocr";
 // callers and tests that import it from this module.
 export { quoteCacheKey };
 
-// Shared NAV-derivation for extracted holding rows. Both the image-import route
-// (POST /api/import/image) and the advisor's `propose_holdings_import` tool turn
-// raw vision-extracted rows into NAV-derived rows for the confirmation table, so
-// the units/avgCost math (and the cache-key lookup it depends on) lives here once
-// rather than being duplicated. Prices each row off the NAV on the snapshot's OWN
+// NAV-derivation for extracted holding rows. The image-import route
+// (POST /api/import/image) turns raw vision-extracted rows into NAV-derived rows
+// for the confirmation table here. Prices each row off the NAV on the snapshot's OWN
 // date (#130) — `nav_history` on-or-before `asOf` — so a dated statement's units
 // don't drift against today's moving NAV; falls back to the latest quote
 // (fund_quotes) when no dated NAV is on file (or no date was read). Rows we still

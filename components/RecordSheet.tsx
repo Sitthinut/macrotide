@@ -45,7 +45,7 @@ import { looksLikeBrokerExport, parseBrokerExport } from "@/lib/portfolio/broker
 import { type HeldLedgerCode, savedTicker } from "@/lib/portfolio/ledger-ticker";
 import type { LedgerTxn, TxnKind } from "@/lib/portfolio/lots";
 import type { NativeInputs } from "@/lib/portfolio/native-inputs";
-import type { ExtractedTxnRow, ImportDocType } from "@/lib/portfolio/ocr";
+import type { DerivedRow, ExtractedTxnRow, ImportDocType } from "@/lib/portfolio/ocr";
 import type { FundLink } from "@/lib/portfolio/record-transactions";
 import { type FundChoice, fundChoice, UNIT_ADDING_KINDS } from "@/lib/portfolio/reused-code";
 import { type CashNudge, previewBalanceChange } from "@/lib/portfolio/settlement-cash";
@@ -59,7 +59,6 @@ import {
   type RowInvalidReason,
   rowValidity,
 } from "@/lib/portfolio/txn-import";
-import type { ImportSeedRow } from "@/lib/stores/import-seed";
 
 // localStorage flag: user dismissed the "connect your broker" CTA in the Add sheet.
 const BROKER_CTA_DISMISS_KEY = "macrotide_hide_broker_cta";
@@ -273,13 +272,12 @@ function draftToRow(d: ReturnType<typeof parseTxnPaste>[number]): Row {
 // VALUE-driven row: the Balance opens in ฿ mode showing the figure the user
 // recognises, and the server re-derives units from NAV(asOf) at save (#130) — we
 // don't headline a 5-decimal unit count nobody typed.
-function seedHoldingToRow(s: ImportSeedRow, asOf = ""): Row {
+function seedHoldingToRow(s: DerivedRow, asOf = ""): Row {
   const readUnits = s.estimated !== true && s.units != null ? String(s.units) : "";
   return {
     id: nextId++,
     kind: "opening",
-    // The Add-modal path passes `asOf`; the Advisor path stamps it on the row.
-    tradeDate: asOf || s.asOf || "",
+    tradeDate: asOf,
     ticker: s.ticker,
     englishName: s.englishName,
     units: readUnits,
@@ -293,7 +291,7 @@ function seedHoldingToRow(s: ImportSeedRow, asOf = ""): Row {
     estimated: s.estimated,
     fee: "",
     amount: "",
-    quoteSource: s.quoteSource ?? "manual",
+    quoteSource: s.quoteSource,
     provenance: "image",
   };
 }
@@ -343,10 +341,6 @@ export interface RecordSheetProps {
   /** Which family the modal opens in (#149). "cash" jumps straight to the cash form
    * (the split-button "Add cash" path); defaults to "investment". */
   defaultMode?: "investment" | "cash";
-  /** Rows seeded from the Advisor's in-chat holdings table (→ Starting balances). */
-  holdingsSeed?: ImportSeedRow[] | null;
-  /** Rows seeded from a handoff (→ activity). */
-  txnSeed?: ExtractedTxnRow[] | null;
   /** Open on a Sell row for this holding, in its portfolio. */
   target?: RecordTarget | null;
   /** Open the standalone broker-connect wizard (closes this sheet first). */
@@ -362,8 +356,6 @@ export function RecordSheet({
   defaultBucketId,
   defaultKind = "opening",
   defaultMode = "investment",
-  holdingsSeed,
-  txnSeed,
   target,
   onConnectBroker,
 }: RecordSheetProps) {
@@ -430,30 +422,12 @@ export function RecordSheet({
     else setBucketId((prev) => prev || buckets?.[0]?.id || "");
   }, [open, defaultBucketId, target, buckets]);
 
-  // Consume seeds once per open.
-  const seededRef = useRef(false);
-  useEffect(() => {
-    if (!open) {
-      seededRef.current = false;
-      return;
-    }
-    if (seededRef.current) return;
-    const seeded: Row[] = [];
-    if (holdingsSeed?.length) seeded.push(...holdingsSeed.map((s) => seedHoldingToRow(s)));
-    if (txnSeed?.length) seeded.push(...txnSeed.map((e) => seedTxnToRow(e)));
-    if (seeded.length) {
-      seededRef.current = true;
-      setRows(seeded);
-      setFundPicks({});
-    }
-  }, [open, holdingsSeed, txnSeed]);
-
-  // On open with no seeds, start with ONE editable row (opened in the editor) so
+  // On open, start with ONE editable row (opened in the editor) so
   // the modal is immediately usable instead of blank. Runs on the open transition
   // only; a fresh open also clears a previous, cancelled session.
   // biome-ignore lint/correctness/useExhaustiveDependencies: open-transition only
   useEffect(() => {
-    if (!open || holdingsSeed?.length || txnSeed?.length) return;
+    if (!open) return;
     // Open straight into the requested family — "cash" (the split-button "Add cash"
     // path) seeds a scoped Set-balance row; otherwise the usual fund row.
     const r: Row =
@@ -617,8 +591,7 @@ export function RecordSheet({
     asOfHint = "",
   ): Promise<{ rows: Row[]; docType: ImportDocType; confidence: "high" | "low"; asOf: string }> => {
     const fd = new FormData();
-    // Normalize to the shared 2048/0.8 JPEG so the OCR pipeline gets the same
-    // image the Advisor does (same model) — bounds upload + tile cost, keeps the
+    // Normalize to a 2048/0.8 JPEG: bounds upload + tile cost, keeps the
     // resolution the model needs to read dense tables.
     const norm = await normalizeImage(file);
     fd.append("image", norm.blob, file.name);
@@ -647,7 +620,7 @@ export function RecordSheet({
       docType: ImportDocType;
       confidence: "high" | "low";
       asOf?: string | null;
-      holdings?: ImportSeedRow[];
+      holdings?: DerivedRow[];
       transactions?: ExtractedTxnRow[];
     };
     // The override path skips classification (no asOf) — re-use the date the
@@ -1332,15 +1305,6 @@ export function RecordSheet({
           <Icon name="plus" size={13} />{" "}
           {mode === "cash" ? "Add a cash entry" : "Add an investment entry"}
         </button>
-
-        {/* The Advisor chat-import path is fund-focused (it parses trades/holdings); cash
-            entry isn't wired through it yet, so hide the prompt in Cash mode. */}
-        {mode === "cash" ? null : (
-          <p className="rec-hint">
-            <Icon name="sparkle" size={12} /> Or tell Advisor in chat — e.g. “Add ฿50k of K-FIXED-A
-            from SCB.” It confirms before saving.
-          </p>
-        )}
       </Modal.Body>
       <Modal.Footer
         start={

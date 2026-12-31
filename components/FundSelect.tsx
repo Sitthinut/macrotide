@@ -299,8 +299,7 @@ function FundRow({
     >
       {/* Main click target — opens the fund detail sheet. A button so it is
           keyboard-focusable; styled to be visually invisible (the row itself
-          carries the visual chrome). Sibling of the advisor button — never
-          nested, so the markup stays valid. */}
+          carries the visual chrome). */}
       <button
         type="button"
         ref={focusRef}
@@ -777,13 +776,11 @@ function TracksFacet({ value, onChange }: { value: string; onChange: (family: st
 // ─── main component ───────────────────────────────────────────────────────────
 
 export interface FundSelectProps {
-  /** Called when user taps the chat icon on a fund row. */
-  onAskAdvisor?: (prompt: string) => void;
   /** Rendered as the first element of the filter row (the asset-type segment). */
   leadingFilter?: ReactNode;
 }
 
-export function FundSelect({ onAskAdvisor, leadingFilter }: FundSelectProps) {
+export function FundSelect({ leadingFilter }: FundSelectProps) {
   const [assetClass, setAssetClass] = useState<AssetClassFilter>("");
   const [indexType, setIndexType] = useState<IndexTypeFilter>("");
   const [taxIncentive, setTaxIncentive] = useState<TaxIncentiveFilter>("");
@@ -880,24 +877,6 @@ export function FundSelect({ onAskAdvisor, leadingFilter }: FundSelectProps) {
       prefetchResource(`/api/funds/${id}/series?range=1y`);
     }
   }, [data]);
-
-  const handleAskAdvisor = (ticker: string) => {
-    const prompt = `Tell me about ${ticker} — is it a good low-fee option for my portfolio, and are there cheaper alternatives?`;
-    if (onAskAdvisor) {
-      onAskAdvisor(prompt);
-    } else {
-      // Tag the fund in focus so the Advisor can look it up directly.
-      window.dispatchEvent(
-        new CustomEvent("ai-prompt", {
-          detail: {
-            display: prompt,
-            send: prompt,
-            context: { screen: "funds", intent: "fund_lookup", subject: ticker },
-          },
-        }),
-      );
-    }
-  };
 
   const list = data?.items ?? [];
   const total = data?.total ?? 0;
@@ -998,11 +977,7 @@ export function FundSelect({ onAskAdvisor, leadingFilter }: FundSelectProps) {
   return (
     <>
       {!detailStack && (
-        <FundDetailSheet
-          projId={detailTicker}
-          onAskAdvisor={handleAskAdvisor}
-          onClose={() => setDetailTicker(null)}
-        />
+        <FundDetailSheet projId={detailTicker} onClose={() => setDetailTicker(null)} />
       )}
       <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
         {/* Filters */}

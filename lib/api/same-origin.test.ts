@@ -40,21 +40,16 @@ describe("isForeignWrite()", () => {
 describe("which requests the proxy sees", () => {
   it("is every API route but the ones that take large bodies", () => {
     const seen = new RegExp(`^${config.matcher}$`);
-    for (const path of [
-      "/api/plan",
-      "/api/chat/threads",
-      "/api/import/broker/token",
-      "/api/chatty",
-    ]) {
+    for (const path of ["/api/plan", "/api/import/broker/token", "/api/import/images"]) {
       expect(seen.test(path), path).toBe(true);
     }
-    for (const path of ["/api/chat", "/api/import/image", "/api/import/broker/ingest", "/login"]) {
+    for (const path of ["/api/import/image", "/api/import/broker/ingest", "/login"]) {
       expect(seen.test(path), path).toBe(false);
     }
   });
 
   it("leaves those routes making the origin check themselves", () => {
-    for (const path of ["chat", "import/image", "import/broker/ingest"]) {
+    for (const path of ["import/image", "import/broker/ingest"]) {
       expect(readFileSync(`app/api/${path}/route.ts`, "utf8"), path).toContain(
         "foreignWriteRefusal(req)",
       );

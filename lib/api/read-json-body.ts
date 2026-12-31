@@ -4,9 +4,9 @@
 import { getDbContext } from "@/lib/db/context";
 import { BusyError, nextTurn, SlowBodyError } from "./work-turns";
 
-/** From here a body counts as large. A chat without pictures, or a usual sync, is well under. */
+/** From here a body counts as large. A usual sync is well under. */
 const LARGE_BODY_BYTES = 2 * 1024 * 1024;
-/** Large bodies one caller may have arriving: a chat with pictures, a sync and a spare. */
+/** Large bodies one caller may have arriving: a screenshot, a sync and a spare. */
 export const MAX_LARGE_PER_CALLER = 3;
 /** The same for everyone together, which bounds the memory they take. */
 export const MAX_LARGE = 20;

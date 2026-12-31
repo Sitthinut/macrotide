@@ -55,7 +55,6 @@ export function DetailSheetHost({
         asContent
         hosted
         projId={top.id}
-        code={top.code}
         onRecord={
           heldFund && top.code && tickerKey(top.code) === tickerKey(heldFund.code)
             ? () => {
