@@ -147,7 +147,8 @@ export async function getCachedSeries(
     let lastErr: unknown;
     for (const provider of chain) {
       try {
-        const fresh = await provider.fetchSeries(ticker, fetchRange, interval);
+        const answer = await provider.fetchSeries(ticker, fetchRange, interval);
+        const fresh = { ...answer, series: answer.series.filter((p) => isPrice(p.close)) };
         if (fresh.series.length === 0) {
           lastErr = new Error(`${provider.id} returned no data for ${ticker}`);
           continue; // empty result — try the next provider
@@ -238,6 +239,10 @@ function readCached(
   };
 }
 
+/** A figure that can be a price. Zero is a feed's gap, never a price; a negative one is
+ * real for some futures. */
+const isPrice = (n: number): boolean => Number.isFinite(n) && n !== 0;
+
 /** Upsert a freshly-fetched series into the cache and return it. */
 function persistFresh(
   db: ReturnType<typeof getMarketDb>,
@@ -249,50 +254,52 @@ function persistFresh(
   },
   deepestRange: SeriesRange,
 ): CachedSeries {
-  if (fresh.series.length === 0) {
-    return { ticker, series: [], quote: null };
-  }
-
   const updatedAt = new Date().toISOString();
   const latest = fresh.series.at(-1);
+  if (!latest) return { ticker, series: [], quote: null };
+  // A feed can answer with a good series and no live price; the last close stands in.
+  const price = isPrice(fresh.quote.price) ? fresh.quote.price : latest.close;
   const prev = fresh.series.length > 1 ? fresh.series.at(-2) : null;
-  const d1Pct = latest && prev ? ((latest.close - prev.close) / prev.close) * 100 : null;
+  const d1Pct = prev ? ((latest.close - prev.close) / prev.close) * 100 : null;
   const ytdPct = computeYtdPct(fresh.series);
   const y1Pct = computeReturnPct(fresh.series, 365);
 
-  db.insert(fundQuotes)
-    .values({
-      ticker: key,
-      nav: fresh.quote.price,
-      d1Pct,
-      ytdPct,
-      y1Pct,
-      updatedAt,
-      deepestRange,
-    })
-    .onConflictDoUpdate({
-      target: fundQuotes.ticker,
-      set: {
-        nav: fresh.quote.price,
+  // One transaction: a full history is thousands of rows, each its own disk write otherwise.
+  db.transaction((tx) => {
+    tx.insert(fundQuotes)
+      .values({
+        ticker: key,
+        nav: price,
         d1Pct,
         ytdPct,
         y1Pct,
         updatedAt,
         deepestRange,
-      },
-    })
-    .run();
-
-  for (const p of fresh.series) {
-    const date = yyyyMmDd(p.t);
-    db.insert(navHistory)
-      .values({ ticker: key, date, nav: p.close, netAsset: p.netAsset ?? null })
+      })
       .onConflictDoUpdate({
-        target: [navHistory.ticker, navHistory.date],
-        set: { nav: p.close, netAsset: p.netAsset ?? null },
+        target: fundQuotes.ticker,
+        set: {
+          nav: price,
+          d1Pct,
+          ytdPct,
+          y1Pct,
+          updatedAt,
+          deepestRange,
+        },
       })
       .run();
-  }
+
+    for (const p of fresh.series) {
+      const date = yyyyMmDd(p.t);
+      tx.insert(navHistory)
+        .values({ ticker: key, date, nav: p.close, netAsset: p.netAsset ?? null })
+        .onConflictDoUpdate({
+          target: [navHistory.ticker, navHistory.date],
+          set: { nav: p.close, netAsset: p.netAsset ?? null },
+        })
+        .run();
+    }
+  });
 
   return {
     ticker,
@@ -302,7 +309,7 @@ function persistFresh(
       netAsset: p.netAsset ?? null,
     })),
     quote: {
-      price: fresh.quote.price,
+      price,
       previousClose: fresh.quote.previousClose,
       asOf: updatedAt,
     },

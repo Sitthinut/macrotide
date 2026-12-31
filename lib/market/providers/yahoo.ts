@@ -4,6 +4,10 @@
 // No API key required. Requires a User-Agent header (Yahoo rejects requests
 // without one). Yahoo occasionally 429s — callers should cache.
 //
+// `range=max` ignores `interval=1d` and answers with monthly or quarterly bars, dated at
+// the period's start and carrying its closing price. A full history is asked for by dates
+// instead, and an answer in any other interval is refused.
+//
 // Symbols of interest:
 //   ^SET.BK  — Thailand SET index
 //   ^GSPC    — S&P 500
@@ -34,6 +38,7 @@ interface YahooChartResponse {
         previousClose?: number;
         longName?: string;
         shortName?: string;
+        dataGranularity?: string;
         regularMarketTime: number;
       };
       timestamp?: number[];
@@ -60,7 +65,12 @@ async function fetchOnce(
   interval: SeriesInterval,
 ): Promise<Response> {
   const url = new URL(`${base}/${encodeURIComponent(symbol)}`);
-  url.searchParams.set("range", range);
+  if (range === "max") {
+    url.searchParams.set("period1", "0");
+    url.searchParams.set("period2", String(Math.ceil(Date.now() / 1000)));
+  } else {
+    url.searchParams.set("range", range);
+  }
   url.searchParams.set("interval", interval);
   url.searchParams.set("includePrePost", "false");
   return providerFetch(url, {
@@ -99,6 +109,14 @@ async function fetchChart(symbol: string, range: SeriesRange, interval: SeriesIn
         }
         const result = json.chart.result?.[0];
         if (!result) throw new ProviderError(`No chart result for ${symbol}`, "yahoo");
+        const got = result.meta.dataGranularity;
+        if (got && got !== interval) {
+          throw new ProviderError(
+            `Yahoo sent ${got} bars for ${symbol}, not ${interval}`,
+            "yahoo",
+            422,
+          );
+        }
         return result;
       } catch (err) {
         if (isTimeout(err)) {
