@@ -19,13 +19,13 @@ const fontVariables = `${geist.variable} ${geistMono.variable} ${plexThai.variab
 // the share image. Same env var the auth + AI provider layers already use.
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.PUBLIC_APP_URL ?? "http://localhost:3000"),
-  title: "Macrotide - An honest mirror for your index portfolio",
+  title: "Macrotide - The investing backend for agents",
   description:
-    "Open-source AI companion for Thai index investors. See your funds in one place, know your blended fee, and chat with an advisor that knows your holdings. Proposes, never trades.",
+    "The investing backend for agents: one source of truth for your portfolio, plan and market data. Open source, for investors in Thailand, with Thai funds, stocks and cash in one record. Never trades.",
   openGraph: {
-    title: "Macrotide - An honest mirror for your index portfolio",
+    title: "Macrotide - The investing backend for agents",
     description:
-      "Open-source AI companion for Thai index investors. See your funds in one place, know your blended fee, and chat with an advisor that knows your holdings.",
+      "The investing backend for agents: one source of truth for your portfolio, plan and market data. Open source, for investors in Thailand, with Thai funds, stocks and cash in one record. Never trades.",
     type: "website",
     siteName: "Macrotide",
     url: "/",

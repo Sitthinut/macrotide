@@ -12,7 +12,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "Macrotide",
     short_name: "Macrotide",
-    description: "An honest mirror for your index portfolio.",
+    description: "The investing backend for agents.",
     start_url: "/",
     scope: "/",
     display: "standalone",

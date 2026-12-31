@@ -117,18 +117,18 @@ function Hero({ onSignIn, onDemo, demoBusy }: HeroProps) {
       <div className="mt-container mt-narrow">
         <div className="mt-eyebrow">
           <span className="mt-eyebrow-dot" aria-hidden="true" />
-          Open source · For Thai index investors
+          Open source · For investors in Thailand
         </div>
 
         <h1 className="mt-h1">
-          An honest mirror
+          The investing
           <br />
-          for your <em>index portfolio.</em>
+          backend for <em>agents.</em>
         </h1>
 
         <p className="mt-lede">
-          Macrotide reads your holdings, Thai funds, stocks, and more, and shows you what your index
-          is really doing, and what your fees really cost. Proposes, never trades.
+          Give every agent you use a single source of truth for your portfolio, plan and market
+          data.
         </p>
 
         <div className="mt-cta-row">
@@ -149,7 +149,7 @@ function Hero({ onSignIn, onDemo, demoBusy }: HeroProps) {
         <div className="mt-micro-trust">
           <span>MIT-licensed</span>
           <span>Self-hostable</span>
-          <span>Never sold or shared</span>
+          <span>Your data is never sold</span>
         </div>
       </div>
 
@@ -185,11 +185,11 @@ function Hero({ onSignIn, onDemo, demoBusy }: HeroProps) {
           <div className="mt-hero-overlays" aria-hidden="true">
             <div className="mt-hero-overlay mt-overlay-tl">
               <div className="mt-ov-head">
-                <span className="mt-ov-label">Health score</span>
-                <span className="mt-ov-badge mt-ov-badge-up">▲ +6 / 30d</span>
+                <span className="mt-ov-label">Vs MSCI ACWI</span>
+                <span className="mt-ov-badge mt-ov-badge-good">1Y</span>
               </div>
               <div className="mt-ov-value">
-                78<span className="mt-ov-unit">/ 100</span>
+                −0.4<span className="mt-ov-unit">pp</span>
               </div>
               <svg className="mt-ov-spark" viewBox="0 0 120 22" preserveAspectRatio="none">
                 <path
@@ -200,30 +200,16 @@ function Hero({ onSignIn, onDemo, demoBusy }: HeroProps) {
                   strokeLinecap="round"
                 />
               </svg>
-              <div className="mt-ov-note">Good · fee creep flagged</div>
+              <div className="mt-ov-note">Close to the index, after fees</div>
             </div>
             <div className="mt-hero-overlay mt-overlay-br">
               <div className="mt-ov-head">
                 <span className="mt-ov-label">Blended fee</span>
-                <span className="mt-ov-badge mt-ov-badge-good">below avg</span>
               </div>
               <div className="mt-ov-value">
                 0.74<span className="mt-ov-unit">% / yr</span>
               </div>
-              <div className="mt-ov-compare">
-                <span className="mt-ov-cmp-row">
-                  <span className="mt-ov-cmp-track">
-                    <span style={{ width: "62%", background: "var(--accent)" }} />
-                  </span>
-                  <span className="mt-ov-cmp-val">You 0.74%</span>
-                </span>
-                <span className="mt-ov-cmp-row">
-                  <span className="mt-ov-cmp-track">
-                    <span style={{ width: "100%", background: "var(--muted-2)" }} />
-                  </span>
-                  <span className="mt-ov-cmp-val">Avg 0.91%</span>
-                </span>
-              </div>
+              <div className="mt-ov-note">Across every fund you hold</div>
             </div>
           </div>
         </div>
@@ -244,9 +230,9 @@ interface HeroProps {
 function TrustStrip() {
   const items = [
     "Open source (MIT)",
-    "Self-hostable on your VM",
-    "Reads holdings, never trades",
-    "Thai SEC fund data",
+    "Works with Claude and Codex",
+    "Never trades or moves money",
+    "Fund data from the Thai SEC",
   ];
   return (
     <section className="mt-trust-strip">
@@ -273,20 +259,17 @@ function TrustStrip() {
  * ============================================================ */
 function HealthMock() {
   const rows: Array<{ name: string; val: string; pct: number; tone: "ok" | "warn" }> = [
-    { name: "Allocation drift", val: "43.8pp", pct: 70, tone: "warn" },
-    { name: "Blended fee", val: "0.74% / yr", pct: 55, tone: "warn" },
-    { name: "Concentration", val: "28%", pct: 38, tone: "ok" },
-    { name: "Cash drag", val: "3.4%", pct: 22, tone: "ok" },
+    { name: "Off target", val: "12.4pp", pct: 70, tone: "warn" },
+    { name: "Blended fee", val: "0.74% / yr", pct: 55, tone: "ok" },
+    { name: "Top holding", val: "28%", pct: 38, tone: "ok" },
+    { name: "Cash", val: "3.4%", pct: 22, tone: "ok" },
   ];
   return (
     <div className="mt-mock mt-mock-health" aria-hidden="true">
       <div className="mt-mock-top">
         <span className="mt-mock-label">Portfolio health</span>
-        <span className="mt-mock-pill">Good</span>
       </div>
-      <div className="mt-mock-score">
-        78<span className="mt-mock-score-unit">/ 100</span>
-      </div>
+      <div className="mt-mock-headline">Your mix is 12.4pp off your target</div>
       <div className="mt-mock-rows">
         {rows.map((r) => (
           <div className="mt-mock-row" key={r.name}>
@@ -303,9 +286,9 @@ function HealthMock() {
 }
 
 function PerformanceMock() {
-  // two hand-tuned series over the same window; portfolio (green) vs S&P 500 (dashed)
-  const you = "M2,74 L24,70 L46,72 L70,60 L94,62 L118,50 L142,52 L168,38 L192,40 L216,26 L240,18";
-  const bench = "M2,76 L24,73 L46,74 L70,68 L94,69 L118,61 L142,63 L168,55 L192,57 L216,49 L240,44";
+  // two hand-tuned series over the same window; portfolio (green) vs MSCI ACWI (dashed)
+  const you = "M2,74 L24,70 L46,72 L70,60 L94,62 L118,56 L142,58 L168,46 L192,48 L216,36 L240,30";
+  const bench = "M2,76 L24,73 L46,74 L70,68 L94,69 L118,57 L142,55 L168,48 L192,46 L216,35 L240,27";
   return (
     <div className="mt-mock mt-mock-perf" aria-hidden="true">
       <div className="mt-mock-top">
@@ -313,10 +296,10 @@ function PerformanceMock() {
       </div>
       <div className="mt-perf-readout">
         <span className="mt-perf-chip mt-perf-you">
-          <span className="mt-perf-key" /> You <strong>+18.6%</strong>
+          <span className="mt-perf-key" /> You <strong>+10.8%</strong>
         </span>
         <span className="mt-perf-chip mt-perf-bench">
-          <span className="mt-perf-key" /> S&amp;P 500 <strong>+11.2%</strong>
+          <span className="mt-perf-key" /> MSCI ACWI <strong>+11.2%</strong>
         </span>
       </div>
       <svg
@@ -324,7 +307,7 @@ function PerformanceMock() {
         viewBox="0 0 242 84"
         preserveAspectRatio="none"
         role="img"
-        aria-label="Portfolio outperforming the S&P 500 over one year"
+        aria-label="A portfolio beside the MSCI ACWI index over one year"
       >
         <defs>
           <linearGradient id="mtPerfFill" x1="0" y1="0" x2="0" y2="1">
@@ -346,28 +329,26 @@ function PerformanceMock() {
   );
 }
 
-function ProposalMock() {
+function ChangeMock() {
   return (
-    <div className="mt-mock mt-mock-proposal" aria-hidden="true">
+    <div className="mt-mock mt-mock-change" aria-hidden="true">
       <div className="mt-mock-top">
-        <span className="mt-mock-label">Advisor · proposal</span>
+        <span className="mt-mock-label">Recent changes</span>
       </div>
-      <div className="mt-proposal-card">
-        <div className="mt-proposal-head">
-          <span className="mt-proposal-kind">Plan edit</span>
-          Trim overweight US
+      <div className="mt-change-card">
+        <div className="mt-change-head">
+          <span className="mt-change-kind">Claude</span>
+          Added 1 transaction
         </div>
-        <div className="mt-proposal-diff">
-          <span className="mt-diff-fund">K-USA-A(A)</span>
-          <span className="mt-diff-amt">−฿57,400</span>
+        <div className="mt-change-diff">
+          <span className="mt-diff-fund">Bought EXAMPLE-FUND-A</span>
+          <span className="mt-diff-amt">฿15,000</span>
         </div>
-        <div className="mt-proposal-note">Brings US exposure back toward your target weight.</div>
-        <div className="mt-proposal-actions">
-          <span className="mt-mini-btn mt-mini-accept">Accept</span>
-          <span className="mt-mini-btn mt-mini-reject">Reject</span>
+        <div className="mt-change-actions">
+          <span className="mt-mini-btn">Undo</span>
         </div>
       </div>
-      <div className="mt-proposal-foot">Accept-only · no order is ever placed</div>
+      <div className="mt-change-foot">Only when you ask · never a trade</div>
     </div>
   );
 }
@@ -376,11 +357,11 @@ function ProposalMock() {
  * Coded phone screens — realistic mobile mockups (not screenshots).
  * Decorative; numbers mirror the demo portfolio.
  * ============================================================ */
-function PhoneTabs({ active }: { active: "Portfolio" | "Chat" }) {
+function PhoneTabs() {
   return (
     <div className="mt-tabbar">
-      {(["Portfolio", "Markets", "Models", "Chat"] as const).map((t) => (
-        <span className={`mt-tab${t === active ? " mt-tab-on" : ""}`} key={t}>
+      {["Portfolio", "Explore", "Journal"].map((t, i) => (
+        <span className={`mt-tab${i === 0 ? " mt-tab-on" : ""}`} key={t}>
           <span className="mt-tab-dot" />
           {t}
         </span>
@@ -403,22 +384,8 @@ function PhonePortfolio() {
         </div>
         <div className="mt-sc-delta">▲ ฿129,205 · +11.2% all-time</div>
         <div className="mt-sc-card">
-          <div className="mt-sc-card-top">
-            <span className="mt-mock-label">Health</span>
-            <span className="mt-mock-pill">Good</span>
-          </div>
-          <div className="mt-sc-health">
-            78<span className="mt-sc-health-unit">/ 100</span>
-          </div>
-          <svg className="mt-sc-spark" viewBox="0 0 180 36" preserveAspectRatio="none" role="img">
-            <path
-              d="M0,30 L20,28 L40,30 L60,22 L80,24 L100,16 L120,18 L140,9 L160,11 L180,4"
-              fill="none"
-              stroke="var(--accent)"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-          </svg>
+          <span className="mt-mock-label">Top thing to know</span>
+          <span className="mt-sc-headline">Your mix is 12.4pp off your target</span>
         </div>
         <div className="mt-sc-alloc">
           <span style={{ flex: "80.7", background: "var(--accent)" }} />
@@ -437,50 +404,7 @@ function PhonePortfolio() {
           </span>
         </div>
       </div>
-      <PhoneTabs active="Portfolio" />
-    </div>
-  );
-}
-
-function PhoneAdvisor() {
-  return (
-    <div className="mt-screen" aria-hidden="true">
-      <div className="mt-screen-head">
-        <span className="mt-screen-title">Advisor</span>
-        <span className="mt-screen-new">+ New chat</span>
-      </div>
-      <div className="mt-screen-body">
-        <div className="mt-chat-bubble mt-chat-bubble-user">Am I drifting from my plan?</div>
-        <div className="mt-chat-meta">
-          <span className="mt-chat-dot" /> Advisor · 06:34 AM
-        </div>
-        <div className="mt-chat-bubble">
-          Your US sleeve is running hot, 6pp over target. Want me to draft a trim back to plan?
-        </div>
-        <div className="mt-proposal-card mt-proposal-card-sm">
-          <div className="mt-proposal-head">
-            <span className="mt-proposal-kind">Plan edit</span>
-            Trim overweight US
-          </div>
-          <div className="mt-proposal-diff">
-            <span className="mt-diff-fund">K-USA-A(A)</span>
-            <span className="mt-diff-amt">−฿57,400</span>
-          </div>
-          <div className="mt-proposal-actions">
-            <span className="mt-mini-btn mt-mini-accept">Accept</span>
-            <span className="mt-mini-btn mt-mini-reject">Reject</span>
-          </div>
-        </div>
-      </div>
-      <div className="mt-chat-chips">
-        <span className="mt-chat-chip">How am I vs target?</span>
-        <span className="mt-chat-chip">Explain my fees</span>
-      </div>
-      <div className="mt-chat-input">
-        Ask about your portfolio…
-        <span className="mt-chat-send">➤</span>
-      </div>
-      <PhoneTabs active="Chat" />
+      <PhoneTabs />
     </div>
   );
 }
@@ -495,11 +419,11 @@ function WhatItDoes() {
         <div className="mt-section-head">
           <div className="mt-section-eyebrow">What it does today</div>
           <h2 className="mt-h2">
-            The honest version of <em>where you stand</em>.
+            Facts your agents can <em>rely on</em>.
           </h2>
           <p className="mt-section-lead">
-            Three things, available now in the running app. Anything still planned is on the roadmap
-            and described that way.
+            An agent can already research, reason and explain. Macrotide gives it a reliable record,
+            and does the calculations that must come out the same every time.
           </p>
         </div>
 
@@ -509,10 +433,10 @@ function WhatItDoes() {
               <HealthMock />
             </div>
             <div className="mt-feature-body">
-              <h3 className="mt-feature-title">Honest portfolio analysis</h3>
+              <h3 className="mt-feature-title">Your whole portfolio, checked</h3>
               <p className="mt-feature-text">
-                Allocation, drift, blended fee, concentration, and cash drag, rolled into a
-                transparent 0–100 health score.
+                Thai funds, US stocks and ETFs, and cash in one record, with the distance from your
+                target, blended fee, concentration and cash worked out for you.
               </p>
             </div>
           </article>
@@ -524,21 +448,21 @@ function WhatItDoes() {
             <div className="mt-feature-body">
               <h3 className="mt-feature-title">Performance vs your index</h3>
               <p className="mt-feature-text">
-                Real, aligned benchmark series (SET, S&amp;P 500, Nasdaq, Nikkei) over the same
-                window as your portfolio.
+                Your return beside a global, US, Japanese or Thai index over the same dates, in baht
+                and with dividends reinvested.
               </p>
             </div>
           </article>
 
           <article className="mt-feature">
             <div className="mt-feature-img mt-feature-mock">
-              <ProposalMock />
+              <ChangeMock />
             </div>
             <div className="mt-feature-body">
-              <h3 className="mt-feature-title">Advisor that proposes</h3>
+              <h3 className="mt-feature-title">Every change logged</h3>
               <p className="mt-feature-text">
-                An Advisor that reads your real portfolio. Every write is an accept-only proposal
-                card. You stay in the loop.
+                Each agent gets the access you choose: to read, to add, or also to edit. See what it
+                changed, and undo it.
               </p>
             </div>
           </article>
@@ -549,9 +473,9 @@ function WhatItDoes() {
 }
 
 /* ============================================================
- * Advisor spotlight — phone-shaped portrait shot + copy
+ * Agent spotlight — phone-shaped portrait shot + copy
  * ============================================================ */
-function AdvisorSpotlight() {
+function AgentSpotlight() {
   return (
     <section className="mt-section mt-section-tight">
       <div className="mt-container">
@@ -560,34 +484,39 @@ function AdvisorSpotlight() {
             <div
               className="mt-phone-device"
               aria-hidden="true"
-              // Advisor screenshot is dark-themed; backdrop colour matches the
+              // The journal screenshot is dark-themed; backdrop colour matches the
               // dark app `--bg`. Bezel mode "dark" → light icons readable on
               // the dark strip.
               style={{ "--phone-screen-bg": "#0c0d0f" } as CSSProperties}
             >
               <PhoneFrame mode="dark">
                 <ScreenSlot
-                  src="/landing/mobile-advisor.png"
-                  alt="Macrotide Advisor screen"
-                  fallback={<PhoneAdvisor />}
+                  src="/landing/mobile-journal.png"
+                  alt="A written investing plan in Macrotide"
+                  fallback={<ImageSlot kind="real" />}
                 />
               </PhoneFrame>
             </div>
           </div>
           <div className="mt-bigrow-copy">
-            <div className="mt-kicker">The Advisor · reads on phone, laptop, anywhere</div>
-            <h3 className="mt-h3">Reads your portfolio. Proposes, never trades.</h3>
+            <div className="mt-kicker">One record, any agent</div>
+            <h3 className="mt-h3">Your agent reasons. Macrotide keeps the record.</h3>
             <p className="mt-p">
-              The Advisor calls scoped tools against your real holdings. It doesn't guess at an
-              "average" investor. Every write is surfaced as a proposal card you accept or reject.
-              Nothing happens silently, and no order is ever placed.
+              Connect Claude, Claude Code, Codex or another app that supports MCP, and it can read
+              your portfolio, plan and journal. Because the plan and the reasons behind it live
+              here, a new agent can pick up where the last one left off.
             </p>
             <p className="mt-p">
-              If a number isn't available, it says so. The Advisor references only figures its tools
-              actually returned.
+              Agents quote figures Macrotide calculated from your own ledger. If a number isn't
+              known, it says so instead of guessing.
             </p>
-            <a className="mt-quiet-link" href="#what">
-              See what the Advisor can do →
+            <a
+              className="mt-quiet-link"
+              href="https://github.com/Sitthinut/macrotide/blob/main/docs/how-to/connect-an-app.md"
+              target="_blank"
+              rel="noreferrer"
+            >
+              See how to connect an agent →
             </a>
           </div>
         </div>
@@ -606,7 +535,7 @@ function AdvisorSpotlight() {
 function DesktopView() {
   return (
     // Regular (non-tight) section padding so the warm-bg breathing room after
-    // the screenshot reads as a deliberate pause before the Loop section flips
+    // the screenshot reads as a deliberate pause before the next section flips
     // to var(--paper).
     <section className="mt-section">
       <div className="mt-container">
@@ -616,8 +545,8 @@ function DesktopView() {
             Every angle, in <em>one window</em>.
           </h2>
           <p className="mt-section-lead">
-            On a laptop, allocation, drift, blended fee, and performance vs your index sit side by
-            side. The same numbers as on your phone, with more room to think.
+            On a laptop, allocation, drift, fees and performance against an index share one screen.
+            The same numbers as on your phone, and the same ones your agents read.
           </p>
         </div>
         <div className="mt-mac-window" aria-hidden="true">
@@ -633,72 +562,51 @@ function DesktopView() {
 }
 
 /* ============================================================
- * The loop — four pillars, shipped vs planned
+ * How it works — four steps
  * ============================================================ */
-const PILLARS: Array<{
-  num: string;
-  name: string;
-  body: string;
-  tag: "shipped" | "planned";
-  tagLabel: string;
-}> = [
+const STEPS: Array<{ num: string; name: string; body: string }> = [
   {
     num: "01",
-    name: "Learn",
-    body: "Short, evidence-based reads on index investing, woven into the Advisor.",
-    tag: "planned",
-    tagLabel: "On the roadmap",
+    name: "Record",
+    body: "Bring in what you own from a screenshot, a paste, a CSV file, or by hand, and check it before it's saved.",
   },
   {
     num: "02",
-    name: "Analyze",
-    body: "Allocation, drift, blended fee, concentration, performance vs your index.",
-    tag: "shipped",
-    tagLabel: "Available now",
+    name: "Connect",
+    body: "Sign in to Macrotide from the agent you already use, and choose what it may do.",
   },
   {
     num: "03",
-    name: "Research",
-    body: "Today: an RSS feed. Planned: a clustered brief and a digest grounded in your holdings.",
-    tag: "planned",
-    tagLabel: "Synthesis planned",
+    name: "Ask",
+    body: "Ask how far you are from your plan, what you pay in fees, or which fund tracks an index for less.",
   },
   {
     num: "04",
-    name: "Select",
-    body: "A fee-aware fund finder already names the lowest-fee fund for the exposure you want. Planned: per-fund depth (holdings, risk, feeder look-through) and a fee-creep flag.",
-    tag: "planned",
-    tagLabel: "Depth planned",
+    name: "Look",
+    body: "Open the app to see your portfolio at a glance, compare funds on cost, and review what agents changed.",
   },
 ];
 
-function Loop() {
+function HowItWorks() {
   return (
-    <section id="loop" className="mt-section mt-loop">
+    <section id="how" className="mt-section mt-loop">
       <div className="mt-container">
         <div className="mt-section-head">
-          <div className="mt-section-eyebrow">The four-stage loop</div>
+          <div className="mt-section-eyebrow">How it works</div>
           <h2 className="mt-h2">
-            Learn. Analyze. Research. <em className="mt-em-blue">Select.</em>
+            Record. Connect. Ask. <em className="mt-em-blue">Look.</em>
           </h2>
           <p className="mt-section-lead">
-            The loop a self-directed index investor actually walks, repeatedly. Each pillar is
-            labeled by what's shipped and what's still planned.
+            Agents are for recording, checking and comparing. The app is for looking.
           </p>
         </div>
 
         <div className="mt-loop-list">
-          {PILLARS.map((p) => (
-            <div className="mt-loop-item" key={p.name}>
-              <div className="mt-loop-num">Pillar {p.num}</div>
-              <h3 className="mt-loop-h">{p.name}</h3>
-              <p className="mt-loop-text">{p.body}</p>
-              <div className="mt-pillar-tag-row">
-                <span className={`mt-tag mt-tag-${p.tag}`}>
-                  <span className="mt-tag-dot" />
-                  {p.tagLabel}
-                </span>
-              </div>
+          {STEPS.map((s) => (
+            <div className="mt-loop-item" key={s.name}>
+              <div className="mt-loop-num">Step {s.num}</div>
+              <h3 className="mt-loop-h">{s.name}</h3>
+              <p className="mt-loop-text">{s.body}</p>
             </div>
           ))}
         </div>
@@ -721,7 +629,7 @@ function OpenSource() {
           </h2>
           <p className="mt-section-lead">
             Macrotide is a personal-use experiment, soft-public for family and friends. The code is
-            public, the data stays with you, and the Advisor cannot move money.
+            public, your data is never sold, and Macrotide never trades or moves money.
           </p>
         </div>
 
@@ -732,19 +640,15 @@ function OpenSource() {
           </div>
           <div className="mt-os-badge">
             <span className="mt-os-v">Self-host</span>
-            <span className="mt-os-l">Single-owner VM</span>
-          </div>
-          <div className="mt-os-badge">
-            <span className="mt-os-v">SQLite</span>
-            <span className="mt-os-l">On your instance</span>
+            <span className="mt-os-l">On your own server</span>
           </div>
           <div className="mt-os-badge">
             <span className="mt-os-v">Passkey</span>
             <span className="mt-os-l">Sign-in</span>
           </div>
           <div className="mt-os-badge">
-            <span className="mt-os-v">Read-only</span>
-            <span className="mt-os-l">Advisor scope</span>
+            <span className="mt-os-v">MCP</span>
+            <span className="mt-os-l">For any agent</span>
           </div>
         </div>
       </div>
@@ -765,8 +669,7 @@ function FinalCta({ onSignIn, onDemo, demoBusy }: HeroProps) {
           matching your index.
         </h2>
         <p className="mt-section-lead" style={{ marginInline: "auto" }}>
-          Sign in with a passkey, or poke around the no-signup demo. Either way, you'll know your
-          blended fee in under a minute.
+          Sign in with a passkey, or look around the demo first. The demo needs no account.
         </p>
         <div className="mt-cta-row" style={{ justifyContent: "center", marginTop: 32 }}>
           <button type="button" className="mt-btn mt-btn-primary mt-btn-lg" onClick={onSignIn}>
@@ -819,9 +722,9 @@ export default function Landing() {
         <Hero onSignIn={onSignIn} onDemo={onDemo} demoBusy={demoBusy} />
         <TrustStrip />
         <WhatItDoes />
-        <AdvisorSpotlight />
+        <AgentSpotlight />
         <DesktopView />
-        <Loop />
+        <HowItWorks />
         <OpenSource />
         <FinalCta onSignIn={onSignIn} onDemo={onDemo} demoBusy={demoBusy} />
       </main>

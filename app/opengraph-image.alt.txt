@@ -1,1 +1,1 @@
-Macrotide — an honest mirror for your index portfolio. Mobile and desktop screenshots of the portfolio dashboard.
+Macrotide — the investing backend for agents. A phone showing a written investing plan and a laptop showing the portfolio.
