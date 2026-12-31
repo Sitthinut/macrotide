@@ -25,8 +25,9 @@ const DERIVABLE_TRADE = new Set(["buy", "sell", "reinvest"]);
  * class's anchor-scoped ticker after a different fund took its code. */
 const cacheKey = (r: Transaction): string => quoteCacheKey(r.quoteSource, r.ticker);
 
-/** A row whose unit count is missing and must be derived from a money total. */
-const needsUnits = (r: Transaction): boolean => {
+/** A row whose unit count is missing and must be derived from a money total. On a
+ * resolved row, one whose units aren't known yet. */
+export const needsUnits = (r: Transaction): boolean => {
   if (r.units != null && r.units > 0) return false;
   return isAnchorKind(r.kind)
     ? r.value != null && r.value > 0 // a value-only Balance

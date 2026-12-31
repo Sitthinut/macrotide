@@ -14,6 +14,8 @@
 //
 // These are PURE (no server-only, no DB).
 
+import { accountChecksLine, type PortfolioCheck } from "../portfolio/account-check";
+
 const num = (
   n: number | null | undefined,
   opts: { pct?: boolean; sign?: boolean } = {},
@@ -132,6 +134,9 @@ export interface PortfolioOutput {
   reservedCash?: SetAside;
   /** Every cash account with its role and label. Absent when there is none. */
   cashAccounts?: CashAccount[];
+  /** When each portfolio, and each holding and cash account in it, last matched the
+   * broker or bank. */
+  accountChecks?: PortfolioCheck[];
   /** Everything read is no-target money or reserved cash, so drift can't be scored. */
   nothingToScore?: true;
   blendedTer: number | null;
@@ -200,6 +205,7 @@ export function portfolioModelText(o: PortfolioOutput): string {
     driftLine(o),
     setAsideLines(o),
     cashAccountsLine(o.cashAccounts),
+    accountChecksLine(o.accountChecks),
     `Blended fee ${feeText(o)}${o.targetTer != null ? ` (target ${o.targetTer}%)` : ""}.`,
     `Concentration: ${top ? `largest ${top.ticker} ${top.pct}%` : "n/a"}, top-3 ${o.concentration.top3Pct}%, ${o.concentration.holdingCount} holdings; ${cashText(o)}.`,
     concentrationLine(o.concentration),

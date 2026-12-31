@@ -253,6 +253,13 @@
       "when": 1798181296147,
       "tag": "0035_clumsy_doorman",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1798703237220,
+      "tag": "0036_familiar_reavers",
+      "breakpoints": true
     }
   ]
 }

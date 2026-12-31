@@ -64,6 +64,7 @@ const COUNTED: Counted[] = [
     neverRefused: true,
   },
   { table: "earmarks", perRow: 256, text: ["ticker", "purpose", "currency"] },
+  { table: "account_checks", perRow: 512, text: ["ticker", "together"] },
   { table: "broker_connections", perRow: 256, text: ["source", "account_code", "display_name"] },
   { table: "plans", perRow: 256, text: ["markdown"] },
   { table: "journal_entries", perRow: 256, text: ["title", "body", "url", "source", "tags"] },

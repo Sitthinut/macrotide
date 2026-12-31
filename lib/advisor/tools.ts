@@ -7,6 +7,7 @@
 // per-user scoped (ownedBy/ownerId) — never bypass it.
 import { tool } from "ai";
 import { z } from "zod";
+import { accountCheckStatuses } from "../db/queries/account-checks";
 import { type Bucket, listBuckets } from "../db/queries/buckets";
 import { type Earmark, listEarmarks } from "../db/queries/earmarks";
 import {
@@ -546,6 +547,8 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       "on the rest, and `cashPct` leaves reserved cash out. `cashAccounts` lists each " +
       "cash account's role (investable or reserved) and label. Never suggest buying or " +
       "selling what is marked No target, or investing reserved cash.\n" +
+      "`accountChecks` says when each portfolio, and each holding and cash account in it, last " +
+      "matched the broker or bank, or that it never has: the record may be missing something there.\n" +
       "The user keeps SEPARATE portfolios (e.g. 'Tax', 'Retirement'). By default " +
       "this returns the WHOLE-BOOK aggregate PLUS a per-portfolio breakdown " +
       "(`byBucket`: each portfolio's value, mix, drift, fee, and money-weighted " +
@@ -635,6 +638,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         });
         return {
           ...readout,
+          accountChecks: accountCheckStatuses([bucket], asOf),
           scope: { bucketId: bucket.id, name: bucket.name, typeLabel: bucket.typeLabel ?? null },
         };
       }
@@ -672,7 +676,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
             )
           : undefined;
 
-      return { ...readout, byBucket };
+      return { ...readout, accountChecks: accountCheckStatuses(buckets, asOf), byBucket };
     },
   });
 

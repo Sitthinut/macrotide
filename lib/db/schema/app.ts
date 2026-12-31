@@ -185,6 +185,54 @@ export const earmarks = sqliteTable(
   ],
 );
 
+// Account checks — what a comparison with the broker or bank found, one row per holding
+// or cash account it compared (docs/explanation/account-checks.md). Rows are only added
+// (or removed by an undo), so an older match still counts when a newer one stops
+// holding. Whether a match holds is decided on read, from `fingerprint` and
+// `record_units` against the ledger as it is now; nothing here is updated when the
+// ledger changes.
+export const accountChecks = sqliteTable(
+  "account_checks",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: text("user_id").references(() => user.id),
+    bucketId: text("bucket_id")
+      .notNull()
+      .references(() => buckets.id, { onDelete: "cascade" }),
+    /** Groups the rows of one check. */
+    checkId: text("check_id").notNull(),
+    /** 'position' | 'cash'. */
+    kind: text("kind").notNull(),
+    /** The code or account name as shown when checked. */
+    ticker: text("ticker").notNull(),
+    /** The position it folded into then (`holdings.position_key`'s form). */
+    positionKey: text("position_key").notNull(),
+    /** 'matched' | 'differs'. */
+    outcome: text("outcome").notNull(),
+    /** Units (a cash account's balance in its own currency) the ledger gave on `as_of`. */
+    recordUnits: real("record_units").notNull(),
+    /** What the broker or bank showed: for accounts checked together, their total. */
+    shownUnits: real("shown_units").notNull(),
+    /** Names of the cash accounts checked together with it as one bank account. */
+    together: text("together", { mode: "json" }).$type<string[]>(),
+    /** ISO day the broker's figures are from. */
+    asOf: text("as_of").notNull(),
+    /** 'sync' | 'screenshot' | 'typed'. */
+    figuresFrom: text("figures_from").notNull(),
+    /** The figures listed every holding, so one left out is one the broker doesn't hold. */
+    complete: integer("complete", { mode: "boolean" }).notNull(),
+    /** Lowest id, count and SHA-256 of the ledger rows behind it dated on or before
+     * `as_of`; '' for none. */
+    fingerprint: text("fingerprint").notNull(),
+    /** When the check ran (UTC). */
+    checkedAt: text("checked_at").notNull(),
+  },
+  (table) => [
+    index("idx_account_checks_bucket").on(table.bucketId),
+    index("idx_account_checks_check").on(table.checkId),
+  ],
+);
+
 // Transaction ledger — the buy/sell/dividend event log behind realized gains,
 // money-weighted return (XIRR), and the contribution timeline. Deliberately
 // SEPARATE from `holdings`: holdings is the snapshot of what you hold now;
