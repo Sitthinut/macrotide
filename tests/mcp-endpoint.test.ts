@@ -298,6 +298,7 @@ describe.each<Era>(["legacy", "modern"])("MCP endpoint over the %s protocol", (e
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
     expect(names).toEqual([
+      "check_account",
       "compare_funds",
       "find_cheaper_alternatives",
       "find_funds",

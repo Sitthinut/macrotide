@@ -378,7 +378,8 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
         "A dividend's amount is the baht that reached the account after tax; for one from " +
         "read_missing_dividends keep the note it gives. " +
         "Read the portfolio first " +
-        "(read_portfolio) to avoid recording something twice. Applies immediately as one batch; " +
+        "(read_portfolio) to avoid recording something twice, and check the account against the " +
+        "broker or bank afterwards (check_account). Applies immediately as one batch; " +
         "the user can undo the whole batch.",
       inputSchema: z.object({
         portfolio: z

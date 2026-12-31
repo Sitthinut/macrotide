@@ -65,7 +65,7 @@ Browser ──HTTPS──▶ Reverse proxy (Caddy) ──▶ Next.js (App Router
 | **Domain logic** | [lib/portfolio/](../../lib/portfolio), [lib/market/](../../lib/market), [lib/advisor/](../../lib/advisor), [lib/ai/](../../lib/ai) | Pure-ish helpers and integrations: analytics, market providers, the read tools agents get, limits on reading screenshots. |
 | **Persistence** | [lib/db/](../../lib/db) | Drizzle client, [schema](../../lib/db/schema) (split app/market), the two-handle context, migrations, and all queries (`server-only`). |
 | **Auth** | [lib/auth/](../../lib/auth) | better-auth singleton (including the OAuth server for MCP clients), session helpers, providers. |
-| **MCP** | [lib/mcp/](../../lib/mcp) | The MCP endpoint's auth gate, the server over the read tools, API keys, connected apps. See [mcp reference](../reference/mcp.md). |
+| **MCP** | [lib/mcp/](../../lib/mcp) | The MCP endpoint's auth gate, the server over the read tools, account checks, API keys, connected apps. See [mcp reference](../reference/mcp.md). |
 | **Content** | [lib/static/](../../lib/static) | Shared types, short reference texts and placeholder analytics, shipped in the bundle. |
 
 A strict boundary: **components never import `lib/db/queries/*` or

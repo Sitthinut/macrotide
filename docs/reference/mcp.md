@@ -134,7 +134,7 @@ All tools run on the caller's data only. The read tools are marked
 
 | Tool | Returns |
 |---|---|
-| `read_portfolio` | Whole-book readout (value, allocation, drift from target, blended fee, concentration, cash drag, realized gains, income, money-weighted return) plus a per-portfolio breakdown; `portfolio` focuses one, `ticker` adds one fund's figures. The whole-book `trackingGapPp` is against the plan's target, each portfolio's against its own; `null` means no target is set, or everything there is no-target money or reserved cash (`nothingToScore`). `withoutTarget` (value, share and what is marked) and `reservedCash` are two separate figures, each absent when there is none: drift is measured without both, and `cashPct` is investable cash over everything not reserved. `cashAccounts` lists each cash account with its value, `role` (`investable` or `reserved`) and `label` |
+| `read_portfolio` | Whole-book readout (value, allocation, drift from target, blended fee, concentration, cash drag, realized gains, income, money-weighted return) plus a per-portfolio breakdown; `portfolio` focuses one, `ticker` adds one fund's figures. The whole-book `trackingGapPp` is against the plan's target, each portfolio's against its own; `null` means no target is set, or everything there is no-target money or reserved cash (`nothingToScore`). `withoutTarget` (value, share and what is marked) and `reservedCash` are two separate figures, each absent when there is none: drift is measured without both, and `cashPct` is investable cash over everything not reserved. `cashAccounts` lists each cash account with its value, `role` (`investable` or `reserved`) and `label`. `accountChecks` says when each portfolio, and each holding and cash account in it, [last matched its broker or bank](../explanation/account-checks.md#when-it-last-matched), or that it never has |
 | `read_performance` | Value at the start and end of a `range`, total return, and the same-period SET and S&P 500 returns. The return is the change in total value, so unlike the app's own and `read_portfolio`'s it counts reserved cash; when there is any, the text says so and `reservedCashIncluded` gives its value at the start and end |
 | `read_plan` | The written plan (markdown) and its parsed sections |
 | `read_journal` | Journal entries with their ids, newest first (pinned lead), filtered by `kind`, `tag`, `since`; paged |
@@ -144,12 +144,14 @@ All tools run on the caller's data only. The read tools are marked
 | `find_cheaper_alternatives` | Share classes with a lower fee than the one held, in the same tax wrapper, including a cheaper class of the same fund. When the held fund's index is known, only funds tracking that exact index. Each says why it is comparable (`basis`, `comparableBecause`) and whether its whole cost is known to be lower (`cheaperInTotal`); those come first. Takes a class code, a fund's own code or an SEC project id |
 | `find_us_securities` | US stocks and ETFs by symbol or name, with an ETF's expense ratio where its prospectus figure is on file |
 | `read_missing_dividends` | Dividends the caller's US and SET stocks and ETFs should have received that their ledger doesn't hold, newest ex-date first, filtered by `portfolio`, `ticker`, `since`. Each has the ex-date, amount per share, shares held before it and gross amount; `unknown` lists what the market data can't say (`paymentDate`, `taxWithheld`, `exchangeRate`). `status` is `missing`, `unclear` (a row with another amount, only part of an ex-date's payments, or a split the ledger lacks: `reason` says which) or `not_paid_yet`; a recent one with no known payment date says `maybeNotPaid`. Ones already recorded are only counted. A `missing` one carries `toRecord`, a `record_transactions` row whose blanks (`null`) only the user can fill, unless a broker connection keeps the position (`syncedFrom`). `unchecked` names stocks with no dividend list. Writes nothing ([`lib/mcp/dividend-tools.ts`](../../lib/mcp/dividend-tools.ts), [how it decides](../explanation/balances-and-history.md#dividends-you-may-have-missed)) |
+| `check_account` | A comparison of a portfolio's units and cash balances with the broker's or bank's figures for a date: what matches, what differs and why it might, what is missing on either side, and what couldn't be compared. Stores nothing ([below](#checking-an-account)) |
 | `read_target_models` | The caller's templates and the curated ones: id, name, mix, figures (marked when estimated from the mix) and which plan or portfolio each is the target of; plus `withoutTarget`, the portfolios and holdings marked "No target" |
 
 The tools are defined in [`lib/advisor/tools.ts`](../../lib/advisor/tools.ts) and served
 by [`lib/mcp/server.ts`](../../lib/mcp/server.ts), on the same calculations as the
 screens, so an agent sees the same figures the app shows. `read_journal`, `read_transactions` and
 `read_target_models` are MCP-native so they can page and return the ids the edit and delete tools take;
+`check_account` ([`lib/mcp/check-tools.ts`](../../lib/mcp/check-tools.ts)),
 `compare_funds` ([`lib/mcp/compare-tool.ts`](../../lib/mcp/compare-tool.ts)) and
 `read_missing_dividends` ([`lib/mcp/dividend-tools.ts`](../../lib/mcp/dividend-tools.ts)) are too.
 `read_transactions` and `read_portfolio` find a SET stock by its plain code as well as its `.BK` ticker.
@@ -214,6 +216,7 @@ counts toward them need `macrotide:edit` (below).
 | `add_journal_entry` | Adds a note, decision, question or reading entry (source `connected_app`) |
 | `add_to_plan` | Adds one line to a plan section, creating the section if it's missing |
 | `record_transactions` | Records up to 50 ledger events (trades, balances, cash) in one portfolio, named or by id, as one batch, through the same path as `POST /api/transactions` ([`recordTransactions`](../../lib/portfolio/record-transactions.ts)) |
+| `save_account_check` | Runs `check_account`'s comparison again and saves the result, so `read_portfolio` can say when each holding and account last matched ([below](#checking-an-account)) |
 | `create_target_model` | Creates one of the caller's templates from a `mix` of sleeves (ticker or label, weight, optional asset class) totalling 100%, or as a copy of another template (`basedOn`) ([`lib/mcp/target-tools.ts`](../../lib/mcp/target-tools.ts)) |
 
 A portfolio name resolves only among the caller's own
@@ -255,6 +258,35 @@ made twice, `record_transactions` takes `allowDuplicate: true`. Plan sections
 and lines must be single lines. Errors return the input problem (an unknown
 portfolio, a synced ticker, a schema violation); anything unexpected returns a
 generic "nothing was saved" message and is logged server-side.
+
+### Checking an account
+
+`check_account` (read) and `save_account_check` (add) take the same figures
+([`lib/mcp/check-tools.ts`](../../lib/mcp/check-tools.ts)). What counts as equal, the
+reasons suggested and the statuses are in
+[Account checks](../explanation/account-checks.md).
+
+| Input | |
+|---|---|
+| `portfolio` | A name or id. Two portfolios of the same name need the id |
+| `asOf` | The day the figures are from (`YYYY-MM-DD`), not in the future |
+| `complete` | Whether `holdings` lists everything the portfolio holds, at every broker it uses. Only then does a holding left out count as missing at the broker |
+| `holdings` | Up to 300 of `code` and `units`, with `fundProjId` when more than one fund has used the code |
+| `cash` | Up to 50 of `account`, `balance` (the full balance in the account's own currency) and `currency` (needed when it isn't baht). `alsoCovers` names other accounts here that are part of the same real one |
+| `figuresFrom` | Saving only: `sync`, `screenshot` or `typed` |
+
+The result lists `matched`, `differs`, `missingInRecord`, `missingAtBroker` and
+`notCompared`. Each difference carries `record`, `shown`, `difference` and `causes`,
+which name the ledger rows to look at. Neither tool changes the ledger: a difference is
+fixed with `record_transactions` or `edit_transactions` once the user agrees, then
+checked again.
+
+`save_account_check` stores Macrotide's own comparison, one row for each holding or
+account compared; differences are saved too, and stay open until a later check matches.
+It refuses when nothing could be compared, and doesn't save a cash account the record
+doesn't have. The same check saved again within 10 minutes with the same outcome is a
+retry (`duplicate: true`); after a fix the outcome differs, so it is saved. Undo removes
+the saved rows.
 
 ### Edit and delete tools
 

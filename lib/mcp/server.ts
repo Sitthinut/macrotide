@@ -28,6 +28,7 @@ import { tickerKey } from "@/lib/market/sources";
 import { parsePlan } from "@/lib/portfolio/plan-parser";
 import { LEDGER_KINDS } from "@/lib/portfolio/txn-import";
 import { registerCashTools } from "./cash-tools";
+import { registerCheckReadTool, registerCheckWriteTool, WHEN_TO_CHECK } from "./check-tools";
 import { registerCompareTool } from "./compare-tool";
 import { registerDividendTools } from "./dividend-tools";
 import { registerEditTools } from "./edit-tools";
@@ -66,6 +67,7 @@ export const MCP_INSTRUCTIONS = [
   "A target is the template (model portfolio) drift is measured against: the plan's target for the whole book, or a portfolio's own. read_target_models lists them.",
   'Money the user marked "no target" and cash they reserved are outside the target: drift is measured on the rest. Never suggest buying or selling what is marked "no target", or investing reserved cash.',
   "Figures are computed from the user's own ledger. Quote them; never estimate a number a tool did not return.",
+  `The ledger is only right if nothing is missing from it, so accounts are checked against the broker or bank with check_account. ${WHEN_TO_CHECK}`,
   "Every tool takes detail='summary' (the default, compact text) or detail='full' (every field and id, as structured data).",
   "Lists say how many items exist and return a `cursor` for the next page.",
 ].join("\n");
@@ -73,7 +75,7 @@ export const MCP_INSTRUCTIONS = [
 const READ_ONLY_NOTE = "This connection can read only; it cannot change anything.";
 
 const WRITE_NOTE = [
-  "This connection can also add journal entries (add_journal_entry), add lines to the plan (add_to_plan), record ledger events (record_transactions) and create the user's own target templates (create_target_model).",
+  "This connection can also add journal entries (add_journal_entry), add lines to the plan (add_to_plan), record ledger events (record_transactions), save when an account last matched its broker or bank (save_account_check) and create the user's own target templates (create_target_model).",
   "Changes apply immediately. Each is recorded, and the user can undo it in Account → Connected apps.",
   "Write only what the user asked for or stated; read first so nothing is recorded twice.",
 ].join("\n");
@@ -202,6 +204,7 @@ const READ_TOOLS: ReadToolSpec[] = [
         : [
             "read_performance for returns over a period against SET and the S&P 500",
             "read_plan to compare with the written plan",
+            "check_account before relying on an account that hasn't matched recently",
             "find_cheaper_alternatives with a held fund's code for lower-fee peers",
           ],
     narrowHint: "Pass `portfolio` to read one portfolio at a time.",
@@ -471,6 +474,15 @@ export function buildMcpServer(principal: McpPrincipal, ctx: DbContext): McpServ
     errorResult,
   );
 
+  registerCheckReadTool(
+    server,
+    inCtx,
+    access !== "read",
+    (output, detail, summary, next) =>
+      render(output, detail, summary, next, "Check fewer holdings at a time."),
+    errorResult,
+  );
+
   const writeCtx = {
     userId: principal.userId,
     clientId: principal.clientId,
@@ -480,6 +492,7 @@ export function buildMcpServer(principal: McpPrincipal, ctx: DbContext): McpServ
   if (access !== "read") {
     registerWriteTools(server, writeCtx);
     registerTargetWriteTools(server, writeCtx);
+    registerCheckWriteTool(server, writeCtx);
   }
   if (access === "edit") {
     registerEditTools(server, writeCtx);

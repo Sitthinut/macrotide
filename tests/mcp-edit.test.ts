@@ -46,6 +46,7 @@ const ADD_TOOLS = [
   "add_to_plan",
   "record_transactions",
   "create_target_model",
+  "save_account_check",
 ];
 const READ_WRITE = `offline_access ${MCP_READ_SCOPE} ${MCP_WRITE_SCOPE}`;
 const READ_EDIT = `${READ_WRITE} ${MCP_EDIT_SCOPE}`;
@@ -264,6 +265,7 @@ describe("who gets the edit tools", () => {
   // is pinned here: a new tool fails this test until it's added to a list.
   it("pins the annotations of every tool an edit connection sees", async () => {
     const READ_TOOLS = [
+      "check_account",
       "compare_funds",
       "find_cheaper_alternatives",
       "find_funds",

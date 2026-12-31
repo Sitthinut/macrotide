@@ -1,8 +1,9 @@
 # Connect an app to your account
 
 Let an app that supports MCP (Claude, Claude Code, Codex, and others) read your
-portfolio, performance, plan and journal, and, if you allow it, add journal
-entries, plan lines and transactions. Each app signs in with your own account;
+portfolio, performance, plan and journal, compare an account with what your broker or
+bank shows, and, if you allow it, add journal entries, plan lines and transactions and
+save when an account last matched. Each app signs in with your own account;
 you can undo any change it makes and disconnect it at any time. What the
 connection exposes and how it's secured: [reference/mcp.md](../reference/mcp.md).
 

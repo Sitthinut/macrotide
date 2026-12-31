@@ -14,6 +14,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { getAppDb } from "@/lib/db/context";
+import { deleteAccountCheck } from "@/lib/db/queries/account-checks";
 import { listBuckets, updateBucket } from "@/lib/db/queries/buckets";
 import {
   deleteAccountEarmark,
@@ -151,6 +152,22 @@ export type UndoSpec =
       /** The account's stored purpose before; null when it had none. */
       before: Earmark | null;
       after: Earmark;
+    }
+  | {
+      kind: "account_check";
+      checkId: string;
+      portfolio: string;
+      /** The day the broker's or bank's figures are from. */
+      asOf: string;
+      rows: {
+        id: number;
+        name: string;
+        outcome: string;
+        record: number;
+        /** The broker's figure: the total, for accounts checked `together`. */
+        shown: number;
+        together?: string[];
+      }[];
     };
 
 /** Names a holding within its portfolio for undo; row ids don't survive a rebuild. */
@@ -712,6 +729,18 @@ export function describeChange(spec: UndoSpec): ChangeDetail | null {
           },
         ],
       };
+    case "account_check":
+      return {
+        action: "add",
+        items: spec.rows.map((r) => {
+          const gap = `Differs: ${fmtNum(r.record)} here, ${fmtNum(r.shown)} at the broker or bank${
+            r.together ? ` for ${r.together.join(" + ")}` : ""
+          }`;
+          return {
+            label: `${r.name} · ${r.outcome === "matched" ? "Matched" : gap} · ${spec.asOf}`,
+          };
+        }),
+      };
     default:
       return null;
   }
@@ -761,6 +790,7 @@ const CHANGED_SINCE: Record<UndoSpec["kind"], string> = {
   target: "That target was changed since, so it wasn't undone.",
   no_target: "That portfolio or holding was changed since, so it wasn't undone.",
   cash_purpose: "That account's purpose was changed since, so it wasn't undone.",
+  account_check: "That check is no longer there, so it wasn't undone.",
 };
 
 /**
@@ -1004,6 +1034,10 @@ function reverse(spec: UndoSpec, later: readonly UndoSpec[]): true | string {
       if (before) return restoreEarmark(before) || CHANGED_SINCE.cash_purpose;
       deleteAccountEarmark(current.bucketId, current.ticker ?? "");
       return true;
+    }
+    case "account_check": {
+      const ids = spec.rows.map((r) => r.id);
+      return deleteAccountCheck(spec.checkId, ids) || CHANGED_SINCE.account_check;
     }
     default:
       return "This change can't be undone.";
