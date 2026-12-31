@@ -1,9 +1,10 @@
 // Fee-creep analysis layer.
 //
 // For each share class the user holds, if the catalog contains a cheaper one with
-// the same exposure (asset class + geographic region) in the same tax wrapper,
-// surface a finding. This is the product's headline promise: "comparable exposure,
-// lower fee." The analysis is deterministic — no AI calls.
+// the same exposure in the same tax wrapper, surface a finding. "Same exposure" is the
+// same index when the held fund's is known, else the same master fund or the same asset
+// class, region and style (`basis` says which). This is the product's headline promise:
+// "comparable exposure, lower fee." The analysis is deterministic — no AI calls.
 //
 // Data flow:
 //   holdings (listHoldings)
@@ -14,6 +15,7 @@
 // silently omitted — the caller only sees actionable findings.
 
 import {
+  type AlternativeBasis,
   alternativesPool,
   getCheaperAlternatives,
   resolveFundClass,
@@ -31,6 +33,10 @@ export interface FeeCreepAlternative {
   ter: number;
   /** Another class of the fund already held, not a different fund. */
   sameFund: boolean;
+  /** Why it is comparable: the same fund, index or master fund, or only a similar exposure. */
+  basis: AlternativeBasis;
+  /** False when only its own fee is known to be lower, not the cost with a master fund's. */
+  cheaperInTotal: boolean;
 }
 
 export interface FeeCreepFinding {
@@ -42,10 +48,13 @@ export interface FeeCreepFinding {
   heldTer: number;
   /** Asset class (equity / bond / alternative / cash). Null when catalog entry has no class. */
   assetClass: string | null;
-  /** Cheaper classes with the same exposure and tax wrapper, cheapest-first, capped at 3. */
+  /**
+   * Cheaper classes with the same exposure and tax wrapper, capped at 3: those known to
+   * cost less in total first, each group cheapest-first.
+   */
   alternatives: FeeCreepAlternative[];
   /**
-   * Potential annual fee saving in percentage-points against the cheapest
+   * Potential annual saving on the own fee in percentage-points against the first
    * alternative: heldTer − alternatives[0].ter.
    */
   savingsPp: number;
@@ -58,8 +67,8 @@ export interface FeeCreepFinding {
  * Returns one finding per held share class that has:
  *   - a catalog match
  *   - a published TER of its own
- *   - at least one strictly cheaper active peer with the same exposure
- *     (asset class + geographic region) in the same tax wrapper
+ *   - at least one strictly cheaper active peer with the same exposure in the same
+ *     tax wrapper (see getCheaperAlternatives)
  *
  * Sorted by `savingsPp` descending so the biggest potential saving is first.
  */
@@ -96,6 +105,8 @@ export function computeFeeCreep(): FeeCreepFinding[] {
       assetClass: c.assetClass,
       ter: c.ter as number, // the pool holds only classes with a published fee
       sameFund: c.projId === held.projId,
+      basis: c.basis,
+      cheaperInTotal: c.cheaperInTotal,
     }));
     if (alternatives.length === 0) continue; // already among the cheapest — nothing to flag
 

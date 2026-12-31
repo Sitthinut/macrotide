@@ -220,7 +220,18 @@ the fee check and the look-through all work on classes, in
   company's page.
 - `getCheaperAlternatives` compares within one tax wrapper and one asset class, and
   keeps a place for a cheaper class of the held fund. A fund with no `asset_class`
-  (nearly always a mixed fund) is compared only with others that have none.
+  (nearly always a mixed fund) is compared only with others that have none. When the held
+  fund's exact index is known, only funds tracking it qualify; else funds of the same
+  master, or of the same region, sector and style. Each result carries its `basis`.
+- **The exact index is not `index_family`.** The family is the first index name found in a
+  benchmark or master, so equal-weight, momentum and sector funds share the "S&P 500"
+  family with the plain index. `trackedIndexOf`
+  ([lib/market/tracked-index.ts](../../lib/market/tracked-index.ts)) reads the whole name
+  and keeps each variant apart.
+- The facts beyond the fee (all-in cost, fee rank, hedging, returns, size) are read in
+  [lib/db/queries/fund-facts.ts](../../lib/db/queries/fund-facts.ts), always from the
+  class's own rows. `fund_catalog.aum` is not the fund's size: for a multi-class fund it is
+  one class's, so sizes come from each class's latest `nav_history.net_asset`.
 
 #### Holding metadata ownership
 

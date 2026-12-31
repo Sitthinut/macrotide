@@ -381,12 +381,13 @@ describe("cheaperModelText", () => {
 });
 
 describe("shapeForModel registry", () => {
-  it("exposes all four shapers by key", () => {
+  it("exposes every shaper by key", () => {
     expect(Object.keys(shapeForModel).sort()).toEqual([
       "cheaper",
       "funds",
       "performance",
       "portfolio",
+      "usSecurities",
     ]);
   });
 });

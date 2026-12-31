@@ -5,8 +5,9 @@
 import { describe, expect, it } from "vitest";
 import { portfolioModelText } from "@/lib/advisor/shape";
 import { createAdvisorTools } from "@/lib/advisor/tools";
-import { type DbContext, getAppDb, runWithDbContext } from "@/lib/db/context";
+import { type DbContext, getAppDb, getMarketDb, runWithDbContext } from "@/lib/db/context";
 import { createBucket } from "@/lib/db/queries/buckets";
+import { upsertFundAssetAllocation } from "@/lib/db/queries/fund-enrichment";
 import {
   type FundInsert,
   findShareClasses,
@@ -25,6 +26,9 @@ import { computeLookThrough } from "@/lib/portfolio/look-through";
 import type { Holding } from "@/lib/static/types";
 import { makeTestDbContext } from "./db-helpers";
 
+/** A factsheet date recent enough that its figures count as current. */
+const LAST_MONTH = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+
 type Cls = Partial<ShareClassInsert> & { ter?: number | null };
 
 /** One fund with its share classes; `parentTer` is the fund-level fee cache. */
@@ -39,7 +43,7 @@ function seed(
     abbrName: `${projId}FUND`,
     englishName: `${projId} US Index`,
     assetClass: "equity",
-    managementStyle: "PN",
+    managementStyle: "PM",
     investRegion: "foreign",
     projRetailType: "R",
     status: "active",
@@ -55,6 +59,10 @@ function seed(
       aimcCategory: null,
     },
   ]);
+  // It holds shares itself, so its own fee is the whole cost.
+  upsertFundAssetAllocation(projId, [
+    { projId, startDate: LAST_MONTH, assetSeq: 1, assetName: "หุ้นสามัญ", assetRatio: 98 },
+  ]);
   if (parentTer != null) {
     upsertFundFees([
       {
@@ -64,7 +72,7 @@ function seed(
         feeTypeRaw: "Total Fee and Expense",
         actualRatePct: parentTer,
         rateCeilingPct: parentTer + 1,
-        periodStart: "2026-01-01",
+        periodStart: LAST_MONTH,
         periodEnd: null,
       },
     ]);
@@ -78,6 +86,23 @@ function seed(
       ...c,
     })),
   );
+  // Each class's own filing. Written past upsertFundFees, which would recompute the
+  // fund-level fee that `parentTer` sets.
+  const filed = Object.entries(classes).filter(([, c]) => c.ter);
+  if (filed.length > 0)
+    getMarketDb()
+      .insert(schema.fundFees)
+      .values(
+        filed.map(([code, c]) => ({
+          projId,
+          fundClassName: code,
+          feeType: "total_expense",
+          feeTypeRaw: "Total Fee and Expense",
+          actualRatePct: c.ter,
+          periodStart: LAST_MONTH,
+        })),
+      )
+      .run();
 }
 
 /** A multi-class index fund shaped like a real one: channels, wrappers, audiences. */
@@ -293,7 +318,9 @@ describe("find_funds returns holdable share classes", () => {
       const { out, text } = await findFundsTool({ trackingIndex: "S&P 500" });
       expect(out.funds).toHaveLength(1);
       expect(out.funds[0]).toMatchObject({ abbr: "SOLO", terPct: 0.5, otherClasses: [] });
-      expect(text).toContain("- SOLO: 0.50% p.a. (index, foreign, currency: hedging unknown)");
+      expect(text).toContain(
+        "- SOLO: 0.50% p.a. (tracks S&P 500, foreign, currency: hedging unknown)",
+      );
     }));
 
   it("lists a fund whose classes aren't enumerated yet under its own code, unless another fund holds it", () =>

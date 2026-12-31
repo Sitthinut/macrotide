@@ -298,6 +298,7 @@ describe.each<Era>(["legacy", "modern"])("MCP endpoint over the %s protocol", (e
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
     expect(names).toEqual([
+      "compare_funds",
       "find_cheaper_alternatives",
       "find_funds",
       "find_us_securities",
@@ -391,6 +392,7 @@ describe("MCP tool results", () => {
     const client = await connect(await accessToken(userA));
     const calls: [string, Record<string, unknown>][] = [
       ["find_funds", { query: "gold" }],
+      ["compare_funds", { codes: ["EXAMPLE-FUND-A"] }],
       ["find_cheaper_alternatives", { fundAbbr: "EXAMPLE-FUND-A" }],
       ["find_us_securities", { query: "example" }],
       ["read_performance", { range: "1y" }],

@@ -264,6 +264,7 @@ describe("who gets the edit tools", () => {
   // is pinned here: a new tool fails this test until it's added to a list.
   it("pins the annotations of every tool an edit connection sees", async () => {
     const READ_TOOLS = [
+      "compare_funds",
       "find_cheaper_alternatives",
       "find_funds",
       "find_us_securities",

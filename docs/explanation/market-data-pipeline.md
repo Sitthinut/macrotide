@@ -96,9 +96,27 @@ marked `mixed` may hold only Thai assets today, so `find_funds` says when a dome
 or foreign search left out `mixed` funds.
 
 **Currency hedging.** `fx_hedging_policy` comes from the profile and is stated for almost
-every fund that invests abroad. It is the fund's rule, not the hedge in place today. The
-class-level `fund_statistics.fx_hedging_ratio` isn't shown: it carries placeholders (`999`,
-and `0` where nothing was reported). Never read hedging from a fund's name.
+every fund that invests abroad. It is the fund's rule, not the hedge in place today: that is
+the class-level `fund_statistics.fx_hedging_ratio`, on its factsheet date. Never read
+hedging from a fund's name.
+
+**Placeholders.** The factsheet feeds have no "not reported" value. Fund companies send `0`,
+`999` or `-214682628100` instead, so read these columns only through
+[lib/market/fund-figures.ts](../../lib/market/fund-figures.ts), which returns null for what
+can't be told from one: a `0` hedge ratio counts only for a fund that states it doesn't
+hedge, a `0` return or drawdown never does, and a `0` buy or sell fee means "not charged"
+only where the class's total fee is published. In these tables `start_date` is the
+factsheet's as-of date, and `end_date` is null on the current row.
+
+**A fund's start** is `regis_date`, the date its factsheet prints. `init_date` is weeks to
+months earlier.
+
+**A master fund's fee.** The Thai feed's total fee leaves out what a master fund charges.
+`masterFees` ([lib/db/queries/fund-facts.ts](../../lib/db/queries/fund-facts.ts)) takes it
+from `us_securities.ter` when the master is registered in the United States and its name is
+that of exactly one listed ETF. That covers about one feeder in ten: most masters are
+Luxembourg, Irish or Hong Kong funds, which file no US prospectus, and the prospectus parse
+finds no figure for some US issuers. The rest are "not known", never zero.
 
 ### What the SEC API doesn't have
 

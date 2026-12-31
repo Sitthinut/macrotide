@@ -139,17 +139,66 @@ All tools run on the caller's data only. The read tools are marked
 | `read_plan` | The written plan (markdown) and its parsed sections |
 | `read_journal` | Journal entries with their ids, newest first (pinned lead), filtered by `kind`, `tag`, `since`; paged |
 | `read_transactions` | Ledger events with their ids, newest first, filtered by `portfolio`, `ticker`, `kind`, `since`, `until`; paged (50 a page, up to 200); marks broker-synced rows |
-| `find_funds` | Thai funds by tracked index, asset class, region, sector or free text, cheapest first (by relevance for free text). One row per fund, under the share class that fits best, with its other classes listed below it; every code can be held, and carries that class's own fee, tax wrapper and dividend policy. A `domestic` or `foreign` search also says when it left out funds that may invest in both (`mixed`), and how many unless it searched by text. A class with no charged fee yet reads as not published. A fund that can invest abroad carries its stated currency hedging (`fxHedging`: `full`, `partial`, `discretionary`, `none`, `per-class`, or `unknown` when the SEC doesn't say). `limit` counts funds |
-| `find_cheaper_alternatives` | Share classes with a lower fee than the one held, with comparable exposure and the same tax wrapper, including a cheaper class of the same fund. Takes a class code, a fund's own code or an SEC project id |
-| `find_us_securities` | US stocks and ETFs by symbol or name |
+| `find_funds` | Thai funds by tracked index, asset class, region, sector or free text, cheapest own fee first (by relevance for free text). One row per fund, under the share class that fits best, with its other classes listed below it; every code can be held, and carries that class's own fee, [all-in cost](#all-in-cost), tax wrapper and dividend policy. `sortBy: "all_in_cost"` ranks by the total instead. `trackingIndex` matches the exact index (`tracks`) and names the variants it left out (`variantNote`). A `domestic` or `foreign` search also says when it left out funds that may invest in both (`mixed`), and how many unless it searched by text. A class with no charged fee yet reads as not published. A fund that can invest abroad carries its stated currency hedging (`fxHedging`: `full`, `partial`, `discretionary`, `none`, `per-class`, or `unknown` when the SEC doesn't say). `limit` counts funds |
+| `compare_funds` | One to eight share classes side by side ([below](#compare_funds)): cost, buy and sell fees, fee rank, hedging, returns, risk, size, age, minimums, and what differs in what they track or hold |
+| `find_cheaper_alternatives` | Share classes with a lower fee than the one held, in the same tax wrapper, including a cheaper class of the same fund. When the held fund's index is known, only funds tracking that exact index. Each says why it is comparable (`basis`, `comparableBecause`) and whether its whole cost is known to be lower (`cheaperInTotal`); those come first. Takes a class code, a fund's own code or an SEC project id |
+| `find_us_securities` | US stocks and ETFs by symbol or name, with an ETF's expense ratio where its prospectus figure is on file |
 | `read_target_models` | The caller's templates and the curated ones: id, name, mix, figures (marked when estimated from the mix) and which plan or portfolio each is the target of; plus `withoutTarget`, the portfolios and holdings marked "No target" |
 
 The tools are defined in [`lib/advisor/tools.ts`](../../lib/advisor/tools.ts) and served
 by [`lib/mcp/server.ts`](../../lib/mcp/server.ts), on the same calculations as the
 screens, so an agent sees the same figures the app shows. `read_journal`, `read_transactions` and
-`read_target_models` are MCP-native so they can page and return the ids the edit and delete tools take.
+`read_target_models` are MCP-native so they can page and return the ids the edit and delete tools take;
+`compare_funds` is too ([`lib/mcp/compare-tool.ts`](../../lib/mcp/compare-tool.ts)).
 How the fund tools treat unpublished fees and classes not sold to the public:
 [data-model.md § Parent fund vs. share classes](./data-model.md#parent-fund-vs-share-classes).
+
+#### All-in cost
+
+`allInCost` is what holding a class costs a year: its own total fee plus, for a feeder
+fund, its master fund's. `totalPct` is set only when every part is known; otherwise it is
+`null` and `status` says why:
+
+| `status` | Meaning |
+|---|---|
+| `complete` | Every fee is known. For a fund that holds its securities itself, the total is its own fee |
+| `master-fee-unknown` | A feeder whose master fund's fee isn't on file |
+| `held-funds-fees-unknown` | It holds other funds, whose fees aren't on file, or no breakdown of what it holds is published |
+| `own-fee-unknown` | The class's own fee isn't published |
+
+`ownFeeAsOf` is the factsheet date of the own fee, and `stale` marks one over half a year
+old. `masterFee` names the ETF, its fee and when Macrotide last read its filings
+(`checkedOn`). Sorted by all-in cost, funds with a known, current total come first; the
+rest follow by own fee and `ordering` says how many of each there are. They are never
+ranked against each other, since a low own fee says nothing about the total.
+
+#### `compare_funds`
+
+Takes `codes` (one to eight share-class codes; one gives that class's full facts). Every
+figure belongs to the class asked about, never to another class of the fund, and carries
+its date (`asOf`) and `stale: true` when over half a year old. `null` means not published,
+or not distinguishable from a placeholder.
+
+| Field | Holds |
+|---|---|
+| `cost` | The [all-in cost](#all-in-cost) and its parts |
+| `tradingFees` | Buy and sell fee charged, and the most the prospectus allows. `0` means not charged |
+| `feeRank` | Position of the own fee among classes of the same exposure and tax wrapper sold to the public, with the `group` in words and how many classes and funds are in it. `position: null` with a `reason` when the group is under 5 classes or 3 funds, or what the fund holds isn't clear (a style the SEC files as "other", say) |
+| `hedging` | The stated policy, and the share of foreign currency hedged on the factsheet date |
+| `returns` | 1-year return, and 3- and 5-year returns a year, for the class and its declared benchmark |
+| `maxDrawdownPct`, `trackingErrorPct` | Largest fall over 5 years (or since a younger fund's start); distance from the benchmark |
+| `tracks`, `benchmarks` | The exact index and what it covers, when known; the declared benchmark as written |
+| `startedOn`, `ageYears`, `classSizeThb`, `fundSizeThb` | Registration date and age; net assets of the class, and of all classes together when each is known |
+| `minimums` | Smallest first and next purchase; `0` means none is set |
+| `availability`, `classNote` | Who can buy, where the SEC data says so |
+| `topHoldings` | The five largest holdings |
+
+`costOrder` ranks the funds whose total is known and lists the others with the reason.
+`differences` goes through what they track or hold (index, master fund, asset class,
+region, sector, hedging, wrapper, dividends); a field counts as the same only when it is
+known for all of them. `returnsEndOn` has more than one date when the returns cover
+different spans. `notes` on a fund says when its code named several classes, when more than
+one fund has used the code, and when the fund is closed.
 
 ### Write tools
 

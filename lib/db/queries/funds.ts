@@ -61,6 +61,7 @@ import {
   navHistory,
   usSecurities,
 } from "../schema";
+import { allInCost, costBook, sameTracking, trackedIndexes } from "./fund-facts";
 import {
   type LiveShareClass,
   listShareClassesByProj,
@@ -987,20 +988,59 @@ export function alternativesPool(assetClass: string | null): ShareClassListItem[
 }
 
 /**
+ * The classes on the retail buy list a class could be similar to, with or without a
+ * published fee: what a fee rank is taken among. Only what the catalog can narrow by
+ * index is applied here; `similarGroup` decides. Remembered until market.db changes, so
+ * the rows come back frozen.
+ */
+export function similarCandidates(c: ShareClassListItem): readonly ShareClassListItem[] {
+  const filter: FindFundsFilter = {
+    assetClass: c.assetClass ?? undefined,
+    indexType: c.indexType,
+    // A passive fund's region can be unknown while its index isn't.
+    regionFocus: c.indexType === "active" ? (c.regionFocus ?? undefined) : undefined,
+  };
+  return marketMemo(`similar ${JSON.stringify(filter)}`, () =>
+    rankShareClasses(filter, { strict: true, sizes: false }),
+  );
+}
+
+/**
+ * Why an alternative can stand in for the held class, closest first:
+ *   • same-fund: another class of the fund already held.
+ *   • same-index: both track exactly the same index (a variant such as an equal-weight
+ *     version is another index).
+ *   • same-master: both invest in the same master fund.
+ *   • same-exposure: same asset class, region, sector and style; what they hold can differ.
+ */
+export type AlternativeBasis = "same-fund" | "same-index" | "same-master" | "same-exposure";
+
+export interface CheaperAlternative extends ShareClassListItem {
+  basis: AlternativeBasis;
+  /**
+   * True when the whole yearly cost is known to be lower, false when only the class's own
+   * fee is: a missing master fund's fee could turn the order around, or a published fee is
+   * out of date.
+   */
+  cheaperInTotal: boolean;
+}
+
+/**
  * Share classes cheaper than the one the user holds, for comparable exposure and in
- * the same tax wrapper, ranked by fee. Powers the fee check and the advisor's
- * cheaper-alternative suggestion. Each fund appears once, under its cheapest class.
+ * the same tax wrapper. Powers the fee check and the fund tools' cheaper-alternative
+ * suggestion. Each fund appears once, under its cheapest class. Those whose whole cost is
+ * known to be lower come first, then those where only the own fee is, each by fee.
  * The held fund itself counts: its own cheaper class is the closest match there is, so
  * it keeps a place (the last one) even when cheaper funds fill a limit above one.
  *
- * "Comparable" means same ACTUAL exposure, not just broad asset class: a
- * suggested peer must share the reference fund's normalized `assetClass`,
- * its geographic mandate (`investRegion`), its index/active character, AND its
- * derived region/sector focus. Asset class alone is too loose — it would offer
- * a Thai-equity fund as an "alternative" to a global-equity one, an active
- * fund for an index fund, or a gold fund for a diversified one (a different
- * product, not a cheaper version of the same one). We deliberately err toward
- * showing nothing over showing a wrong match.
+ * "Comparable" is as strict as the data allows. When the held fund's index is known,
+ * only funds tracking that same index qualify: an S&P 500 fund isn't replaced by an
+ * S&P 500 momentum fund, or by any other US index fund. Otherwise a peer must feed the
+ * same master fund, or share the reference fund's normalized `assetClass`, its geographic
+ * mandate (`investRegion`), its index/active character AND its derived region/sector
+ * focus. Asset class alone is too loose: it would offer a Thai-equity fund as an
+ * "alternative" to a global-equity one. We deliberately err toward showing nothing over
+ * showing a wrong match, and each result says on what basis it qualifies.
  *
  * Facet semantics differ:
  *   • assetClass null = "no single one", nearly always a mixed fund → exact match
@@ -1012,53 +1052,96 @@ export function alternativesPool(assetClass: string | null): ShareClassListItem[
  *     known (don't punish unknowns beyond the coarse investRegion match).
  *   • sectorFocus null = "diversified" → exact match including null: a gold fund is
  *     never a cheaper version of a diversified fund, and vice versa.
- *   • taxIncentiveType → exact match including null: an SSF or RMF unit can't be
- *     swapped for an ordinary one without giving up its tax treatment, or the reverse.
+ *   • taxIncentiveType → exact match including null, on every basis: an SSF or RMF unit
+ *     can't be swapped for an ordinary one without giving up its tax treatment, or the
+ *     reverse.
  *
- * Empty when the held class has no published fee: there is nothing to compare.
+ * A lower own fee isn't enough when both whole costs are known: a cheap feeder of an
+ * expensive master fund is left out. Empty when the held class has no published fee:
+ * there is nothing to compare.
  */
 export function getCheaperAlternatives(
   ref: ShareClassListItem,
   limit = 5,
   pool: ShareClassListItem[] = alternativesPool(ref.assetClass),
-): ShareClassListItem[] {
+): CheaperAlternative[] {
   const refTer = ref.ter;
   if (refTer == null) return [];
+  const book = costBook();
+  const indexes = trackedIndexes();
+  const refCost = allInCost(ref, book);
+  const refTotal = refCost.totalPct;
+  const refIndex = indexes[ref.projId];
   const regionCompatible = (a: string | null, b: string | null) =>
     a == null || b == null || a === b;
-  const comparable = pool.filter((c) => {
+  const basisOf = (c: ShareClassListItem): AlternativeBasis | null => {
+    if (c.projId === ref.projId) return "same-fund";
+    if (c.assetClass !== ref.assetClass) return null;
+    const tracking = sameTracking(ref, c, indexes);
+    if (tracking) return tracking;
     if (
-      c.ter == null ||
-      c.ter >= refTer ||
-      c.assetClass !== ref.assetClass ||
-      c.taxIncentiveType !== ref.taxIncentiveType ||
+      refIndex ||
       c.investRegion !== ref.investRegion ||
       c.indexType !== ref.indexType ||
       !regionCompatible(c.regionFocus, ref.regionFocus) ||
       c.sectorFocus !== ref.sectorFocus
     )
-      return false;
-    return true;
-  });
-  // The pool is cheapest first, so past the fee that fills the last place nothing can
-  // earn one but the held fund. Only what is left needs a size to settle equal fees.
+      return null;
+    return "same-exposure";
+  };
+
+  const surely: CheaperAlternative[] = [];
+  const onOwnFee: CheaperAlternative[] = [];
+  for (const c of pool) {
+    if (c.ter == null || c.ter >= refTer || c.taxIncentiveType !== ref.taxIncentiveType) continue;
+    const basis = basisOf(c);
+    if (!basis) continue;
+    // One fund or one master: whatever the master charges, both pay it.
+    const sharesMaster = basis === "same-fund" || (ref.isFeederFund && basis === "same-master");
+    const cost = allInCost(c, book);
+    const total = cost.totalPct;
+    if (refTotal != null && total != null && total >= refTotal) continue;
+    // Whatever its master charges, the held class costs at least its own fee.
+    const lower = sharesMaster || (total != null && total < (refTotal ?? refTer));
+    const list = lower && !cost.stale && !refCost.stale ? surely : onOwnFee;
+    list.push({ ...c, basis, cheaperInTotal: list === surely });
+  }
+
+  const seen = new Set<string>();
+  const top: CheaperAlternative[] = [];
+  for (const list of [surely, onOwnFee]) {
+    if (top.length >= limit) break;
+    top.push(...cheapestFunds(list, limit - top.length, ref.projId, seen));
+  }
+  const own = [...surely, ...onOwnFee].filter((c) => c.projId === ref.projId);
+  if (own.length > 0 && limit > 1 && !top.some((c) => c.projId === ref.projId)) {
+    rankBySize(own);
+    top[top.length - 1] = own[0];
+  }
+  return top;
+}
+
+/** The first `limit` funds of a cheapest-first list, each under its cheapest class. */
+function cheapestFunds<T extends ShareClassListItem>(
+  list: T[],
+  limit: number,
+  heldProjId: string,
+  seen: Set<string>,
+): T[] {
+  // Past the fee that fills the last place nothing can earn one but the held fund. Only
+  // what is left needs a size to settle equal fees.
   const funds = new Set<string>();
   let lastFee = Number.POSITIVE_INFINITY;
-  for (const c of comparable) {
+  for (const c of list) {
+    if (seen.has(c.projId)) continue;
     funds.add(c.projId);
     if (funds.size < limit) continue;
     lastFee = c.ter as number;
     break;
   }
-  const contenders = rankBySize(
-    comparable.filter((c) => (c.ter as number) <= lastFee || c.projId === ref.projId),
-  );
-  const seen = new Set<string>();
-  const cheaper = contenders.filter((c) => !seen.has(c.projId) && seen.add(c.projId));
-  const top = cheaper.slice(0, limit);
-  const own = cheaper.find((c) => c.projId === ref.projId);
-  if (own && limit > 1 && !top.includes(own)) top[top.length - 1] = own;
-  return top;
+  const contenders = list.filter((c) => (c.ter as number) <= lastFee || c.projId === heldProjId);
+  rankBySize(contenders);
+  return contenders.filter((c) => !seen.has(c.projId) && seen.add(c.projId)).slice(0, limit);
 }
 
 /**

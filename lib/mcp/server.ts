@@ -27,6 +27,7 @@ import { tickerKey } from "@/lib/market/sources";
 import { parsePlan } from "@/lib/portfolio/plan-parser";
 import { LEDGER_KINDS } from "@/lib/portfolio/txn-import";
 import { registerCashTools } from "./cash-tools";
+import { registerCompareTool } from "./compare-tool";
 import { registerEditTools } from "./edit-tools";
 import { MCP_LIMITS } from "./limits";
 import { accessOf } from "./scopes";
@@ -218,14 +219,20 @@ const READ_TOOLS: ReadToolSpec[] = [
   {
     name: "find_funds",
     title: "Find funds",
-    next: () => ["find_cheaper_alternatives with a fund's code for lower-fee peers"],
+    next: () => [
+      "compare_funds with a few of these codes for cost, returns, risk and what differs",
+      "find_cheaper_alternatives with a fund's code for lower-fee peers",
+    ],
     narrowHint: "Lower `limit` or add filters.",
     footer: searchFooter("funds", 10, 30),
   },
   {
     name: "find_cheaper_alternatives",
     title: "Find cheaper alternatives",
-    next: () => ["find_funds to search by index, asset class or theme"],
+    next: () => [
+      "compare_funds with the held code and an alternative's to see them side by side",
+      "find_funds to search by index, asset class or theme",
+    ],
     narrowHint: "Lower `limit`.",
   },
   {
@@ -443,6 +450,14 @@ export function buildMcpServer(principal: McpPrincipal, ctx: DbContext): McpServ
     inCtx,
     (output, detail, summary, next) =>
       render(output, detail, summary, next, "Use detail='summary'."),
+    errorResult,
+  );
+
+  registerCompareTool(
+    server,
+    inCtx,
+    (output, detail, summary, next) =>
+      render(output, detail, summary, next, "Compare fewer funds."),
     errorResult,
   );
 

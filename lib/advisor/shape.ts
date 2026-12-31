@@ -416,10 +416,43 @@ export const CLASS_ACCESS_NOTE =
   "Each code is one share class with its own fee. Which channel sells it and who may buy it " +
   "is for the fund company's page to settle; check there before buying or switching.";
 
+/** The parts of a yearly cost a line needs; fund-facts.ts `AllInCost` has them all. */
+export interface ClassCost {
+  totalPct: number | null;
+  status: "complete" | "own-fee-unknown" | "master-fee-unknown" | "held-funds-fees-unknown";
+  masterFee: { symbol: string; feePct: number } | null;
+  ownFeeAsOf: string | null;
+  stale: boolean;
+}
+
+/** What a class costs beyond its own fee, or that it isn't known. Null adds nothing. */
+export function allInText(c: ClassCost | undefined): string | null {
+  if (!c || c.status === "own-fee-unknown") return null;
+  const parts: string[] = [];
+  if (c.status === "master-fee-unknown")
+    parts.push("plus its master fund's fee, not known, so no all-in cost");
+  else if (c.status === "held-funds-fees-unknown")
+    parts.push("plus the fees of any funds it holds, not known, so no all-in cost");
+  else if (c.masterFee)
+    parts.push(
+      `${pct(c.totalPct)} all-in with the master's ${pct(c.masterFee.feePct)} (${c.masterFee.symbol})`,
+    );
+  if (c.stale)
+    parts.push(
+      c.ownFeeAsOf ? `out of date: fee as of ${c.ownFeeAsOf}` : "the date of its fee isn't known",
+    );
+  return parts.length > 0 ? parts.join(", ") : null;
+}
+
+/** "0.41%": two decimals, or as many as a very small fee needs. */
+export const pct = (n: number | null): string =>
+  n == null ? "n/a" : `${n !== 0 && Math.abs(n) < 0.01 ? n : Math.round(n * 100) / 100}%`;
+
 /** The facts that differ between the share classes of one fund. */
 export interface ClassRow {
   abbr: string;
   terLabel: string;
+  allInCost?: ClassCost;
   taxIncentiveType: string | null;
   distributionPolicy?: string | null;
   /** Who the class is for, when the data says it isn't the general public. */
@@ -432,6 +465,8 @@ export interface FundsOutput {
   count: number;
   funds: (ClassRow & {
     isIndex: boolean;
+    /** The exact index it tracks, when known. */
+    tracks?: string | null;
     investRegion: string | null;
     /** 'full' | 'partial' | 'discretionary' | 'none' | 'per-class' | 'unknown'; null = domestic. */
     fxHedging?: string | null;
@@ -439,15 +474,20 @@ export interface FundsOutput {
     otherClasses?: ClassRow[];
   })[];
   cheapestAbbr?: string | null;
+  cheapestAllInAbbr?: string | null;
   /** How the list is ordered — relevance when a text query was used. */
   ordering?: string;
   /** Says that the region filter left out funds with a 'mixed' mandate. */
   regionNote?: string | null;
+  /** Says which results have no all-in cost that can be compared. */
+  costNote?: string | null;
+  /** Names the variants of the asked-for index that were left out. */
+  variantNote?: string | null;
   message: string;
 }
 
 /** How a fund's stated currency-hedging policy reads; it is the fund's rule, not today's hedge. */
-const FX_HEDGING_LABEL: Record<string, string> = {
+export const FX_HEDGING_LABEL: Record<string, string> = {
   full: "currency: fully or almost fully hedged",
   partial: "currency: partly hedged",
   discretionary: "currency: hedged at the manager's discretion",
@@ -481,23 +521,31 @@ function siblingsLine(others: ClassRow[] | undefined): string {
   return `\n  same fund: ${named.join("; ")}${more > 0 ? `; +${more} more` : ""}`;
 }
 
+/** "0.38% p.a., 0.41% all-in with the master's 0.03% (IVV)" */
+const ownAndAllIn = (c: ClassRow) =>
+  [c.terLabel, allInText(c.allInCost)].filter(Boolean).join(", ");
+
 function fundLine(f: FundsOutput["funds"][number]): string {
   const tags = [
-    f.isIndex ? "index" : null,
+    f.tracks ? `tracks ${f.tracks}` : f.isIndex ? "index" : null,
     ...classTags(f),
     f.investRegion,
     fxTag(f.fxHedging),
     f.isFeederFund ? "feeder" : null,
     ...classCaveats(f),
   ];
-  return `- ${f.abbr}: ${f.terLabel}${inParens(tags)}${siblingsLine(f.otherClasses)}`;
+  return `- ${f.abbr}: ${ownAndAllIn(f)}${inParens(tags)}${siblingsLine(f.otherClasses)}`;
 }
 
 export function fundsModelText(o: FundsOutput): string {
   if (!o.count) return o.message;
-  const head = `${o.count} fund(s), ${o.ordering ?? "cheapest first"}${o.cheapestAbbr ? ` (lowest TER: ${o.cheapestAbbr})` : ""}:`;
+  const head = `${o.count} fund(s), ${o.ordering ?? "cheapest first"}${
+    o.cheapestAbbr
+      ? ` (lowest own fee: ${o.cheapestAbbr}${o.cheapestAllInAbbr ? `; lowest known all-in cost: ${o.cheapestAllInAbbr}` : ""})`
+      : ""
+  }:`;
   const lines = [head, ...o.funds.map(fundLine)];
-  if (o.regionNote) lines.push(o.regionNote);
+  for (const note of [o.costNote, o.regionNote, o.variantNote]) if (note) lines.push(note);
   return [...lines, CLASS_ACCESS_NOTE].join("\n");
 }
 
@@ -511,6 +559,11 @@ export interface CheaperOutput {
     fxHedging?: string | null;
     /** Another class of the fund the user already holds. */
     sameFund?: boolean;
+    /** Why it is comparable, in words. */
+    comparableBecause?: string;
+    /** False when only the own fee is known to be lower. */
+    cheaperInTotal?: boolean;
+    hedgingDiffers?: boolean;
   })[];
   referenceAbbr?: string;
   referenceTerLabel?: string;
@@ -523,22 +576,58 @@ export function cheaperModelText(o: CheaperOutput): string {
   if (!o.count) return o.message;
   const lines = o.alternatives.map((f) => {
     const tags = [
-      f.sameFund ? "same fund, another class" : null,
+      f.comparableBecause ?? (f.sameFund ? "same fund, another class" : null),
+      f.cheaperInTotal === false ? "only its own fee is known to be lower" : null,
       f.isIndex ? "index" : null,
       ...classTags(f),
       f.investRegion,
       fxTag(f.fxHedging),
+      f.hedgingDiffers ? "hedged differently from the held fund" : null,
       ...classCaveats(f),
     ];
-    return `- ${f.abbr}: ${f.terLabel}${inParens(tags)}`;
+    return `- ${f.abbr}: ${ownAndAllIn(f)}${inParens(tags)}`;
   });
   const held = `${o.referenceAbbr ?? "the held fund"}${o.referenceTerLabel ? ` (${o.referenceTerLabel})` : ""}`;
+  const sure = o.alternatives.filter((f) => f.cheaperInTotal !== false).length;
+  const order =
+    sure === o.alternatives.length
+      ? "cheapest first"
+      : sure === 0
+        ? "by own fee; none is known to cost less in total"
+        : `the first ${sure} known to cost less in total, the rest only by own fee`;
   return [
-    `Cheaper than ${held} (${o.count}, cheapest first):`,
+    `Cheaper than ${held} (${o.count}, ${order}):`,
     ...lines,
     ...(o.referenceNote ? [o.referenceNote] : []),
     CLASS_ACCESS_NOTE,
   ].join("\n");
+}
+
+// ─── find_us_securities ─────────────────────────────────────────────────────
+export interface UsSecuritiesOutput {
+  count: number;
+  securities: {
+    symbol: string;
+    name: string;
+    type: string;
+    exchange: string | null;
+    expenseRatioPct: number | null;
+  }[];
+  message: string;
+}
+
+export function usSecuritiesModelText(o: UsSecuritiesOutput): string {
+  if (o.securities.length === 0) return o.message;
+  const lines = o.securities.map((s) => {
+    const fee =
+      s.type !== "etf"
+        ? null
+        : s.expenseRatioPct == null
+          ? "expense ratio not on file"
+          : `expense ratio ${pct(s.expenseRatioPct)} p.a.`;
+    return `- ${s.symbol}: ${s.name}${inParens([s.type === "etf" ? "ETF" : s.type, s.exchange, fee])}`;
+  });
+  return [o.message, ...lines].join("\n");
 }
 
 /**
@@ -550,4 +639,5 @@ export const shapeForModel = {
   performance: performanceModelText,
   funds: fundsModelText,
   cheaper: cheaperModelText,
+  usSecurities: usSecuritiesModelText,
 } as const;

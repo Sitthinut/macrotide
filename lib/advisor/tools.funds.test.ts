@@ -10,6 +10,7 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { freshMarketDb } from "@/tests/db-helpers";
 import { runWithDbContext } from "../db/context";
+import { upsertFundAssetAllocation } from "../db/queries/fund-enrichment";
 import { updateFundFacets, upsertFund, upsertFundFees } from "../db/queries/funds";
 import * as schema from "../db/schema";
 import { type FundsOutput, fundsModelText } from "./shape";
@@ -60,6 +61,9 @@ function run<T>(tool: { execute?: unknown }, args: T): Promise<unknown> {
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
+/** A factsheet date recent enough that its figures count as current. */
+const LAST_MONTH = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+
 function seedFund(
   projId: string,
   {
@@ -99,6 +103,10 @@ function seedFund(
     isFixedTerm: false,
     status: "active",
   });
+  // It holds shares itself, so its own fee is the whole cost.
+  upsertFundAssetAllocation(projId, [
+    { projId, startDate: LAST_MONTH, assetSeq: 1, assetName: "หุ้นสามัญ", assetRatio: 98 },
+  ]);
   if (ter != null) {
     upsertFundFees([
       {
@@ -108,7 +116,7 @@ function seedFund(
         feeTypeRaw: "Total Fee and Expense",
         actualRatePct: ter,
         rateCeilingPct: ter + 0.5,
-        periodStart: "2026-01-01",
+        periodStart: LAST_MONTH,
         periodEnd: null,
       },
     ]);
@@ -219,7 +227,7 @@ describe("advisor tools — find_funds", () => {
           feeTypeRaw: "Total Fee and Expense",
           actualRatePct: 0.5,
           rateCeilingPct: 0.6,
-          periodStart: "2026-01-01",
+          periodStart: LAST_MONTH,
           periodEnd: null,
         },
       ]);
@@ -257,7 +265,7 @@ describe("advisor tools — find_funds", () => {
           feeTypeRaw: "Total Fee and Expense",
           actualRatePct: 0.45,
           rateCeilingPct: 0.6,
-          periodStart: "2026-01-01",
+          periodStart: LAST_MONTH,
           periodEnd: null,
         },
       ]);
@@ -305,7 +313,7 @@ describe("advisor tools — find_funds", () => {
           feeTypeRaw: "Total Fee and Expense",
           actualRatePct: 0.5,
           rateCeilingPct: 0.6,
-          periodStart: "2026-01-01",
+          periodStart: LAST_MONTH,
           periodEnd: null,
         },
       ]);
@@ -385,7 +393,7 @@ describe("advisor tools — find_funds", () => {
           feeTypeRaw: "Total Fee and Expense",
           actualRatePct: 0.4,
           rateCeilingPct: 0.9,
-          periodStart: "2026-01-01",
+          periodStart: LAST_MONTH,
           periodEnd: null,
         },
       ]);

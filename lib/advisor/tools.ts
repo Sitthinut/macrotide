@@ -9,8 +9,20 @@ import { tool } from "ai";
 import { z } from "zod";
 import { type Bucket, listBuckets } from "../db/queries/buckets";
 import { type Earmark, listEarmarks } from "../db/queries/earmarks";
+import {
+  allInCost,
+  byAllInCost,
+  COST_SOURCES,
+  type CostBook,
+  costBook,
+  isRankable,
+  trackedIndexes,
+} from "../db/queries/fund-facts";
 import { sharedCodeFunds } from "../db/queries/fund-links";
 import {
+  type AlternativeBasis,
+  type FindFundsFilter,
+  type FundOption,
   findFundOptions,
   getCheaperAlternatives,
   resolveFundClass,
@@ -26,8 +38,10 @@ import { listTransactionsForBuckets, type Transaction } from "../db/queries/tran
 import { findUsSecurities } from "../db/queries/us-securities";
 import { BENCHMARK_TR_OPTIONS, getBenchmarkReturnPct } from "../market/benchmarks";
 import { classNote } from "../market/fund-classify";
+import { etfFeePct } from "../market/fund-figures";
 import { fxRatesForHoldings } from "../market/fx";
 import { RETAIL_TIER_AUDIENCE } from "../market/retail-tier";
+import { canonicalIndexName, sameIndex } from "../market/tracked-index";
 import { cleanUsSecurityName } from "../market/us-security-name";
 import { adaptModelPortfolio, adaptPortfolios } from "../portfolio/adapter";
 import { cashAccountKey, reservedAccountKeys } from "../portfolio/earmarks";
@@ -51,6 +65,7 @@ import {
   type PerformanceOutput,
   type PortfolioOutput,
   shapeForModel,
+  type UsSecuritiesOutput,
 } from "./shape";
 
 const PERF_RANGES = ["1mo", "3mo", "6mo", "1y", "5y", "max"] as const;
@@ -88,14 +103,16 @@ function availabilityOf(c: ShareClassListItem): string | null {
 }
 
 /** The facts that differ between the share classes of one fund. */
-function classRow(c: ShareClassListItem) {
+function classRow(c: ShareClassListItem, book?: CostBook) {
   return {
     /** The share-class code: what a holding is recorded and priced under. */
     abbr: c.ticker,
-    // TER is the headline fee — the all-in annual cost as a percent. Null means the
-    // SEC hasn't published a Total Fee and Expense for this class.
+    // The class's own yearly fee, as a percent. Null means the SEC hasn't published a
+    // Total Fee and Expense for it. A feeder's master fund charges its own fee on top:
+    // `allInCost` adds it where it is known.
     terPct: c.ter,
     terLabel: c.ter == null ? "TER not published" : `${c.ter.toFixed(2)}% p.a.`,
+    allInCost: allInCost(c, book),
     taxIncentiveType: c.taxIncentiveType,
     distributionPolicy: c.distributionPolicy,
     availability: availabilityOf(c),
@@ -104,10 +121,10 @@ function classRow(c: ShareClassListItem) {
 }
 
 /** One share class with its fund's own facts, for a tool result. */
-function fundRow(c: ShareClassListItem) {
+export function fundRow(c: ShareClassListItem, book?: CostBook) {
   return {
     projId: c.projId,
-    ...classRow(c),
+    ...classRow(c, book),
     /** The SEC's code for the whole fund; not always a code that can be held. */
     fundAbbr: c.abbrName,
     englishName: c.englishName,
@@ -115,12 +132,82 @@ function fundRow(c: ShareClassListItem) {
     assetClass: c.assetClass,
     managementStyle: c.managementStyle,
     isIndex: c.indexType === "index",
+    /** The exact index it tracks; null for an active fund, or when the data doesn't say. */
+    tracks: trackedIndexes()[c.projId]?.name ?? null,
     investRegion: c.investRegion,
     // Null for a fund that can't invest abroad: there is no currency risk to hedge.
     fxHedging: c.investRegion === "domestic" ? null : (c.fxHedgingPolicy ?? "unknown"),
     isFeederFund: c.isFeederFund,
     feederMasterFund: c.feederMasterFund,
   };
+}
+
+/**
+ * One find_funds search. An index is matched exactly, on what each fund tracks: the
+ * catalog's own index family also takes in variants, whose names come back separately.
+ */
+function searchFunds(
+  filter: FindFundsFilter,
+  index: string | null,
+  sortBy: "own_fee" | "all_in_cost",
+): { funds: FundOption[]; variants: string[] } {
+  const limit = filter.limit ?? 10;
+  const query = !!filter.query?.trim();
+  // A total or an exact index can only be picked from the whole list. A text search is
+  // cut to its best matches first, so a loosely related fund can't win on cost.
+  const whole = index !== null || (sortBy === "all_in_cost" && !query);
+  let funds = findFundOptions({ ...filter, limit: whole ? Number.MAX_SAFE_INTEGER : limit });
+  const variants = new Map<string, number>();
+  if (index !== null) {
+    const tracked = trackedIndexes();
+    funds = funds.filter((f) => {
+      const name = tracked[f.projId]?.name;
+      if (sameIndex(name, index)) return true;
+      if (name?.toLowerCase().startsWith(index.toLowerCase()))
+        variants.set(name, (variants.get(name) ?? 0) + 1);
+      return false;
+    });
+  }
+  if (sortBy === "all_in_cost") {
+    if (query) funds = funds.slice(0, limit);
+    const book = costBook();
+    funds = funds
+      .map((f) => ({ f, cost: allInCost(f, book) }))
+      .sort((a, b) => byAllInCost(a.cost, b.cost))
+      .map(({ f }) => f);
+  }
+  return {
+    funds: funds.slice(0, limit),
+    variants: [...variants].map(([name, n]) => `${name} (${n} fund${n === 1 ? "" : "s"})`),
+  };
+}
+
+/** Why an alternative is comparable, in words that stand on their own. */
+function basisText(
+  basis: AlternativeBasis,
+  tracks: string | null,
+  held: ShareClassListItem,
+): string {
+  switch (basis) {
+    case "same-fund":
+      return "another class of the same fund";
+    case "same-index":
+      return `tracks the same index, ${tracks}`;
+    case "same-master":
+      return `invests in the same master fund, ${held.feederMasterFund}`;
+    case "same-exposure":
+      return "same asset class, region and style only; what it holds can differ";
+  }
+}
+
+/** Both state how they hedge, and not in the same way. */
+function hedgingDiffers(a: ShareClassListItem, b: ShareClassListItem): boolean {
+  return (
+    a.investRegion !== "domestic" &&
+    !!a.fxHedgingPolicy &&
+    !!b.fxHedgingPolicy &&
+    a.fxHedgingPolicy !== b.fxHedgingPolicy
+  );
 }
 
 // ─── per-portfolio scoping helpers (Wave 1) ─────────────────────────────────
@@ -801,9 +888,12 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
   const find_funds = tool({
     description:
       "Search the SEC-registered Thai mutual fund catalog and return the SHARE CLASSES " +
-      "that match a TARGET EXPOSURE, sorted CHEAPEST FIRST by their all-in annual fee " +
-      "(TER). Each row is one fund under its best-matching class, with its other classes " +
-      "below; every code is one a user can hold, with that class's own fee, tax wrapper " +
+      "that match a TARGET EXPOSURE, sorted CHEAPEST FIRST by each class's own yearly fee " +
+      "(TER). A feeder fund's master fund charges its own fee on top: each row adds it up " +
+      "(all-in cost) where the master's fee is known and says so where it isn't. Pass " +
+      "sortBy='all_in_cost' to rank on that total; never call a fund cheap on its own fee " +
+      "alone when its master's fee isn't known. Each row is one fund under its best-matching " +
+      "class, with its other classes below; every code is one a user can hold, with that class's own fee, tax wrapper " +
       "and dividend policy. Classes of a fund can charge very different fees, often " +
       "because one is sold only through a certain channel: the Thai class label says so " +
       "where the SEC data does, and the fund company's page settles who can buy it, so " +
@@ -815,9 +905,9 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       "Use indexOnly=true to restrict to passive/index-tracking funds (management " +
       "style PN or PM) — always prefer these when the user wants market-cap exposure. " +
       "For 'cheapest fund tracking X' questions, prefer trackingIndex over a free-text " +
-      "query: it matches the normalized index family (catching feeder funds whose own " +
-      "name never mentions the index), restricts to index-style funds, and returns " +
-      "cheapest-first. " +
+      "query: it matches the exact index (catching feeder funds whose own name never " +
+      "mentions it, and leaving out variants such as an equal-weight or momentum version), " +
+      "restricts to index-style funds, and returns cheapest-first. " +
       "Use taxIncentive to find funds in a tax wrapper. RMF and Thai ESG purchases can " +
       "deduct from taxable income; SSF purchases no longer do. " +
       "Use regionFocus (e.g. 'us', 'china', 'emerging') or sectorFocus (e.g. 'gold', " +
@@ -872,12 +962,13 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         .string()
         .optional()
         .describe(
-          "Normalized index family the fund must TRACK (index-style funds only — actively " +
-            "managed funds merely benchmarked against it are excluded). Use the canonical " +
-            "name: 'S&P 500', 'NASDAQ-100', 'SET50', 'SET100', 'MSCI World', 'MSCI ACWI', " +
-            "'MSCI EM', 'Nikkei 225', 'TOPIX', 'CSI 300', 'Hang Seng', 'Nifty 50', 'VN30', " +
-            "'FTSE All-World', 'Bloomberg Global Aggregate'. Prefer this over query for " +
-            "'cheapest fund tracking X' — results come back cheapest-first.",
+          "The index the fund must TRACK (index-style funds only — actively managed funds " +
+            "merely benchmarked against it are excluded). Use the canonical name: 'S&P 500', " +
+            "'NASDAQ-100', 'SET50', 'SET50FF' (weighted by free float), 'SET100', 'MSCI World', " +
+            "'MSCI ACWI', 'MSCI EM', 'Nikkei 225', 'CSI 300', 'Hang Seng China Enterprises', " +
+            "'STOXX Europe 600'. A variant is its own index ('S&P 500 Momentum'); the result " +
+            "names the variants it left out. Prefer this over query for 'cheapest fund " +
+            "tracking X' — results come back cheapest-first.",
         ),
       regionFocus: z
         .string()
@@ -907,6 +998,15 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
             "trackingIndex for cheapest-index questions, and regionFocus/sectorFocus when you " +
             "know the region/theme. Combine with assetClass for best results.",
         ),
+      sortBy: z
+        .enum(["own_fee", "all_in_cost"])
+        .optional()
+        .describe(
+          "'own_fee' (default): by the class's own fee. 'all_in_cost': by own fee plus the " +
+            "master fund's fee; funds whose total isn't fully known, or rests on an old " +
+            "figure, are listed after the rest and are not ranked against them. With a query " +
+            "it reorders the best matches.",
+        ),
       limit: z
         .number()
         .int()
@@ -932,14 +1032,14 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       regionFocus,
       sectorFocus,
       query,
+      sortBy,
       limit,
     }) => {
-      const filter = {
+      const filter: FindFundsFilter = {
         assetClass,
-        indexOnly,
+        indexOnly: indexOnly || !!trackingIndex?.trim(),
         taxIncentive,
         region,
-        trackingIndex,
         regionFocus: regionFocus?.trim().toLowerCase(),
         sectorFocus: sectorFocus?.trim().toLowerCase(),
         query,
@@ -947,11 +1047,16 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         excludeFixedTerm: true,
         limit: limit ?? 10,
       };
-      const funds = findFundOptions(filter);
+      const index = trackingIndex?.trim() ? canonicalIndexName(trackingIndex) : null;
+      const { funds, variants } = searchFunds(filter, index, sortBy ?? "own_fee");
       // A one-sided region leaves out the funds allowed to invest in both; say so.
       const mixedCount =
         region === "domestic" || region === "foreign"
-          ? findFundOptions({ ...filter, region: "mixed", limit: Number.MAX_SAFE_INTEGER }).length
+          ? searchFunds(
+              { ...filter, region: "mixed", limit: Number.MAX_SAFE_INTEGER },
+              index,
+              "own_fee",
+            ).funds.length
           : 0;
       // A text query also matches loosely related funds, so its count would mislead.
       const leftOut = query?.trim()
@@ -962,6 +1067,10 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
           ? `Not in this list: ${leftOut} that may invest both in Thailand and abroad ` +
             "(region='mixed')."
           : null;
+      const variantNote =
+        variants.length > 0
+          ? `Not in this list, as each tracks a different index: ${variants.join(", ")}.`
+          : null;
 
       if (funds.length === 0) {
         return {
@@ -969,17 +1078,20 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
           count: 0,
           funds: [],
           regionNote,
+          variantNote,
           message:
             "No funds found for that filter. Try a broader query, drop the asset-class filter, " +
             "or relax the indexOnly / taxIncentive / region constraints." +
-            (regionNote ? ` ${regionNote}` : ""),
+            (regionNote ? ` ${regionNote}` : "") +
+            (variantNote ? ` ${variantNote}` : ""),
         };
       }
 
+      const book = costBook(funds.map((f) => f.projId));
       const items = funds.map((f) => ({
-        ...fundRow(f),
+        ...fundRow(f, book),
         // Only what differs between classes; the rest is the fund's, given above.
-        otherClasses: f.otherClasses.map(classRow),
+        otherClasses: f.otherClasses.map((c) => classRow(c, book)),
       }));
 
       // With a text query results arrive in RELEVANCE order, so items[0] is the
@@ -1001,27 +1113,58 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
             ? `${indexCount} of ${items.length} are index/passive funds (marked isIndex=true). `
             : "";
 
-      const orderNote = query?.trim()
-        ? "sorted by match relevance (NOT by fee)"
-        : "sorted cheapest first";
+      const byTotal = sortBy === "all_in_cost";
+      const ranked = items.filter((i) => isRankable(i.allInCost)).length;
+      const unranked = items.length - ranked;
+      const orderNote = byTotal
+        ? unranked === 0
+          ? "sorted by all-in cost, lowest first"
+          : ranked === 0
+            ? "NOT ranked by all-in cost, which isn't fully known for any of them; by own fee"
+            : `the first ${ranked} sorted by all-in cost, lowest first; the last ${unranked} not ` +
+              "ranked, as their total isn't fully known or is out of date"
+        : query?.trim()
+          ? "sorted by match relevance (NOT by fee)"
+          : "sorted cheapest first by own fee";
+      // The lowest total anyone can stand behind: every part known, current, and public.
+      const cheapestTotal =
+        items
+          .flatMap((i) => [i, ...i.otherClasses])
+          .filter((c) => isRankable(c.allInCost) && c.availability == null)
+          .sort((a, b) => byAllInCost(a.allInCost, b.allInCost))[0] ?? null;
+      const costNote =
+        unranked > 0
+          ? `All-in cost isn't fully known, or is out of date, for ${unranked} of ` +
+            `${items.length}: don't call those cheap on their own fee alone.`
+          : null;
 
       return {
         ok: true as const,
         count: funds.length,
         funds: items,
         cheapestAbbr: cheapest?.abbr ?? null,
+        cheapestAllInAbbr: cheapestTotal?.abbr ?? null,
         ordering: orderNote,
+        costNote,
+        costSources: COST_SOURCES,
         regionNote,
+        variantNote,
         message:
           `Found ${funds.length} fund${funds.length === 1 ? "" : "s"} — ${orderNote}. ` +
           contextNote +
           (cheapest
-            ? `Lowest TER: ${cheapest.terLabel} (${cheapest.abbr}). ` +
+            ? `Lowest own fee: ${cheapest.terLabel} (${cheapest.abbr}). ` +
+              (cheapestTotal
+                ? `Lowest all-in cost known: ${cheapestTotal.allInCost.totalPct}% p.a. ` +
+                  `(${cheapestTotal.abbr}). `
+                : "") +
               "Fee is the single most controllable factor in long-run return — " +
               "lead with the cheapest option that matches the target exposure. "
             : "No TER data available for these funds — suggest the user verify fees " +
               "on the fund factsheet before committing. ") +
+          (costNote ? `${costNote} ` : "") +
           (regionNote ? `${regionNote} ` : "") +
+          (variantNote ? `${variantNote} ` : "") +
           CLASS_ACCESS_NOTE,
       };
     },
@@ -1031,10 +1174,15 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
     description:
       "Given a fund the user already holds (by the share-class code in their portfolio, the " +
       "fund's own code or its SEC project id), find cheaper share classes with comparable " +
-      "exposure IN THE SAME TAX WRAPPER — strictly lower TER than the held class, ranked " +
-      "lowest-fee first, including a cheaper class of the same fund. Use this to surface the " +
+      "exposure IN THE SAME TAX WRAPPER — strictly lower TER than the held class, those known " +
+      "to cost less in total first, then by fee, including a cheaper class of the same fund. Use this to surface the " +
       "'fee-creep' opportunity: 'you hold X at Y% TER; here are cheaper funds with the same " +
-      "exposure.' Call read_portfolio first to see the user's holdings and identify candidates. " +
+      "exposure.' When the held fund's index is known, only funds tracking that exact index " +
+      "are offered. Each result says on what basis it is comparable: tell the user, above " +
+      "all when it is only the same asset class and region, since what they hold can differ. " +
+      "Each also says whether its whole yearly cost is known to be lower or only its own " +
+      "fee, before the master fund's. Call read_portfolio first to see the user's holdings and " +
+      "identify candidates. " +
       "Always present the fee delta prominently — it compounds against the user every year. " +
       "A class can be cheap because only some buyers or channels can get it: say the fund " +
       "company's page settles that, and never tell the user a class is open to them.",
@@ -1112,6 +1260,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         };
       }
 
+      const tracks = trackedIndexes()[held.item.projId]?.name ?? null;
       const peers = getCheaperAlternatives(held.item, limit ?? 5);
       if (peers.length === 0) {
         return {
@@ -1121,24 +1270,37 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
           ...reference,
           message:
             `No cheaper alternatives found for ${ref.abbr} (${ref.terLabel}): nothing with a ` +
-            `published fee has comparable exposure in the same tax wrapper for less.${noteTail}`,
+            `published fee ${tracks ? `tracks the ${tracks} index` : "has comparable exposure"} ` +
+            `in the same tax wrapper for less.${noteTail}`,
         };
       }
 
+      const book = costBook(peers.map((f) => f.projId));
       const items = peers.map((f) => ({
-        ...fundRow(f),
+        ...fundRow(f, book),
         sameFund: f.projId === held.item.projId,
+        basis: f.basis,
+        comparableBecause: basisText(f.basis, tracks, held.item),
+        cheaperInTotal: f.cheaperInTotal,
+        /** A stated hedging policy that isn't the held fund's: the returns will differ. */
+        hedgingDiffers: hedgingDiffers(held.item, f),
       }));
+      const unsure = items.filter((i) => !i.cheaperInTotal).length;
       return {
         ok: true as const,
         count: items.length,
         alternatives: items,
         ...reference,
+        referenceTracks: tracks,
         cheapestAlternativeAbbr: items[0].abbr,
         message:
           `Found ${items.length} cheaper alternative${items.length === 1 ? "" : "s"} for ` +
-          `${ref.abbr} (${ref.terLabel}) — all with lower TER, sorted cheapest first. ` +
-          `Best: ${items[0].abbr} at ${items[0].terLabel} ` +
+          `${ref.abbr} (${ref.terLabel}) — all with a lower own fee. ` +
+          `First: ${items[0].abbr} at ${items[0].terLabel} (${items[0].comparableBecause}). ` +
+          (unsure > 0
+            ? `For ${unsure} of them only the own fee is known to be lower: a master fund's fee ` +
+              "is missing or the published fee is out of date, so the total may not be. "
+            : "") +
           "Even a 0.5% TER difference compounds materially over a 10-year horizon — " +
           "present this as the fee-creep opportunity and offer to propose a switch. " +
           `${CLASS_ACCESS_NOTE}${noteTail}`,
@@ -1153,13 +1315,14 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       "RESOLVE or DESCRIBE a US ticker the user mentions ('what is VOO', 'is QQQ a " +
       "stock or an ETF', 'find the Vanguard S&P 500 ETF', 'list US tech ETFs'), to " +
       "confirm a symbol before proposing a holding, or to browse US ETFs for a target " +
-      "exposure. Returns symbol, name, type (stock/etf), and listing exchange. " +
+      "exposure. Returns symbol, name, type (stock/etf), listing exchange and, for an ETF " +
+      "where its prospectus figure is on file, the expense ratio. " +
       "IMPORTANT: Macrotide is an index-investing companion. Prefer a broad, low-cost " +
       "ETF over a single stock — when the user asks about an individual US stock, you " +
       "can identify it here, but steer toward a diversified ETF that captures the same " +
       "exposure and explain why concentration in one name carries idiosyncratic risk. " +
       "For Thai mutual funds use find_funds instead; this tool is US-listed only and " +
-      "does not carry fees, tax wrappers, or NAV.",
+      "does not carry tax wrappers or NAV.",
     inputSchema: z.object({
       query: z
         .string()
@@ -1183,6 +1346,10 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         .max(30)
         .optional()
         .describe("Max securities to return (default 10). Keep small — present the top matches."),
+    }),
+    toModelOutput: ({ output }) => ({
+      type: "text" as const,
+      value: shapeForModel.usSecurities(output as UsSecuritiesOutput),
     }),
     execute: async ({ query, type, sort, limit }) => {
       const { items, total } = findUsSecurities({
@@ -1209,6 +1376,12 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         type: s.securityType,
         exchange: s.exchange ?? null,
         currency: s.currency,
+        /** % a year, from the ETF's US SEC prospectus; null for a stock or when not on file. */
+        expenseRatioPct: s.securityType === "etf" ? etfFeePct(s.ter) : null,
+        expenseRatioCheckedOn:
+          s.securityType === "etf" && etfFeePct(s.ter) != null
+            ? (s.holdingsFetchedAt?.slice(0, 10) ?? null)
+            : null,
       }));
       const etfCount = securities.filter((s) => s.type === "etf").length;
 
