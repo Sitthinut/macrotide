@@ -2,6 +2,9 @@
 
 *Researched May 2026 · extended June 2026 (LLM-judge built + calibrated; the dated model price/intelligence snapshot)*
 
+> **Historical.** Written for Advisor, the AI chat the app used to have. Where it says
+> what Macrotide or the Advisor does, read it as of the research date.
+
 ## Summary
 
 How to tell whether a change to an AI agent — a new model, a reworded prompt, a
@@ -30,7 +33,7 @@ literature, and the agent-benchmark work (τ-bench, BFCL):
 This survey is oriented to Macrotide's problem: a small, cheap model behind
 OpenRouter acting as **Advisor** over a tool surface, whose signature failure is
 the *empty turn* — it calls a tool then stops without answering (the
-[empty-turn dead-end](../advisor-context.md)). Small models fail more, and fail
+[empty-turn dead-end](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/advisor-context.md)). Small models fail more, and fail
 stochastically, so the
 discipline here matters more, not less.
 
@@ -44,12 +47,12 @@ three sub-signals (grounded-facts / tool-trace / no-hallucination), and a
 PASS/FAIL verdict against pre-declared thresholds. It runs against the live API
 on demand (not in CI); a token-free vitest guards its structure. This document is
 the **evidence** behind that shape; the **verdict and knobs** live in
-[inference-strategy.md § Evaluation](../inference-strategy.md#7-evaluation), and
+[inference-strategy.md § Evaluation](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/inference-strategy.md), and
 the **how-to** in [scripts/eval/README.md](../../../scripts/eval/README.md). An
 opt-in, calibrated LLM-as-judge layer sits on top of it (see § LLM-as-judge below).
 The harness's first sweep (Jun 2026) locked the owner model; that result + the
 pick live in the verdict doc —
-[inference-strategy.md § Model routing & tiers](../inference-strategy.md#1-model-routing--tiers).
+[inference-strategy.md § Model routing & tiers](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/inference-strategy.md).
 
 ## The eval triple: task, harness, grader
 
@@ -185,7 +188,7 @@ A tool-call-then-silence turn is a **reliability** failure of a different kind
 from a wrong answer — and a quality-only average hides it (a model that
 dead-ends 30% of the time but is otherwise correct can score like a reliable
 one). It must be its own metric with its own threshold. This is Macrotide's
-[empty-turn dead-end](../advisor-context.md), and the harness reports dead-end
+[empty-turn dead-end](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/advisor-context.md), and the harness reports dead-end
 rate as a separate gated column, not a zero folded into quality.
 
 ## Reading transcripts and the maintenance loop
@@ -270,7 +273,7 @@ Reading:
 
 > The first sweep using this harness (2026-06-11) locked the owner model. Per this
 > folder's evidence-not-verdict rule, that result + decision live in the verdict
-> doc: [inference-strategy.md § Model routing & tiers](../inference-strategy.md#1-model-routing--tiers).
+> doc: [inference-strategy.md § Model routing & tiers](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/inference-strategy.md).
 
 ## About this research
 

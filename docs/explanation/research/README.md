@@ -7,14 +7,17 @@ is the evidence ("what's out there"), not the verdict.
 
 ## Surveys
 
+The first six were written for Advisor, the AI chat the app used to have; they stay as a
+record of what was known at the time.
+
 | Survey | Behind |
 |---|---|
-| [memory-systems.md](./memory-systems.md) | The long-term memory design |
+| [memory-systems.md](./memory-systems.md) | Advisor's long-term memory |
 | [feedback-mechanisms.md](./feedback-mechanisms.md) | Feedback-by-memory ([ADR 0006](../decisions/0006-feedback-by-memory.md)) — corrections vs. ratings |
-| [context-engineering.md](./context-engineering.md) | The Advisor context model + tool-using loop |
+| [context-engineering.md](./context-engineering.md) | Advisor's context model + tool-using loop |
 | [llm-platform-primitives.md](./llm-platform-primitives.md) | Provider tool-calling / system-prompt / reasoning / structured-output choices |
 | [context-and-caching.md](./context-and-caching.md) | Prompt caching + context-window management / progressive loading |
-| [agent-evals.md](./agent-evals.md) | The eval harness (`scripts/eval`) — graders, `pass^k`, dead-end metrics |
+| [agent-evals.md](./agent-evals.md) | Advisor's eval harness — graders, `pass^k`, dead-end metrics |
 | [design-systems.md](./design-systems.md) | Design-system consistency + human/AI foolproofing — tokens, typed APIs, lint/CI gates, agent guardrails, governance |
 
 ## Conventions

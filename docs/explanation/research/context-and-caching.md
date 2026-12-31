@@ -2,6 +2,9 @@
 
 *Researched May 2026*
 
+> **Historical.** Written for Advisor, the AI chat the app used to have. Where it says
+> what Macrotide or the Advisor does, read it as of the research date.
+
 ## Summary
 
 The token-efficiency core of a tool-using agent splits into two coupled
@@ -33,8 +36,8 @@ Macrotide runs its **Advisor** on a small/cheap OpenRouter model with a frozen
 memory-block system prefix and a deliberately small tool surface. The reasoning
 behind the loop shape lives in
 [context-engineering.md](./context-engineering.md) and the
-[memory feature guide](../memory.md); the chat-path implementation lives in
-[architecture.md § The chat path](../architecture.md#the-chat-path). This survey
+[memory feature guide](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/memory.md); the chat-path implementation lives in
+[architecture.md § The chat path](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/architecture.md#the-chat-path). This survey
 is the evidence behind *why prefix order is load-bearing for cost* and *why the
 window is a curated resource, not storage* — not the verdict. The
 Macrotide-specific consequences are collected in
@@ -394,13 +397,13 @@ get bad answers from it.
 
 The Advisor is a small-model, tool-using chat fronted by OpenRouter, with a
 frozen memory-block system prefix (`composeSystemPrompt` in
-[`app/api/chat/route.ts`](../../../app/api/chat/route.ts), built by
-[`lib/memory/inject.ts`](../../../lib/memory/inject.ts)).
+[`app/api/chat/route.ts`](https://github.com/Sitthinut/macrotide/blob/051fcf8/app/api/chat/route.ts), built by
+[`lib/memory/inject.ts`](https://github.com/Sitthinut/macrotide/blob/051fcf8/lib/memory/inject.ts)).
 
 **The frozen prefix is cache-ready but unexploited.** `buildMemoryBlock` already
 emits byte-identical output for identical inputs *specifically* so turn-2+ prefix
 caching can hit — the discipline is documented in
-[memory.md § Why "frozen for the session"](../memory.md) and enforced in code
+[memory.md § Why "frozen for the session"](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/memory.md) and enforced in code
 (deterministic category/id ordering, hash-stable render). That work is the hard
 half. The unexploited half: **no `cache_control` breakpoints are actually sent**.
 On automatic providers (OpenAI, DeepSeek, Gemini implicit via OpenRouter) the

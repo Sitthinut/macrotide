@@ -2,6 +2,9 @@
 
 *Researched May 2026*
 
+> **Historical.** Written for Advisor, the AI chat the app used to have. Where it says
+> what Macrotide or the Advisor does, read it as of the research date.
+
 ## Summary
 
 How the major LLM platforms (Anthropic, OpenAI, Google Gemini, OpenRouter, and
@@ -28,9 +31,9 @@ driving a deliberately small tool surface through the Vercel AI SDK `streamText`
 loop. The *implementation* of that loop — model resolution by tier, the frozen
 memory snapshot, the tool set, the structured context envelope, and the
 empty-turn recovery — lives in
-[architecture.md § The chat path](../architecture.md#the-chat-path),
-[advisor-context.md](../advisor-context.md), and the
-[memory feature guide](../memory.md). The loop-shape rationale (small tools,
+[architecture.md § The chat path](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/architecture.md#the-chat-path),
+[advisor-context.md](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/advisor-context.md), and the
+[memory feature guide](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/memory.md). The loop-shape rationale (small tools,
 result shaping, forced-answer follow-ups, repair, fallbacks) is surveyed in
 [context-engineering.md](./context-engineering.md). **This document is the
 evidence one layer down** — how the providers themselves expose these primitives,
@@ -544,8 +547,8 @@ For a small-model, tool-using, OpenRouter-fronted advisor, these primitives line
 up against Macrotide's existing constraints (the public-tier `openrouter/free`
 chain, the 24h quote TTL, the demo-mode budget caps, and the empty-turn
 reliability theme). The loop *implementation* already lives in
-[architecture.md § The chat path](../architecture.md#the-chat-path) and
-[advisor-context.md](../advisor-context.md); these are the prior-art-grounded
+[architecture.md § The chat path](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/architecture.md#the-chat-path) and
+[advisor-context.md](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/advisor-context.md); these are the prior-art-grounded
 reasons behind its shape.
 
 - **Route by tool reliability, then price.** Filter OpenRouter models on
@@ -646,7 +649,7 @@ Verbatim quotation is used sparingly and only where the exact wording is
 load-bearing; everything else is paraphrase. This is understanding-oriented prior
 art — it does **not** restate Macrotide's own code, which it references rather than
 reproduces (see [architecture.md](../architecture.md),
-[advisor-context.md](../advisor-context.md), [memory.md](../memory.md), and the
+[advisor-context.md](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/advisor-context.md), [memory.md](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/memory.md), and the
 peer survey [context-engineering.md](./context-engineering.md)).
 
 **Flagged unverified / contested at time of writing:**

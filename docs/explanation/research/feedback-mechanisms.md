@@ -2,6 +2,9 @@
 
 *Researched June 2026*
 
+> **Historical.** Written for Advisor, the AI chat the app used to have. Where it says
+> what Macrotide or the Advisor does, read it as of the research date.
+
 How production AI agents and assistants collect user feedback and turn it into
 durable behavior — the prior art behind Macrotide using corrections-as-memory
 instead of a 👍/👎 ratings bar. This is the evidence; the verdict and its reasoning

@@ -2,6 +2,9 @@
 
 *Researched May 2026*
 
+> **Historical.** Written for Advisor, the AI chat the app used to have. Where it says
+> what Macrotide or the Advisor does, read it as of the research date.
+
 ## Summary
 
 How production and open-source agent-memory systems (Hermes, OpenHuman, mem0,
@@ -12,7 +15,7 @@ user-visible entries.
 ## Decision
 
 Macrotide builds its own visible, real-time, *bitemporal* memory rather than
-adopting a framework — full rationale in [memory.md](../memory.md).
+adopting a framework — full rationale in [memory.md](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/memory.md).
 
 ## Hermes Agent (Nous Research)
 
@@ -609,7 +612,7 @@ MD5; our `save()` idempotency net).
 
 **Decision** → macrotide's offline sweep is **holistic**: the whole category goes to
 the reasoning model, and lexical clustering survives only as an over-budget scale
-fallback. Mechanics in [memory.md](../memory.md). Sources: [mem0 (arXiv 2504.19413)](https://arxiv.org/html/2504.19413v1),
+fallback. Mechanics in [memory.md](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/memory.md). Sources: [mem0 (arXiv 2504.19413)](https://arxiv.org/html/2504.19413v1),
 [Zep/Graphiti (arXiv 2501.13956)](https://arxiv.org/html/2501.13956v1),
 [Anthropic Dreams](https://platform.claude.com/docs/en/managed-agents/dreams),
 [OpenAI dreaming](https://openai.com/index/chatgpt-memory-dreaming/),
@@ -680,7 +683,7 @@ call:
   (Hermes's ergonomic touch) rather than requiring exact full text.
 
 > *How* Macrotide implements these lives in the
-> [memory feature guide](../memory.md).
+> [memory feature guide](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/memory.md).
 
 ## About this research
 

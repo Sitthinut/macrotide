@@ -2,6 +2,9 @@
 
 *Researched May 2026*
 
+> **Historical.** Written for Advisor, the AI chat the app used to have. Where it says
+> what Macrotide or the Advisor does, read it as of the research date.
+
 ## Summary
 
 How production and open-source systems make a **tool-using LLM agent reliable** —
@@ -28,8 +31,8 @@ Macrotide's Advisor runs on the Vercel AI SDK (`ai` v6) `streamText` loop with a
 frozen memory snapshot in the system prompt and a deliberately small tool
 surface. The *implementation* of that loop — model resolution by tier, memory
 injection, the tool set, and the DB-context re-entry on `onFinish` — lives in
-[architecture.md § The chat path](../architecture.md#the-chat-path) and the
-[memory feature guide](../memory.md). This document is the evidence behind the
+[architecture.md § The chat path](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/architecture.md#the-chat-path) and the
+[memory feature guide](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/memory.md). This document is the evidence behind the
 shape of that loop, not the verdict.
 
 ## What context engineering is (vs. prompt engineering)
@@ -333,7 +336,7 @@ conversation context by filtering older messages" before each step
 ([AI SDK — Loop control](https://ai-sdk.dev/docs/agents/loop-control)).
 Macrotide already adopts a summarize-and-replace compaction for chat sessions,
 modeled on the `<summary>`-block pattern, run by a cheap model over the same key
-— see the [memory feature guide](../memory.md) and the
+— see the [memory feature guide](https://github.com/Sitthinut/macrotide/blob/051fcf8/docs/explanation/memory.md) and the
 [memory-systems survey](./memory-systems.md), which is the companion to this
 document on the *memory* axis.
 
