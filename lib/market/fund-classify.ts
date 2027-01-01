@@ -127,10 +127,16 @@ export function assetClassFromRiskSpectrum(code: string | null | undefined): str
   return ASSET_CLASS_BY_RISK_SPECTRUM[code]; // undefined for RS5 / RS81 / RS8+ / unknown
 }
 
+/** SEC `policy_desc` of a fund that may hold any mix of assets. */
+const MIXED_POLICY = "ผสม";
+
 /**
  * Normalized asset class, risk-spectrum first then policy/name. The SEC risk
  * code is the structured primary signal; for funds without one (or with an
  * ambiguous RS5/RS8x code) we fall back to {@link inferAssetClass}.
+ *
+ * A mixed policy outranks a stock or bond code: there the code only says how risky the
+ * fund is, and an all-weather fund filed as equity would count as 100% stocks.
  */
 export function deriveAssetClass(
   riskSpectrum: string | null | undefined,
@@ -138,7 +144,11 @@ export function deriveAssetClass(
   nameTh?: string | null | undefined,
   nameEn?: string | null | undefined,
 ): string | null {
-  return assetClassFromRiskSpectrum(riskSpectrum) ?? inferAssetClass(policyDescTh, nameTh, nameEn);
+  const byRisk = assetClassFromRiskSpectrum(riskSpectrum);
+  if ((byRisk === "equity" || byRisk === "bond") && policyDescTh?.includes(MIXED_POLICY)) {
+    return inferAssetClass(policyDescTh, nameTh, nameEn);
+  }
+  return byRisk ?? inferAssetClass(policyDescTh, nameTh, nameEn);
 }
 
 // Thai wrapper phrase → wrapper code. The "special" wrappers were one-off offers

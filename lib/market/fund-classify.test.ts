@@ -96,6 +96,15 @@ describe("deriveAssetClass", () => {
     expect(deriveAssetClass("RS6", null)).toBe("equity");
   });
 
+  it("keeps a mixed fund mixed when its risk code is a stock or bond one", () => {
+    expect(deriveAssetClass("RS6", "ผสม")).toBeNull();
+    expect(deriveAssetClass("RS7", "ผสม")).toBeNull();
+    expect(deriveAssetClass("RS4", "ผสม")).toBeNull();
+    // Cash and alternatives say what is held, not only how risky it is.
+    expect(deriveAssetClass("RS1", "ผสม")).toBe("cash");
+    expect(deriveAssetClass("RS8", "ผสม")).toBe("alternative");
+  });
+
   it("falls back to policy / name when the RS code is ambiguous or absent", () => {
     // RS5 → defer: policy (bond) decides.
     expect(deriveAssetClass("RS5", "ตราสารหนี้")).toBe("bond");
