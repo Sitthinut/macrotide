@@ -29,11 +29,11 @@ it("lists no-target money and given shares once each, and nothing without an ove
     held("Y", { bucketId: "b", noTargetBy: "portfolio" }),
   ];
   expect(
-    countedLines(rules(true), holdings, names).map((l) => [l.name, l.stocks, l.marked]),
+    countedLines(rules(true), holdings, names).map((l) => [l.name, l.detail, l.stocks]),
   ).toEqual([
-    ["MIXED", 50, false],
-    ["KEPT", null, true],
-    ["Portfolio b", 60, true],
+    ["MIXED", undefined, 50],
+    ["KEPT", "Holding marked No target", null],
+    ["Portfolio b", "Portfolio marked No target", 60],
   ]);
   expect(countedLines(rules(false), holdings, names)).toEqual([]);
 });
@@ -76,10 +76,9 @@ it("puts each rule under its part, and the parts past a limit first when several
     ]);
   };
   expect(shown(420, 280, 90)).toEqual([
-    [null, "Stocks"],
+    ["Overall", "Stocks", "Gold"],
     ["World", "US", "Rest"],
     ["Themes", "Total", "Largest holding"],
-    [null, "Gold"],
   ]);
   expect(shown(414, 276, 110)[2]).toEqual(["Themes", "Total", "Largest holding!"]);
   expect(shown(500, 190, 110).slice(0, 2)).toEqual([

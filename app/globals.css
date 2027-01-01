@@ -2574,9 +2574,6 @@ button.chip {
 .rule-section:first-child > .rule-head {
   margin-top: 8px;
 }
-.rule-section:has(> .rule-head) + .rule-section:not(:has(> .rule-head)) {
-  margin-top: 20px;
-}
 .rule-line {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -2665,9 +2662,6 @@ button.rule-line {
 }
 .rule-row__name .status-dot {
   align-self: center;
-}
-.rule-row__kind {
-  color: var(--muted);
 }
 .rule-row__now {
   flex: none;

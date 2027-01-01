@@ -1,5 +1,5 @@
 // How the Target card lays out a target made of rules: its rules under the part they belong to,
-// and the "How it counts" list of money that counts as a stocks share the user gave. Pure.
+// and the "Counted as stocks" list of money that counts as a stocks share the user gave. Pure.
 
 import type { GroupResult, RuleResult, RulesResult } from "@/lib/portfolio/evaluate-rules";
 import { ruleName } from "@/lib/portfolio/rules-text";
@@ -15,6 +15,8 @@ import type { Holding } from "@/lib/static/types";
 /** One portfolio or holding with a say in how it counts toward the stocks share. */
 export interface Counted {
   name: string;
+  /** What it is, in a few words. */
+  detail?: string;
   portfolioId?: string;
   fund?: FundRef;
   /** The share given; null when it is left out, or not said yet. */
@@ -40,6 +42,7 @@ export function countedLines(
     if (h.noTargetBy === "portfolio" && where) {
       add(where, {
         name: names.portfolioName(where),
+        detail: "Portfolio marked No target",
         portfolioId: where,
         stocks: share((c) => c.portfolioId === where && !c.fund),
         marked: true,
@@ -47,6 +50,7 @@ export function countedLines(
     } else if (h.noTargetBy && where) {
       add(`${where}:${h.ticker}`, {
         name: names.label(h.ticker),
+        detail: "Holding marked No target",
         portfolioId: where,
         fund: refFor(h),
         stocks: share((c) => c.portfolioId === where && !!c.fund && refMatches(c.fund, h)),
@@ -57,6 +61,7 @@ export function countedLines(
       if (stocks != null)
         add(JSON.stringify(refFor(h)), {
           name: names.label(h.ticker),
+          detail: h.name && h.name !== h.ticker ? h.name : undefined,
           fund: refFor(h),
           stocks,
           marked: false,
@@ -80,8 +85,8 @@ export interface RuleLine {
 
 export interface RuleSection {
   key: string;
-  /** The part's name; null for a rule that stands alone. */
-  heading: string | null;
+  /** The part's name, or "Overall" for the rules about everything that counts. */
+  heading: string;
   /** The split whose missing facts the heading explains. */
   split: RuleResult | null;
   lines: RuleLine[];
@@ -94,20 +99,20 @@ const pct = (n: number) => `${Number(n.toFixed(4))}%`;
  * counts them, so the parts they are in come first, and so do they within their part.
  */
 export function ruleSections(rules: TargetRules, result: RulesResult): RuleSection[] {
-  const sections: RuleSection[] = [];
+  const overall: RuleSection = { key: "overall", heading: "Overall", split: null, lines: [] };
+  const parts: RuleSection[] = [];
   for (const r of result.rules) {
     const off = r.state === "outside";
     if (r.kind === "mix" || r.kind === "reserve") {
       const target = r.kind === "mix" ? `Target ${pct(r.target)}` : null;
-      const line = { key: r.id, name: r.name, r, off, groupIds: null, target };
-      sections.push({ key: r.id, heading: null, split: null, lines: [line] });
+      overall.lines.push({ key: r.id, name: r.name, r, off, groupIds: null, target });
       continue;
     }
     const key = `part:${r.partId}`;
-    let s = sections.find((x) => x.key === key);
+    let s = parts.find((x) => x.key === key);
     if (!s) {
       s = { key, heading: r.name, split: null, lines: [] };
-      sections.push(s);
+      parts.push(s);
     }
     if (r.kind === "split") {
       s.split = r;
@@ -133,14 +138,15 @@ export function ruleSections(rules: TargetRules, result: RulesResult): RuleSecti
       });
     }
   }
-  for (const s of sections) {
+  // A heading over one row would say the same thing twice, so a part's only rule joins these.
+  const sections = [overall];
+  for (const s of parts) {
     const [only] = s.lines;
-    // A heading over one row would say the same thing twice.
-    if (s.heading && s.lines.length === 1 && "kind" in only.r) {
-      only.name = ruleName(only.r);
-      s.heading = null;
-    }
+    if (s.lines.length === 1 && "kind" in only.r)
+      overall.lines.push({ ...only, name: ruleName(only.r) });
+    else sections.push(s);
   }
+  if (overall.lines.length === 0) sections.shift();
   if (result.rules.filter((r) => r.state === "outside").length < 2) return sections;
   const first = <T>(list: T[], is: (x: T) => boolean) => [
     ...list.filter(is),

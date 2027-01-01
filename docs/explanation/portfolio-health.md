@@ -178,9 +178,10 @@ moves the overall mix but is not in a group, and nothing suggests changing it.
   composite leaves the component out as it does with no target.
 
 On the Portfolio screen such a target has its own Target section in place of the drift card:
-each rule under the part it belongs to, with where it is now, its limits and a thin bar (the
-allowed range, and a mark for now, left out while now is still a range), then how no-target
-portfolios and mixed funds count. Holdings to sort come first while a rule waits on them; each
+each rule under the part it belongs to ("Overall" for the mix, the reserve and a part's only
+rule), with where it is now, its limits and a thin bar (the
+allowed range, and a mark for now, left out while now is still a range), then, under
+"Counted as stocks", the share given for no-target portfolios and mixed funds. Holdings to sort come first while a rule waits on them; each
 opens a form that asks for its group and, for a mixed fund, its stocks share, and changes
 nothing until it is saved. A row opens to its exact target and the holdings in it. Only a rule
 past its limits carries a dot, and it starts open.

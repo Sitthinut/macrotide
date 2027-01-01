@@ -1,6 +1,6 @@
 "use client";
 
-// "How it counts": how much of a mixed fund, or of money marked "No target", a target made of
+// "Counted as stocks": how much of a mixed fund, or of money marked "No target", a target made of
 // rules counts as stocks. No-target money may be left out; anything else needs a share.
 
 import { useEffect, useState } from "react";
@@ -79,7 +79,7 @@ export function CountSheet({
       labelledBy="count-title"
     >
       <Modal.Header
-        title="How it counts"
+        title="Counted as stocks"
         subtitle={what ? `${what.name}, in the stocks share of this target` : undefined}
         id="count-title"
       />

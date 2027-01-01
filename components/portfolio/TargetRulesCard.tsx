@@ -207,7 +207,7 @@ export function TargetRulesCard({
             const waiting = s.split && openText(s.split);
             return (
               <div key={s.key} className="rule-section">
-                {s.heading && <div className="rule-head">{s.heading}</div>}
+                <div className="rule-head">{s.heading}</div>
                 {waiting && <div className="rule-row__line">{waiting}</div>}
                 {s.lines.map((l) => (
                   <Row key={l.key} line={l} detail={detailOf(l, result, label)} />
@@ -222,20 +222,21 @@ export function TargetRulesCard({
 
       {counted.length > 0 && (
         <>
-          <div className="rule-head">How it counts</div>
+          <div className="rule-head">Counted as stocks</div>
+          <div className="rule-row__line">How much of each counts in the stocks share.</div>
           {counted.map((c) => (
             <div key={c.key} className="rule-row row between" style={{ gap: 10 }}>
-              <span className="rule-row__name">
-                {c.name}
-                {c.marked && <span className="rule-row__kind"> · No target</span>}
-              </span>
+              <div style={{ minWidth: 0 }}>
+                <div className="rule-row__name">{c.name}</div>
+                {c.detail && <div className="rule-row__line">{c.detail}</div>}
+              </div>
               <button
                 type="button"
                 className="link-btn"
-                aria-label={`${c.name}: change how it counts`}
+                aria-label={`${c.name}: change how much counts as stocks`}
                 onClick={() => setCounting(c)}
               >
-                {c.stocks == null ? "Left out" : `${pct(c.stocks)} stocks`}
+                {c.stocks == null ? "Left out" : pct(c.stocks)}
                 <Icon name="chevron-right" size={12} />
               </button>
             </div>
