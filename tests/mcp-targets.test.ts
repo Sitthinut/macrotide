@@ -572,7 +572,7 @@ describe("a target made of rules", () => {
     const grouped = { holding: "EXAMPLE-KEPT", group: "US" };
     expect(isError(await call(alice, "sort_target_holding", grouped))).toBe(true);
     expect(rulesOf(id)).toEqual(marked);
-    // The same fund may count in another portfolio, where "no part" would take its group away.
+    // The same fund may count in another portfolio, where "not in a group" would take its group away.
     const none = { holding: "EXAMPLE-KEPT", group: null };
     expect(isError(await call(alice, "sort_target_holding", none))).toBe(true);
     expect(rulesOf(id)).toEqual(marked);

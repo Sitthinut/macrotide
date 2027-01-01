@@ -66,10 +66,10 @@ import {
   breachText,
   limitsText,
   nowText,
+  openText,
   ruleName,
   rulesHeadline,
   toSortText,
-  unknownText,
 } from "../portfolio/rules-text";
 import type { TargetScope } from "../portfolio/target-scope";
 import { computeTransactionAnalytics } from "../portfolio/transaction-analytics";
@@ -352,7 +352,7 @@ function targetRulesOutput(
             ? x.groups.map((g) => `${g.name} ${nowText(g)}`).join(", ")
             : nowText(x),
         limits: limitsText(x),
-        why: breachText(x) ?? unknownText(x),
+        why: [breachText(x), openText(x)].filter(Boolean).join(" ") || null,
         ...(x.kind === "split"
           ? {
               groups: x.groups.map((g) => ({

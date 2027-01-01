@@ -113,7 +113,7 @@ export const agentRules = z
       .describe(
         'How much counts as stocks where the asset class can\'t say. `holding` alone: a mixed fund, gold and the like. `portfolio` alone: a portfolio marked "no target" (left out of the mix otherwise). Both: a holding marked "no target" there.',
       ),
-    outside: z.array(fund).max(500).optional().describe("Holdings that belong to no part."),
+    outside: z.array(fund).max(500).optional().describe("Holdings that are not in a group."),
   })
   .describe(
     "A target made of rules. Give every rule: this replaces all of them. Only limits the user stated.",
@@ -282,7 +282,7 @@ export function registerSortTool(server: McpServer, w: WriteContext): void {
           .min(1)
           .nullable()
           .optional()
-          .describe('A group\'s id or name, or "Part / Group". null: it belongs to no part.'),
+          .describe('A group\'s id or name, or "Part / Group". null: not in a group.'),
         stocks: pct
           .nullable()
           .optional()
@@ -360,7 +360,7 @@ export function registerSortTool(server: McpServer, w: WriteContext): void {
             group === undefined
               ? []
               : group === null
-                ? ["in no part"]
+                ? ["not in a group"]
                 : [`in ${groupName(rules, groupId(rules, group))}`];
           const count =
             stocks === undefined

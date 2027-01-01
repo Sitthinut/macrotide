@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { evaluateRules, type RuleHolding, type RuleResult } from "./evaluate-rules";
-import { breachText, limitsText, nowText, rulesHeadline, shareText } from "./rules-text";
+import { breachText, limitsText, nowText, openText, rulesHeadline, shareText } from "./rules-text";
 import { completeRules, type TargetRules, type TargetRulesInput } from "./target-rules";
 
 let n = 0;
@@ -254,6 +254,21 @@ describe("what isn't known", () => {
     expect(rule(r.rules, "mix")).toMatchObject({ state: "unknown", why: ["price"], now: null });
     expect(rulesHeadline(r)).toBe("1 holding without a price");
     expect(nowText(rule(r.rules, "mix"))).toBe("70% to 100%");
+    expect(openText(rule(r.rules, "mix"))).toBe("A range until 1 holding has a price.");
+  });
+
+  it("names what would settle a range, counting a fund held twice once", () => {
+    const text = (...extra: RuleHolding[]) =>
+      openText(rule(evaluateRules(mix, [held("STOCKS", 70_000), ...extra]).rules, "mix"));
+    expect(text(held("BOND", 30_000, { class: "bond" }))).toBeNull();
+    const mixed = (code: string, bucketId: string) =>
+      held(code, 10_000, { class: "mixed" as RuleHolding["class"], bucketId });
+    expect(text(mixed("MIXED", "one"), mixed("MIXED", "two"))).toBe(
+      "A range until 1 holding has a stocks %.",
+    );
+    expect(
+      text(mixed("MIXED", "one"), mixed("OTHER", "one"), held("USD", 0, { valueMissing: "fx" })),
+    ).toBe("A range until 2 holdings have a stocks % and 1 holding has an exchange rate.");
   });
 
   it("still calls a rule crossed when nothing unknown could uncross it", () => {

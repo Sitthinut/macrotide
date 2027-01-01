@@ -76,7 +76,7 @@ const shape = z.object({
   /** Least cash to keep reserved, in baht. */
   reserve: z.object({ min: z.number().finite().positive().max(1e12) }).optional(),
   countAs: z.array(countAs).max(500).default([]),
-  /** Holdings the user said belong to no part, so they stop needing to be sorted. */
+  /** Holdings the user said are not in a group, so they stop needing to be sorted. */
   outside: z.array(fundRef).max(500).default([]),
 });
 export type TargetRules = z.infer<typeof shape>;
@@ -135,7 +135,7 @@ export function rulesProblems(r: TargetRules): string[] {
       for (const f of g.funds) once(funds, refKey(f), f.code, where);
     }
   }
-  for (const f of r.outside) once(funds, refKey(f), f.code, "the holdings in no part");
+  for (const f of r.outside) once(funds, refKey(f), f.code, "the holdings not in a group");
   const counted = new Set<string>();
   for (const c of r.countAs) {
     const key = `${c.portfolioId ?? ""}\n${c.fund ? refKey(c.fund) : ""}`;
@@ -297,7 +297,7 @@ export const identityOf = (f: FundRef): HeldIdentity => ({
 // ── Sorting a holding ───────────────────────────────────────────────────
 
 /**
- * The rules with one holding put in a group, or in no part when `groupId` is null. It leaves
+ * The rules with one holding put in a group, or taken out of every one when `groupId` is null. It leaves
  * wherever it was named before. Throws {@link RulesError} for a group the target doesn't have.
  */
 export function placeHolding(

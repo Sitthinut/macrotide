@@ -136,7 +136,7 @@ function share(typed: string, what: string): number | undefined {
 
 /**
  * The rules a draft stands for, or the first thing wrong with it in words. What the form
- * doesn't show (how holdings count, and those in no part) is kept from `previous`.
+ * doesn't show (how holdings count, and those not in a group) is kept from `previous`.
  */
 export function rulesOfDraft(
   d: RulesDraft,

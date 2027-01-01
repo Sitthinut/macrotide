@@ -112,7 +112,7 @@ export function describeRules(
     });
     lines.push(`Counted: ${items.join(", ")}`);
   }
-  if (r.outside.length > 0) lines.push(`In no part: ${r.outside.map(fund).join(", ")}`);
+  if (r.outside.length > 0) lines.push(`Not in a group: ${r.outside.map(fund).join(", ")}`);
   return lines;
 }
 
@@ -152,15 +152,28 @@ export function breachText(
   return `${r.name} ${r.kind === "mix" ? "are" : "is"} ${nowText(r)}, ${over ? "over" : "under"} the ${pct((over ? r.max : r.min) ?? 0)} limit.`;
 }
 
-/** Why a rule can't be worked out yet; null when it can. */
-export function unknownText(r: RuleResult): string | null {
-  if (r.state !== "unknown") return null;
+/** Why a rule is a range or can't be worked out yet, and what would settle it; null when exact. */
+export function openText(r: RuleResult): string | null {
   if (r.why.includes("empty")) return "Nothing held to measure yet.";
+  if (!r.waits) return null;
+  const { group, stocks, price, fx } = r.waits;
+  const has = (n: number, what: string) =>
+    n > 0 ? [`${count(n, "holding")} ${n === 1 ? "has" : "have"} ${what}`] : [];
   const needs = [
-    ...(r.why.includes("sort") ? ["holdings to sort"] : []),
-    ...(r.why.includes("price") ? ["a missing price"] : []),
+    ...(group > 0 ? [`${count(group, "holding")} ${group === 1 ? "is" : "are"} sorted`] : []),
+    ...has(stocks, "a stocks %"),
+    ...has(price, "a price"),
+    ...has(fx, "an exchange rate"),
   ];
-  return `Can't tell yet: ${needs.join(" and ") || "not enough is known"}.`;
+  if (needs.length === 0) return null;
+  const list = needs.length > 1 ? `${needs.slice(0, -1).join(", ")} and ${needs.at(-1)}` : needs[0];
+  const shown = r.kind === "split" ? r.groups.map(nowText) : [nowText(r)];
+  const figure = shown.every((t) => t === "Not known yet")
+    ? "Not known"
+    : r.kind === "reserve"
+      ? "Not exact"
+      : "A range";
+  return `${figure} until ${list}.`;
 }
 
 /** What a holding needs before the rules can count it. */

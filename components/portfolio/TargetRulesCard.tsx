@@ -14,10 +14,10 @@ import type { GroupResult, RuleResult, RulesResult, ToSort } from "@/lib/portfol
 import {
   limitsText,
   nowText,
+  openText,
   ruleName,
   rulesHeadline,
   toSortText,
-  unknownText,
 } from "@/lib/portfolio/rules-text";
 import { type Counted, countedLines } from "@/lib/portfolio/rules-view";
 import type { Holding, ModelPortfolio } from "@/lib/static/types";
@@ -58,6 +58,7 @@ function Row({
   name,
   r,
   line,
+  open,
   detail,
   off,
   scale = 100,
@@ -65,6 +66,8 @@ function Row({
   name: string;
   r: RuleResult | GroupResult;
   line: string;
+  /** Why the figure is a range. */
+  open?: string | null;
   detail?: string | null;
   off: boolean;
   scale?: number;
@@ -83,6 +86,7 @@ function Row({
       </div>
       <div className="rule-row__line">{line}</div>
       <Bar r={r} scale={scale} />
+      {open && <div className="rule-row__line">{open}</div>}
       {detail && <div className="rule-row__line">{detail}</div>}
     </div>
   );
@@ -111,11 +115,14 @@ function RuleRows({
   result: RulesResult;
   label: (code: string) => string;
 }) {
-  const unknown = unknownText(r);
+  const open = openText(r);
   if (r.kind === "split") {
     return (
       <>
-        <div className="rule-head">{ruleName(r)}</div>
+        <div className="rule-head">
+          {ruleName(r)}
+          {open && <div className="rule-row__line">{open}</div>}
+        </div>
         {r.groups.map((g) => (
           <Row
             key={g.id}
@@ -140,7 +147,8 @@ function RuleRows({
       name={ruleName(r)}
       r={r}
       line={limitsText(r)}
-      detail={unknown ?? named}
+      open={open}
+      detail={named}
       off={r.state === "outside"}
       scale={scaleOf(r)}
     />
@@ -242,7 +250,7 @@ export function TargetRulesCard({
                       disabled={saving !== null}
                       onClick={() => place(t, null)}
                     >
-                      No part
+                      Not in a group
                     </button>
                   )}
                   {t.needsStocks && (

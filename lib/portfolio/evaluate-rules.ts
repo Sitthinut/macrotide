@@ -67,12 +67,22 @@ interface HeldShare {
   pct: number;
 }
 
+/** How many funds or accounts keep a rule from being exact, by what each one lacks. */
+export interface WaitsFor {
+  group: number;
+  stocks: number;
+  price: number;
+  fx: number;
+}
+
 interface RuleBase extends Span {
   id: string;
   /** What the rule is about: "Stocks", or the part's name. */
   name: string;
   state: RuleState;
   why: UnknownWhy[];
+  /** What makes it a range; null when it is exact, or there is nothing to measure. */
+  waits: WaitsFor | null;
   /** In %, or baht for the reserve. Null while it isn't certain. */
   now: number | null;
   min: number | null;
@@ -184,7 +194,7 @@ const certain = (s: Span) => (s.high - s.low <= EPS ? s.low : null);
 const fundKey = (h: RuleHolding) =>
   [h.quoteSource, h.quoteSource === "cash" ? h.bucketId : "", tickerKey(positionRef(h))].join("\n");
 
-/** Stands for "in no part" among the groups an unsorted holding may be in. */
+/** Stands for "not in a group" among the groups an unsorted holding may be in. */
 const NO_GROUP = "";
 
 /** One holding's money, split into what the rules may measure. */
@@ -196,7 +206,7 @@ interface Money {
   counted: boolean;
   /** Share in stocks, 0 to 1; null when the user has to say. */
   stocks: number | null;
-  /** Groups it may be in, {@link NO_GROUP} included: one when sorted, none when in no part. */
+  /** Groups it may be in, {@link NO_GROUP} included: one when sorted, none when it is not in a group. */
   groups: string[];
   by: "fund" | "index" | null;
   needsGroup: boolean;
@@ -274,17 +284,32 @@ export function evaluateRules(target: TargetRules, holdings: readonly RuleHoldin
     if (relevant.some((m) => m.value == null)) why.push("price");
     return why;
   };
+  /** Distinct holdings that keep a figure from being exact, by what each one lacks. */
+  const waitsFor = (
+    relevant: readonly Money[],
+    lack: "group" | "stocks",
+    has: (m: Money) => boolean,
+  ) => {
+    const keys = (ms: readonly Money[]) => new Set(ms.map((m) => fundKey(m.h))).size;
+    const out: WaitsFor = { group: 0, stocks: 0, price: 0, fx: 0 };
+    out[lack] = keys(relevant.filter((m) => !has(m)));
+    out.price = keys(relevant.filter((m) => m.h.valueMissing === "price"));
+    out.fx = keys(relevant.filter((m) => m.h.valueMissing === "fx"));
+    return out;
+  };
   const rule = (
     span: Span | null,
     min: number | undefined,
     max: number | undefined,
     relevant: readonly Money[],
     sorted: (m: Money) => boolean,
+    lack: "group" | "stocks" = "group",
   ) => {
     const state = span ? stateOf(span, min ?? null, max ?? null) : "unknown";
     return {
       state,
       why: state === "unknown" ? unclear(span, relevant, sorted) : [],
+      waits: span && certain(span) == null ? waitsFor(relevant, lack, sorted) : null,
       now: span ? certain(span) : null,
       low: span?.low ?? 0,
       high: span?.high ?? 0,
@@ -305,7 +330,7 @@ export function evaluateRules(target: TargetRules, holdings: readonly RuleHoldin
       target: stocks,
       value: money.reduce((s, m) => s + (m.value ?? 0) * (m.stocks ?? 0), 0),
       base,
-      ...rule(span, min, max, money, (m) => m.stocks != null),
+      ...rule(span, min, max, money, (m) => m.stocks != null, "stocks"),
     });
   }
 
@@ -367,6 +392,8 @@ export function evaluateRules(target: TargetRules, holdings: readonly RuleHoldin
         state,
         why:
           state === "unknown" ? unclear(empty ? null : { low: 0, high: 0 }, mayBeIn, sorted) : [],
+        waits:
+          !empty && groups.some((g) => g.now == null) ? waitsFor(mayBeIn, "group", sorted) : null,
         now: null,
         low: 0,
         high: 0,
@@ -457,6 +484,10 @@ export function evaluateRules(target: TargetRules, holdings: readonly RuleHoldin
       // Cash marked reserved is reserved wherever it sits, a no-target portfolio included.
       else value += holdingParts({ ...h, noTargetBy: null }).reserved;
     }
+    const unvalued = (why: "price" | "fx") =>
+      new Set(
+        holdings.filter((h) => h.valueMissing === why && (h.reservedShare ?? 0) > 0).map(fundKey),
+      ).size;
     const { min } = target.reserve;
     // Float noise only, and never as much as a satang however large the reserve.
     const met = value >= min - Math.min(min * EPS, 0.005);
@@ -467,6 +498,7 @@ export function evaluateRules(target: TargetRules, holdings: readonly RuleHoldin
       name: "Reserved cash",
       state,
       why: state === "unknown" ? ["price"] : [],
+      waits: missing ? { group: 0, stocks: 0, price: unvalued("price"), fx: unvalued("fx") } : null,
       now: missing ? null : value,
       low: value,
       high: missing ? Number.POSITIVE_INFINITY : value,

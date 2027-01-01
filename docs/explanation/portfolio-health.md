@@ -156,7 +156,7 @@ converted, and the two are never mixed.
 
 The **base money** is what counts toward the target, plus any no-target money the user gave
 a stocks share ("counts as 60% stocks"). Reserved cash is never in it. Such a portfolio
-moves the overall mix but is in no part, and nothing suggests changing it.
+moves the overall mix but is not in a group, and nothing suggests changing it.
 
 - **A holding is in one group, or waits to be sorted.** A fund the user named comes first,
   then a fund that tracks an index the group takes, from the fund's own published index
@@ -164,9 +164,11 @@ moves the overall mix but is in no part, and nothing suggests changing it.
   to sort, sometimes with the group that seems to fit. Bonds and cash wait only once some
   part holds their kind. A fund whose asset class doesn't say how much of it is stocks
   (mixed, gold) asks for a share only when there is an overall mix.
-- **Unknown is a span, not a guess.** An unsorted holding could be in any group, and one
+- **Unknown is a range, not a guess.** An unsorted holding could be in any group, and one
   with no price could be worth anything, so each share is worked out as the lowest and
-  highest it could be. A rule is inside or outside only when the whole span is. A holding
+  highest it could be, and the rule says what would settle it: "A range until 2 holdings are
+  sorted", or a missing price, exchange rate or stocks share. A rule is inside or outside only
+  when the whole range is. A holding
   too small to change an answer doesn't hold it up.
 - **"On plan" needs every rule** worked out and inside its limits. Otherwise the headline
   counts the rules to look at and the holdings to sort.
