@@ -427,7 +427,7 @@ describe("limits", () => {
       held("BOND", 45_000, { class: "bond" }),
       cash("Savings", 10_000, { reservedValue: 10_000 }),
     ]);
-    expect(rulesHeadline(r)).toBe("1 rule to look at");
+    expect(rulesHeadline(r)).toBe("World is under its limit");
     const split = rule(r.rules, "core:split");
     expect(breachText(split)).toBe("World is 50% of Index core, under its 70% limit.");
     expect(limitsText(split)).toBe("World 75%, US 25%, give or take 5%");
@@ -531,4 +531,25 @@ it("sorts a stock and a Thai fund with one code apart", () => {
     ["y", 300],
     ["x", 100],
   ]);
+});
+
+it("names the one rule past its limits, and counts them when there are more", () => {
+  const limits = rules({
+    mix: { stocks: 80, min: 70, max: 90 },
+    outside: [{ code: "W" }, { code: "B" }],
+    parts: [
+      { name: "Themes", max: 12, maxHolding: 10, groups: [{ name: "T", funds: [{ code: "T" }] }] },
+    ],
+  });
+  const at = (theme: number, other: number) =>
+    rulesHeadline(
+      evaluateRules(limits, [
+        held("T", theme),
+        held("W", other),
+        held("B", 100 - theme - other, { class: "bond" }),
+      ]),
+    );
+  expect(at(11, 69)).toBe("Largest in Themes is over its limit");
+  expect(at(5, 45)).toBe("Stocks are under their limit");
+  expect(at(13, 67)).toBe("2 rules to look at");
 });

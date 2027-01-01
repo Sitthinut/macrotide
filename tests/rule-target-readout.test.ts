@@ -109,7 +109,10 @@ describe("a target made of rules", () => {
   it("says which rule is past its limits, and by what", async () => {
     inDb(() => hold("Core", "EXAMPLE-BOND-2", 600, "bond"));
     const { out, text } = await read();
-    expect(out.headline).toMatchObject({ tone: "watch", title: "Plan: 1 rule to look at" });
+    expect(out.headline).toMatchObject({
+      tone: "watch",
+      title: "Plan: Stocks are under their limit",
+    });
     expect(text).toContain("OUTSIDE (Stocks are 50%, under the 70% limit)");
   });
 
@@ -147,8 +150,11 @@ describe("a target made of rules", () => {
     });
     const { out, text } = await read();
     const row = (name: string) => out.byBucket?.find((b) => b.name === name);
-    expect(row("Side")).toMatchObject({ targetKind: "rules", rules: "1 rule to look at" });
-    expect(text).toContain("Half target: 1 rule to look at");
+    expect(row("Side")).toMatchObject({
+      targetKind: "rules",
+      rules: "Stocks are under their limit",
+    });
+    expect(text).toContain("Half target: Stocks are under their limit");
     expect(row("Core")).not.toHaveProperty("targetKind");
     expect(row("Kept")).not.toHaveProperty("rules");
     expect((await read({ portfolio: "Side" })).out.rulesCheck?.rules).toHaveLength(1);

@@ -171,7 +171,7 @@ moves the overall mix but is not in a group, and nothing suggests changing it.
   when the whole range is. A holding
   too small to change an answer doesn't hold it up.
 - **"On plan" needs every rule** worked out and inside its limits. Otherwise the headline
-  counts the rules to look at and the holdings to sort.
+  names the one rule past its limits, or counts them, and counts the holdings to sort.
 - **Limits are inclusive and tested before rounding.** A share just past one is shown with
   enough decimals to differ from it.
 - **No score and no gap.** A rule is kept or it isn't, so there is no drift figure, and the

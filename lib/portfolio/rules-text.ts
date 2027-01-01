@@ -201,13 +201,27 @@ export function rulesDetail(r: RulesResult, label?: (code: string) => string): s
   return `Nothing is held yet that ${names} could measure.`;
 }
 
+/** A rule past its limits, by name: "Largest in Themes is over its limit". */
+function pastText(r: RuleResult): string {
+  const side = (s: { low: number; max: number | null }) =>
+    s.max != null && s.low > s.max ? "over" : "under";
+  if (r.kind === "split") {
+    const g = r.groups.find((x) => x.low > x.max + 1e-9 || x.high < x.min - 1e-9);
+    if (g) return `${g.name} is ${side(g)} its limit`;
+  }
+  if (r.kind === "holding") return `${ruleName(r)} is over its limit`;
+  if (r.kind === "mix") return `${ruleName(r)} are ${side(r)} their limit`;
+  return `${ruleName(r)} is ${side(r)} its limit`;
+}
+
 /** The one line that sums a target up. */
 export function rulesHeadline(r: RulesResult): string {
   if (r.state === "inside") return "On plan";
-  const off = r.rules.filter((x) => x.state === "outside").length;
+  const off = r.rules.filter((x) => x.state === "outside");
   const open = r.rules.filter((x) => x.state === "unknown");
   const parts = [
-    ...(off > 0 ? [`${count(off, "rule")} to look at`] : []),
+    ...(off.length === 1 ? [pastText(off[0])] : []),
+    ...(off.length > 1 ? [`${count(off.length, "rule")} to look at`] : []),
     ...(open.some((x) => x.why.includes("sort"))
       ? [`${count(r.toSort.length, "holding")} to sort`]
       : []),

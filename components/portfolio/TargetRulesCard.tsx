@@ -47,9 +47,12 @@ function Bar({ r, scale }: { r: RuleResult | GroupResult; scale: number }) {
   );
 }
 
-/** What a full bar stands for: everything, or enough to see a small limit or a reserve. */
+/**
+ * What a full bar stands for: everything, or enough to see a small limit or a reserve. Rules
+ * with only a most put it halfway, so under and over read the same in each of them.
+ */
 function scaleOf(r: RuleResult): number {
-  if (r.kind === "holding") return Math.min(100, Math.max((r.max ?? 0) * 2, (r.now ?? 0) * 1.15));
+  if (r.min == null && r.max) return r.max * 2;
   if (r.kind === "reserve") return Math.max((r.min ?? 0) * 1.5, r.low * 1.1);
   return 100;
 }
@@ -200,10 +203,15 @@ export function TargetRulesCard({
     }
   };
 
+  // With several past their limits the headline only counts them, so they come first.
+  const off = result.rules.filter((r) => r.state === "outside");
+  const ordered =
+    off.length > 1 ? [...off, ...result.rules.filter((r) => !off.includes(r))] : result.rules;
+
   return (
     <div className="card">
       <div className="rule-title">{rulesHeadline(result)}</div>
-      {result.rules.map((r) => (
+      {ordered.map((r) => (
         <RuleRows key={r.id} r={r} result={result} label={label} />
       ))}
 
