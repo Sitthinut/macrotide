@@ -9,7 +9,8 @@ measurably harms passive index investors. It does that with:
   screen.
 - **Four named checks** — drift, fees, diversification, cash — each shown as a
   value + a status (good / watch / act) + a one-line reason. Independent,
-  individually actionable, scannable.
+  individually actionable, scannable. A target made of rules has its own card under them,
+  so the screen leaves drift out of the list.
 - **Analytics as drill-down** — allocation, drift table, region look-through,
   single-name overlap — one tap below the checks, never the lead.
 

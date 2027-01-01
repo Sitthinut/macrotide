@@ -95,15 +95,16 @@ function Members({
   }, [open]);
 
   const chips = members.map((m) => (
-    <button
-      key={m.key}
-      type="button"
-      className="chip"
-      aria-label={`Remove ${m.label}`}
-      onClick={() => onChange({ ...group, ...m.without })}
-    >
-      {m.label} <Icon name="close" size={10} />
-    </button>
+    <span key={m.key} className="chip chip--removable" data-static>
+      {m.label}
+      <button
+        type="button"
+        aria-label={`Remove ${m.label}`}
+        onClick={() => onChange({ ...group, ...m.without })}
+      >
+        <Icon name="close" size={12} />
+      </button>
+    </span>
   ));
   if (!open)
     return (

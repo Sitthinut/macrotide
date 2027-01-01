@@ -1390,7 +1390,10 @@ function PortfolioScreenInner({
 
   // The four named checks that replace the 0-100 grade (drift, fees,
   // diversification, cash) — each a value + status pill + reason.
-  const checks = buildNamedChecks(health, targetModel?.name ?? null, labels.label);
+  // A target made of rules has its own card just below, so it isn't a check here as well.
+  const checks = buildNamedChecks(health, targetModel?.name ?? null, labels.label).filter(
+    (c) => c.key !== "drift" || !health.rules,
+  );
 
   return (
     <div className="screen">
@@ -1822,7 +1825,7 @@ function PortfolioScreenInner({
             <h3>Health</h3>
             {portfolioNoTarget ? (
               <span style={{ fontSize: 12, color: "var(--muted)" }}>No target</span>
-            ) : (
+            ) : health.rules ? null : (
               <button
                 type="button"
                 className="link"

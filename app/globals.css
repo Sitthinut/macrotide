@@ -2749,6 +2749,28 @@ button.rule-line {
   max-width: 100%;
   white-space: normal;
 }
+/* Only the × takes it out, so its tap area fills the chip's end. */
+.chip--removable {
+  display: inline-flex;
+  align-items: center;
+  padding-right: 0;
+}
+.chip--removable button {
+  display: inline-flex;
+  align-items: center;
+  align-self: stretch;
+  flex-shrink: 0;
+  margin: -7px 0;
+  padding: 0 12px 0 8px;
+  border: 0;
+  border-radius: 0 var(--r-full) var(--r-full) 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.chip--removable button:hover {
+  color: var(--ink);
+}
 .chip--add {
   border-style: dashed;
   background: transparent;
