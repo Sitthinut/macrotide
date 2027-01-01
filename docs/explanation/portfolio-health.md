@@ -166,10 +166,10 @@ moves the overall mix but is not in a group, and nothing suggests changing it.
   (mixed, gold) asks for a share only when there is an overall mix.
 - **Unknown is a range, not a guess.** An unsorted holding could be in any group, and one
   with no price could be worth anything, so each share is worked out as the lowest and
-  highest it could be, and the rule says what would settle it: "A range until 2 holdings are
-  sorted", or a missing price, exchange rate or stocks share. A rule is inside or outside only
-  when the whole range is. A holding
-  too small to change an answer doesn't hold it up.
+  highest it could be. The card says once, beside the holdings to sort, that some figures are
+  ranges until then, and a rule names only a missing price or exchange rate; a connected app
+  gets the full reason with each rule. A rule is inside or outside only when the whole range
+  is. A holding too small to change an answer doesn't hold it up.
 - **"On plan" needs every rule** worked out and inside its limits. Otherwise the headline
   names the one rule past its limits, or counts them, and counts the holdings to sort.
 - **Limits are inclusive and tested before rounding.** A share just past one is shown with
@@ -181,9 +181,10 @@ On the Portfolio screen such a target has its own Target section in place of the
 each rule under the part it belongs to ("Overall" for the mix, the reserve and a part's only
 rule), with where it is now, its limits and a thin bar (the
 allowed range, and a mark for now, left out while now is still a range), then, under
-"Counted as stocks", the share given for no-target portfolios and mixed funds. Holdings to sort come first while a rule waits on them; each
-opens a form that asks for its group and, for a mixed fund, its stocks share, and changes
-nothing until it is saved. A row opens to its exact target and the holdings in it. Only a rule
+"Counted as stocks", the share given for no-target portfolios and mixed funds. Holdings to
+sort share one row, which comes first while a rule waits on them. It opens one form that asks
+for each one's group and, for a mixed fund, its stocks share. Nothing changes until it is
+saved, all together or not at all, and what is left blank stays to sort. A row opens to its exact target and the holdings in it. Only a rule
 past its limits carries a dot, and it starts open.
 
 What the user decides (which fund is in which group, how a fund counts) is stored inside
