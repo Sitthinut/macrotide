@@ -37,9 +37,7 @@ export default function PrivacyPage() {
         </li>
         <li>
           <strong>Your content:</strong> the portfolios, transactions, plans, templates and journal
-          entries that you, or an app you connect, create. This is scoped to your account. Macrotide
-          once had its own AI chat: conversations and memories saved with it are still stored, but
-          the app no longer reads or adds to them.
+          entries that you, or an app you connect, create. This is scoped to your account.
         </li>
         <li>
           <strong>Usage:</strong> limited counters such as how much AI you used in a day to read
