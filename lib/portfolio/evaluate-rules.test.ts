@@ -388,6 +388,30 @@ describe("limits", () => {
     }
   });
 
+  it("don't hold cash waiting in a part to the limit for one holding", () => {
+    const waiting = (bet: number) =>
+      evaluateRules(
+        rules({
+          parts: [
+            {
+              name: "Bets",
+              max: 10,
+              maxHolding: 4,
+              groups: [{ name: "B", funds: [{ code: "USD", bucketId: "main" }, { code: "BET" }] }],
+            },
+          ],
+          outside: [{ code: "REST" }],
+        }),
+        [cash("USD", 8_000), held("BET", bet), held("REST", 92_000 - bet)],
+      );
+    const calm = waiting(1_000);
+    expect(calm.state).toBe("inside");
+    // Still part of the whole part's share.
+    expect(calm.rules[0].now).toBeCloseTo(9);
+    expect(calm.rules[1]).toMatchObject({ largest: { code: "BET" }, state: "inside" });
+    expect(waiting(5_000).rules[1]).toMatchObject({ over: [{ code: "BET" }], state: "outside" });
+  });
+
   it("never prints a share as equal to the limit it is past", () => {
     expect(shareText(4.01, [4])).toBe("4.01%");
     expect(shareText(3.9996, [4])).toBe("3.9996%");

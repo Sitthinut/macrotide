@@ -62,7 +62,9 @@ const parts = z
       name: z.string().trim().min(1).max(80),
       min: pct.optional().describe("Least it may be, as % of the whole."),
       max: pct.optional().describe("Most it may be, as % of the whole."),
-      maxHolding: pct.optional().describe("Most any one holding in it may be, as % of the whole."),
+      maxHolding: pct
+        .optional()
+        .describe("Most any one holding in it may be, as % of the whole. Cash isn't checked."),
       band: pct
         .optional()
         .describe(

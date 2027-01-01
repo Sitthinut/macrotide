@@ -423,7 +423,9 @@ export function evaluateRules(target: TargetRules, holdings: readonly RuleHoldin
     if (p.maxHolding != null) {
       const max = p.maxHolding;
       const byFund = new Map<string, Money[]>();
-      for (const m of mayBeIn) {
+      // Cash waiting in the part is not a bet on one name, however much of it there is.
+      const names = mayBeIn.filter((m) => m.h.class !== "cash");
+      for (const m of names) {
         const list = byFund.get(fundKey(m.h));
         if (list) list.push(m);
         else byFund.set(fundKey(m.h), [m]);
@@ -470,7 +472,7 @@ export function evaluateRules(target: TargetRules, holdings: readonly RuleHoldin
         base,
         largest: known[0]?.share ?? null,
         over: known.filter((x) => (x.span?.low ?? 0) > max + EPS).map((x) => x.share),
-        ...rule(span, undefined, max, money, (m) => !mayBeIn.includes(m) || isIn(m)),
+        ...rule(span, undefined, max, money, (m) => !names.includes(m) || isIn(m)),
       });
     }
     return out;

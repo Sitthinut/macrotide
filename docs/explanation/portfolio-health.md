@@ -151,7 +151,7 @@ converted, and the two are never mixed.
 | **Overall mix** — a stocks share with a least, a most or both. Bonds and cash to invest are the rest | the base money |
 | **Split inside a part** — each group's share, with one allowed distance either way | the money in that part's groups |
 | **A part's least and most** | the base money |
-| **Most for one holding** in a part, one fund added up over every portfolio | the base money |
+| **Most for one holding** in a part, one fund added up over every portfolio. Cash in the part isn't one | the base money |
 | **Reserve** — a least amount of cash marked Reserved, in baht | that cash, wherever it is |
 
 The **base money** is what counts toward the target, plus any no-target money the user gave
