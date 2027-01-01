@@ -57,6 +57,7 @@ import {
   assessConcentration,
   computeHealth,
   type HealthSignals,
+  oncePerFund,
   summarizeHealth,
 } from "../portfolio/health";
 import { computeLookThrough } from "../portfolio/look-through";
@@ -385,7 +386,7 @@ async function buildReadout(
 
   const customHoldings =
     totalValue > 0
-      ? allHoldings
+      ? oncePerFund(allHoldings)
           .filter((h) => h.quoteSource === "manual")
           .map((h) => ({
             ticker: h.ticker,
@@ -478,7 +479,7 @@ async function buildReadout(
     position,
     headline: { tone: headline.tone, title: headline.title, body: headline.body },
     message: allHoldings.length
-      ? `Read ${allHoldings.length} holding(s) ${scopeLabel}; total ฿${round(totalValue).toLocaleString()}.${tickerNote}`
+      ? `Read ${oncePerFund(allHoldings).length} holding(s) ${scopeLabel}; total ฿${round(totalValue).toLocaleString()}.${tickerNote}`
       : "The user has no holdings yet — suggest adding some before analysis.",
   };
 }

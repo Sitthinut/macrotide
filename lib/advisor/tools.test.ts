@@ -313,6 +313,36 @@ describe("read tools — read_portfolio per-portfolio", () => {
     });
   });
 
+  it("counts a holding split over two portfolios once in the concentration", async () => {
+    const out = (await withFresh(async () => {
+      await seedTwoBuckets();
+      for (const bucketId of ["core", "tax"])
+        createHoldingViaLedger({
+          bucketId,
+          ticker: "My Gold",
+          englishName: "My Gold",
+          quoteSource: "manual",
+          units: 100,
+          avgCost: 4,
+          assetClass: "alternative",
+        });
+      const tools = createAdvisorTools({ userId: null });
+      return run(tools.read_portfolio, {});
+    })) as Agg & {
+      concentration: {
+        top: { ticker: string; pct: number } | null;
+        holdingCount: number;
+        status: string;
+      };
+      customHoldings: { ticker: string; pct: number }[];
+    };
+    const pct = Math.round((800 / out.totalValue) * 1000) / 10;
+    expect(pct).toBeGreaterThan(35);
+    expect(out.concentration.top).toMatchObject({ ticker: "My Gold", pct });
+    expect(out.concentration).toMatchObject({ holdingCount: 3, status: "action" });
+    expect(out.customHoldings).toMatchObject([{ ticker: "My Gold", pct }]);
+  });
+
   it("scopes to one portfolio by name — its own holdings, no byBucket", async () => {
     const out = (await withFresh(async () => {
       await seedTwoBuckets();

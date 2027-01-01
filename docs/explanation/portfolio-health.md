@@ -160,7 +160,9 @@ investor:
   large-cap underneath — the exact concentration that matters, invisible to HHI.
 
 The replacement measures concentration where it actually lives: in the
-*underlying* exposure, with the fund-level facts as a certain floor.
+*underlying* exposure, with the fund-level facts as a certain floor. A fund held in
+several portfolios counts once in those facts: 20% of the book in one portfolio and 20%
+in another is one 40% position. Cash accounts stay separate.
 
 ### The two parts
 

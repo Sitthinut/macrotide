@@ -246,6 +246,51 @@ describe("concentration", () => {
     const book = [holding({ ticker: "WORLD-EQ", class: "equity", value: 1000 })];
     expect(concentration(book, 1000).singleBet).toBeNull();
   });
+  it("counts a fund held in two portfolios once", () => {
+    const at = (bucketId: string, h: Parameters<typeof holding>[0]): Holding => ({
+      ...holding(h),
+      ...h,
+      bucketId,
+    });
+    const gold = { class: "alternative", quoteSource: "thai_mutual_fund" } as const;
+    const book = [
+      at("a", { ticker: "GOLD-FUND", value: 200, ...gold }),
+      at("a", { ticker: "WORLD-EQ", value: 300 }),
+      at("b", { ticker: "gold-fund", value: 200, ...gold }),
+      at("b", { ticker: "BOND", value: 180, class: "bond" }),
+      at("a", { ticker: "Savings", value: 60, class: "cash", quoteSource: "cash" }),
+      at("b", { ticker: "Savings", value: 60, class: "cash", quoteSource: "cash" }),
+    ];
+    const c = concentration(book, 1000);
+    expect(c.top).toMatchObject({ ticker: "GOLD-FUND", pct: 40 });
+    expect(c.singleBet).toMatchObject({ ticker: "GOLD-FUND", pct: 40 });
+    expect(assessConcentration(c).status).toBe("action");
+    expect(c.top3Pct).toBeCloseTo(88); // 40 + 30 + 18
+    expect(c.holdingCount).toBe(5); // each "Savings" is its own account
+    expect(c.hhi).toBeCloseTo(0.16 + 0.09 + 0.0324 + 0.0036 * 2);
+
+    // The headline asks about trimming, so it joins only what counts toward the target.
+    expect(computeHealth(book, 1000, null).topCounted?.pct).toBe(40);
+    const marked = book.map((h, i) => (i === 2 ? { ...h, noTargetBy: "holding" as const } : h));
+    expect(computeHealth(marked, 1000, null).topCounted).toMatchObject({
+      ticker: "WORLD-EQ",
+      pct: 30,
+    });
+  });
+  it("keeps two funds under one code, and two sources under one name, apart", () => {
+    const at = (bucketId: string, positionKey: string, quoteSource: string): Holding => ({
+      ...holding({ ticker: "SHARED", value: 100 }),
+      bucketId,
+      positionKey,
+      quoteSource,
+    });
+    const book = [
+      at("a", "SHARED", "thai_mutual_fund"),
+      at("b", "@P1/main", "thai_mutual_fund"),
+      at("c", "SHARED", "manual"),
+    ];
+    expect(concentration(book, 300).holdingCount).toBe(3);
+  });
   it("carries the injected look-through through computeHealth", () => {
     const lt: LookThrough = {
       maxName: { label: "Apple Inc.", pct: 8, fundCount: 2 },

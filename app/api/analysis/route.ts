@@ -15,7 +15,7 @@ import { getPlan } from "@/lib/db/queries/plan";
 import { listFundQuotes } from "@/lib/db/queries/quotes";
 import { fxRatesForHoldings } from "@/lib/market/fx";
 import { adaptAggregate, adaptModelPortfolios, adaptPortfolios } from "@/lib/portfolio/adapter";
-import { computeHealth } from "@/lib/portfolio/health";
+import { computeHealth, oncePerFund } from "@/lib/portfolio/health";
 import { computeLookThrough } from "@/lib/portfolio/look-through";
 import { scorePortfolio } from "@/lib/portfolio/score";
 
@@ -62,7 +62,7 @@ export async function GET() {
       health,
       targetName: targetModel?.name ?? null,
       totalValue: aggregate.totalValue,
-      holdingCount: aggregate.holdings.length,
+      holdingCount: oncePerFund(aggregate.holdings).length,
     });
   });
 }

@@ -10,7 +10,7 @@
 // Subjective 0–100 "quality" scores (diversification/risk-fit) are deliberately
 // NOT computed here — those need AI tool-calls.
 
-import { tickerKey } from "@/lib/market/sources";
+import { positionRef, tickerKey } from "@/lib/market/sources";
 import type { AssetClass, Holding, MixSlice } from "@/lib/static/types";
 import { DUST, holdingParts, type TargetScope, targetScope } from "./target-scope";
 
@@ -74,6 +74,7 @@ export interface LookThrough {
   regionDivergencePp: number | null;
 }
 
+/** Every figure counts a fund held in several portfolios once (see {@link oncePerFund}). */
 export interface ConcentrationSignal {
   top: { ticker: string; label: string; pct: number } | null;
   top3Pct: number;
@@ -296,12 +297,45 @@ export function terCoveragePct(holdings: Holding[]): number {
   return known + unknown > 0 ? (known / (known + unknown)) * 100 : 100;
 }
 
+/**
+ * The holdings with a fund held in several portfolios joined into one, under its largest
+ * part's name: how much rides on one fund doesn't depend on how it is split up. A cash
+ * account stays its own (two portfolios can each have a "Savings"), and so do two funds
+ * under one code. Within one portfolio each position is already one holding.
+ */
+export function oncePerFund(holdings: Holding[]): Holding[] {
+  if (new Set(holdings.map((h) => h.bucketId)).size < 2) return holdings;
+  const groups = new Map<string, Holding[]>();
+  for (const h of holdings) {
+    const account = h.quoteSource === "cash" ? h.bucketId : "";
+    const key = [h.quoteSource, account, tickerKey(positionRef(h))].join("\n");
+    const group = groups.get(key);
+    if (group) group.push(h);
+    else groups.set(key, [h]);
+  }
+  return [...groups.values()].map((parts) => {
+    if (parts.length === 1) return parts[0];
+    const largest = parts.reduce((a, b) => (b.value > a.value ? b : a));
+    return {
+      ...largest,
+      value: parts.reduce((s, h) => s + h.value, 0),
+      // A custom asset's class is set per portfolio, so one part may not have it.
+      class:
+        largest.class === "unknown"
+          ? (parts.find((h) => h.class !== "unknown")?.class ?? "unknown")
+          : largest.class,
+    };
+  });
+}
+
 export function concentration(
   holdings: Holding[],
   totalValue: number,
   lookThrough: LookThrough | null = null,
 ): ConcentrationSignal {
-  const sorted = [...holdings].filter((h) => h.value > 0).sort((a, b) => b.value - a.value);
+  const sorted = oncePerFund(holdings)
+    .filter((h) => h.value > 0)
+    .sort((a, b) => b.value - a.value);
   const top = sorted[0]
     ? {
         ticker: sorted[0].ticker,
@@ -475,17 +509,11 @@ export function cashWeight(holdings: Holding[], totalValue: number): number {
 
 /** The largest holding by counted value, as a % of the whole book. */
 function topCounted(holdings: Holding[], totalValue: number): HealthSignals["topCounted"] {
-  let top: { h: Holding; value: number } | null = null;
-  for (const h of holdings) {
-    const { counted } = holdingParts(h);
-    if (counted > 0 && counted > (top?.value ?? 0)) top = { h, value: counted };
-  }
+  const counted = holdings.map((h) => ({ ...h, value: holdingParts(h).counted }));
+  let top: Holding | null = null;
+  for (const h of oncePerFund(counted)) if (h.value > (top?.value ?? 0)) top = h;
   return top
-    ? {
-        ticker: top.h.ticker,
-        label: top.h.name || top.h.ticker,
-        pct: safePct(top.value, totalValue),
-      }
+    ? { ticker: top.ticker, label: top.name || top.ticker, pct: safePct(top.value, totalValue) }
     : null;
 }
 
