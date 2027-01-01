@@ -100,3 +100,16 @@ describe("the target editor's form", () => {
     expect(twice).toMatchObject({ typed: "", funds: [{ code: "EXAMPLE-A" }] });
   });
 });
+
+it("puts a fund in a group that was marked as in none", () => {
+  const d = draftOf(RULES);
+  const [world, themes] = d.parts;
+  const outside = (code: string) => {
+    const groups = [{ ...themes.groups[0], typed: code }];
+    const made = rulesOfDraft({ ...d, parts: [world, { ...themes, groups }] }, RULES);
+    if ("problem" in made) throw new Error(made.problem);
+    return made.rules.outside;
+  };
+  expect(outside("example-other")).toEqual([]);
+  expect(outside("EXAMPLE-NEW")).toEqual(RULES.outside);
+});

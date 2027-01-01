@@ -86,7 +86,7 @@ export function ModelPortfoliosScreen({
       const res = await writeFetch("/api/models", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(modelPortfolioToInsert(copy)),
+        body: JSON.stringify({ ...modelPortfolioToInsert(copy), copyOf: m.id }),
       });
       const body = await res.json().catch(() => null);
       if (!res.ok || typeof body?.id !== "string") {

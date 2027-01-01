@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { evaluateRules, type RuleHolding, type RuleResult } from "./evaluate-rules";
 import { breachText, limitsText, nowText, openText, rulesHeadline, shareText } from "./rules-text";
-import { completeRules, type TargetRules, type TargetRulesInput } from "./target-rules";
+import {
+  completeRules,
+  placeHolding,
+  type TargetRules,
+  type TargetRulesInput,
+} from "./target-rules";
 
 let n = 0;
 const rules = (r: TargetRulesInput): TargetRules => completeRules(r, () => `id${++n}`);
@@ -509,4 +514,21 @@ it("gives a span that holds whatever the unknowns turn out to be", () => {
     }
   }
   expect(certainSeen).toBeGreaterThan(1000);
+});
+
+it("sorts a stock and a Thai fund with one code apart", () => {
+  const stock = held("TWIN", 100);
+  const fund = held("TWIN", 300, { quoteSource: "thai_mutual_fund" });
+  const groups = [
+    { id: "x", name: "X", pct: 50 },
+    { id: "y", name: "Y", pct: 50 },
+  ];
+  const first = placeHolding(rules({ parts: [{ name: "P", band: 5, groups }] }), stock, "x");
+  expect(evaluateRules(first, [stock, fund]).toSort).toMatchObject([{ value: 300 }]);
+  const both = evaluateRules(placeHolding(first, fund, "y"), [stock, fund]);
+  expect(both.toSort).toEqual([]);
+  expect(both.assigned.map((a) => [a.groupId, a.value])).toEqual([
+    ["y", 300],
+    ["x", 100],
+  ]);
 });

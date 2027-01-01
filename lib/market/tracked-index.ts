@@ -132,6 +132,11 @@ const INDEXES: readonly IndexDef[] = [
     re: /FTSE All[\s-]?World/gi,
     covers: "large and mid-sized companies in developed and emerging markets",
   },
+  {
+    name: "MSCI China A",
+    re: /MSCI China A\b/gi,
+    covers: "large and mid-sized Chinese companies listed in Shanghai and Shenzhen",
+  },
   { name: "MSCI China", re: /MSCI China/gi, covers: "large and mid-sized Chinese companies" },
   { name: "MSCI Japan", re: /MSCI Japan/gi, covers: "large and mid-sized Japanese companies" },
   {
@@ -189,7 +194,7 @@ const NOISE = new Set(
     "ishares spdr state street vanguard invesco amundi xtrackers hsbc csop chinaamc next franklin " +
     "lyxor dcvfm dcvfmvn wise sp core edge portfolio series etf etfs ucits fund funds trust index " +
     "tracker exchange traded acc dist accumulating distributing usd eur jpy hkd thb de ii class " +
-    "total return returns tr tri ntr net gross daily notional value price hedged unhedged the of tax in"
+    "total return returns tr tri ntr net gross daily notional price hedged unhedged the of tax in"
   ).split(" "),
 );
 
@@ -207,6 +212,8 @@ export function readIndexName(text: string): ReadIndex | null {
   const clean = text
     .normalize("NFKC")
     .replace(/[®™©]|\(R\)|\bTM\b|\bGlobal X\b/g, "")
+    // "Value" alone is a style index; in these phrases it says nothing about what is held.
+    .replace(/\b(notional|net asset) value\b/gi, " ")
     .replace(/\s+/g, " ");
   for (const def of INDEXES) {
     // `match` and `replace` ignore a global regex's lastIndex, so sharing one is safe.

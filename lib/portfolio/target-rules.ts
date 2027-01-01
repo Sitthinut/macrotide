@@ -19,12 +19,14 @@ const id = z.string().regex(/^[\w-]{1,64}$/);
 /**
  * One fund, stock or cash account the user named. `projId` pins a Thai fund past its code,
  * which can be renamed or taken by another fund. `bucketId` is set for a cash account only:
- * two portfolios can each have a "Savings".
+ * two portfolios can each have a "Savings". `kind` tells a listed security from a Thai fund,
+ * since one code can be both; without it the code means either.
  */
 export const fundRef = z.object({
   code: z.string().trim().min(1).max(200),
   projId: z.string().trim().min(1).max(64).optional(),
   bucketId: z.string().trim().min(1).max(64).optional(),
+  kind: z.enum(["listed", "fund"]).optional(),
 });
 export type FundRef = z.infer<typeof fundRef>;
 
@@ -85,7 +87,12 @@ export type TargetRules = z.infer<typeof shape>;
 const SUM_TOLERANCE = 0.01;
 
 /** Two refs to the same fund. One code can be two funds, when a new fund took it. */
-const refKey = (f: FundRef) => `${f.bucketId ?? ""}\n${f.projId ?? ""}\n${tickerKey(f.code)}`;
+const refKey = (f: FundRef) =>
+  [f.bucketId, f.projId, f.kind, tickerKey(f.code)].map((x) => x ?? "").join("\n");
+
+/** What a price source says a ref is; undefined for cash and for what the user prices. */
+export const refKind = (quoteSource: string | null | undefined): FundRef["kind"] =>
+  quoteSource === "market" ? "listed" : quoteSource === "thai_mutual_fund" ? "fund" : undefined;
 
 /** What is wrong with the rules, in words to show; empty when they can be checked. */
 export function rulesProblems(r: TargetRules): string[] {
@@ -267,6 +274,8 @@ export interface HeldIdentity {
 export function refMatches(ref: FundRef, h: HeldIdentity): boolean {
   const isCash = h.quoteSource === "cash";
   if (isCash !== (ref.bucketId != null)) return false;
+  const kind = refKind(h.quoteSource);
+  if (ref.kind && kind && ref.kind !== kind) return false;
   const code = tickerKey(ref.code);
   if (isCash) return ref.bucketId === h.bucketId && tickerKey(h.ticker) === code;
   const position = positionRef(h);
@@ -279,7 +288,12 @@ export function refMatches(ref: FundRef, h: HeldIdentity): boolean {
 /** The ref to store for a holding. */
 export function refFor(h: HeldIdentity): FundRef {
   if (h.quoteSource === "cash") return { code: h.ticker, bucketId: h.bucketId ?? "" };
-  return { code: h.ticker, ...(h.catalogProjId ? { projId: h.catalogProjId } : {}) };
+  const kind = refKind(h.quoteSource);
+  return {
+    code: h.ticker,
+    ...(h.catalogProjId ? { projId: h.catalogProjId } : {}),
+    ...(kind ? { kind } : {}),
+  };
 }
 
 /** Whether a group takes trackers of this exact index. */
@@ -292,6 +306,7 @@ export const identityOf = (f: FundRef): HeldIdentity => ({
   ticker: f.code,
   ...(f.bucketId ? { bucketId: f.bucketId, quoteSource: "cash" } : {}),
   ...(f.projId ? { catalogProjId: f.projId } : {}),
+  ...(f.kind ? { quoteSource: f.kind === "fund" ? "thai_mutual_fund" : "market" } : {}),
 });
 
 // ── Sorting a holding ───────────────────────────────────────────────────

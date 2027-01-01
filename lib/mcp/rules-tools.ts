@@ -16,11 +16,13 @@ import {
   TargetError,
 } from "@/lib/db/queries/models";
 import { getPlan } from "@/lib/db/queries/plan";
+import { setTickerOf } from "@/lib/market/set-symbols";
 import { tickerKey } from "@/lib/market/sources";
 import {
   type FundRef,
   type HeldIdentity,
   refFor,
+  refMatches,
   type TargetRules,
   type TargetRulesInput,
 } from "@/lib/portfolio/target-rules";
@@ -46,10 +48,11 @@ const fund = z
       code: z.string().trim().min(1).max(200),
       portfolio: z.string().trim().min(1).optional(),
       projId: z.string().trim().min(1).max(64).optional(),
+      kind: z.enum(["listed", "fund"]).optional(),
     }),
   ])
   .describe(
-    "A fund or security code, or a cash account's name. Use {code, portfolio} for a cash account when two portfolios have one of that name.",
+    "A fund or security code, or a cash account's name. Use {code, portfolio} for a cash account when two portfolios have one of that name, and {code, kind} when a stock or ETF and a Thai fund share a code.",
   );
 
 const parts = z
@@ -131,15 +134,28 @@ function onePortfolio(ref: string) {
   return found;
 }
 
+/** Every fund, stock or account the rules name. */
+const refsOf = (r: TargetRules): FundRef[] => [
+  ...r.parts.flatMap((p) => p.groups.flatMap((g) => g.funds)),
+  ...r.outside,
+  ...r.countAs.flatMap((c) => c.fund ?? []),
+];
+
 /** An agent's rules, ready to store. Call inside {@link refusable}. */
 export function toRules(given: AgentRules, previous?: TargetRules | null): TargetRules {
   const ref = (f: z.infer<typeof fund>): FundRef => {
     if (typeof f === "string") return { code: f };
-    return {
-      code: f.code,
-      ...(f.projId ? { projId: f.projId } : {}),
-      ...(f.portfolio ? { bucketId: onePortfolio(f.portfolio).id } : {}),
-    };
+    const { portfolio, ...own } = f;
+    if (!portfolio) return own;
+    // Only a cash account is a portfolio's own; a fund is the same one wherever it is held.
+    const bucketId = onePortfolio(portfolio).id;
+    const account = { code: f.code, bucketId };
+    const known =
+      listHoldings(bucketId).some((h) => refMatches(account, h)) ||
+      (previous ? refsOf(previous) : []).some(
+        (p) => p.bucketId === bucketId && tickerKey(p.code) === tickerKey(f.code),
+      );
+    return known ? account : refFor(findHeld(f.code, bucketId));
   };
   return prepareRules(
     {
@@ -169,18 +185,16 @@ export function rulesForAgent(r: TargetRules): AgentRules {
     const sameName = buckets.filter((x) => x.name.toLowerCase() === b.name.toLowerCase());
     return sameName.length > 1 ? b.id : b.name;
   };
-  const refs = [
-    ...r.parts.flatMap((p) => p.groups.flatMap((g) => g.funds)),
-    ...r.outside,
-    ...r.countAs.flatMap((c) => c.fund ?? []),
-  ];
+  const refs = refsOf(r);
   const ref = (f: FundRef) => {
     if (f.bucketId) return { code: f.code, portfolio: portfolio(f.bucketId) ?? f.bucketId };
     // The fund's own id only when the code alone could mean another one here.
     const shared = refs.some(
-      (x) => tickerKey(x.code) === tickerKey(f.code) && (x.bucketId || x.projId !== f.projId),
+      (x) =>
+        tickerKey(x.code) === tickerKey(f.code) &&
+        (x.bucketId || x.projId !== f.projId || x.kind !== f.kind),
     );
-    return shared ? { code: f.code, projId: f.projId } : f.code;
+    return shared ? { code: f.code, projId: f.projId, kind: f.kind } : f.code;
   };
   /** A cash account whose portfolio was deleted names nothing now. */
   const live = (f: FundRef) => !f.bucketId || portfolio(f.bucketId) != null;
@@ -386,7 +400,11 @@ const groupName = (r: TargetRules, id: string) =>
 
 /** The fund or account `ref` names among the user's holdings; an error when it isn't one. */
 function findHeld(ref: string, bucketId: string | undefined) {
-  const found = listHoldings(bucketId).filter((h) => tickerKey(h.ticker) === tickerKey(ref));
+  const all = listHoldings(bucketId);
+  const called = (code: string) => all.filter((h) => tickerKey(h.ticker) === tickerKey(code));
+  const exact = called(ref);
+  // A Thai stock is given by its plain code and held under its ticker.
+  const found = exact.length > 0 ? exact : called(setTickerOf(ref));
   if (found.length === 0)
     throw new ToolInputError(`No holding matches "${ref}"${bucketId ? " there" : ""}.`);
   const key = (h: HeldIdentity) => JSON.stringify(refFor(h));

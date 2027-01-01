@@ -15,7 +15,7 @@ import {
   NavChart,
 } from "@/components/InteractiveChartsLazy";
 import { Modal } from "@/components/Modal";
-import { PrivateAmount } from "@/components/PrivateAmount";
+import { PrivateAmount, PrivateText } from "@/components/PrivateAmount";
 import { BenchmarkPicker } from "@/components/portfolio/BenchmarkPicker";
 import { TargetRulesCard } from "@/components/portfolio/TargetRulesCard";
 import { TargetSplit } from "@/components/portfolio/TargetSplit";
@@ -506,7 +506,9 @@ function NamedCheckRow({ check, last }: { check: NamedCheck; last: boolean }) {
           </span>
         </span>
       </div>
-      <div style={{ fontSize: 11.5, color: "var(--muted)", lineHeight: 1.45 }}>{check.reason}</div>
+      <div style={{ fontSize: 11.5, color: "var(--muted)", lineHeight: 1.45 }}>
+        <PrivateText>{check.reason}</PrivateText>
+      </div>
     </div>
   );
 }
@@ -1833,7 +1835,7 @@ function PortfolioScreenInner({
             <div
               style={{ fontSize: 14, fontWeight: 500, marginBottom: 6, letterSpacing: "-0.01em" }}
             >
-              {headline.title}
+              <PrivateText>{headline.title}</PrivateText>
             </div>
             <div
               style={{
@@ -1842,7 +1844,7 @@ function PortfolioScreenInner({
                 lineHeight: 1.5,
               }}
             >
-              {headline.body}
+              <PrivateText>{headline.body}</PrivateText>
             </div>
           </div>
 

@@ -222,7 +222,7 @@ counts toward them need `macrotide:edit` (below).
 | `add_to_plan` | Adds one line to a plan section, creating the section if it's missing |
 | `record_transactions` | Records up to 50 ledger events (trades, balances, cash) in one portfolio, named or by id, as one batch, through the same path as `POST /api/transactions` ([`recordTransactions`](../../lib/portfolio/record-transactions.ts)) |
 | `save_account_check` | Runs `check_account`'s comparison again and saves the result, so `read_portfolio` can say when each holding and account last matched ([below](#checking-an-account)) |
-| `create_target_model` | Creates one of the caller's templates from a `mix` of sleeves (ticker or label, weight, optional asset class) totalling 100%, from `rules` (an overall mix, parts with groups, limits, a reserve; funds by code, portfolios by name), or as a copy of another template (`basedOn`) ([`lib/mcp/target-tools.ts`](../../lib/mcp/target-tools.ts)) |
+| `create_target_model` | Creates one of the caller's templates from a `mix` of sleeves (ticker or label, weight, optional asset class) totalling 100%, from `rules` (an overall mix, parts with groups, limits, a reserve; funds by code, with `kind` when a listed security and a Thai fund share one; portfolios by name), or as a copy of another template (`basedOn`) ([`lib/mcp/target-tools.ts`](../../lib/mcp/target-tools.ts)) |
 
 A portfolio name resolves only among the caller's own
 portfolios; an unknown one returns an error listing theirs.

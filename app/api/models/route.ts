@@ -31,11 +31,12 @@ export async function POST(req: Request) {
   // A user-created model is always a private customization: the schema drops any
   // client `builtIn`, owner, id or figures, the query stamps the owner, mints the
   // id and estimates the figures. The preset seeder creates built-ins directly.
-  const { allocation, rules, ...fields } = parsed.data;
+  const { allocation, rules, copyOf, ...fields } = parsed.data;
   return withDb(() => {
     try {
+      const copied = copyOf ? getModelPortfolio(copyOf)?.rules : null;
       const row = rules
-        ? createCustomModel({ ...fields, rules: prepareRules(rules) })
+        ? createCustomModel({ ...fields, rules: prepareRules(rules, copied) })
         : createCustomModel({ ...fields, allocation: normalizeMix(allocation ?? []) });
       return NextResponse.json(getModelPortfolio(row.id) ?? row, { status: 201 });
     } catch (e) {

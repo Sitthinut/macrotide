@@ -252,9 +252,9 @@ const NAME_REGION_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
 ];
 
 // "World ex US" names the place the fund leaves OUT, so it is taken out of a name before
-// the gazetteer reads it. A name that says only "ex US" means the rest of the world.
+// the gazetteer reads it. The "X" of Global X, an ETF issuer, leaves nothing out. A name that says only "ex US" means the rest of the world.
 const EXCLUDED_PLACE =
-  /(\b(ex|x|excl|excluding|without)\b[\s.-]*(the\s+)?|ไม่รวม\s*(ประเทศ)?\s*|ยกเว้น\s*(ประเทศ)?\s*)(U\.?S\.?A?(?![a-z])\.?|United States( of America)?|สหรัฐ(อเมริกา|ฯ)?|Japan|ญี่ปุ่น|China|จีน)/gi;
+  /(\b(ex|(?<!Global )x|excl|excluding|without)\b[\s.-]*(the\s+)?|ไม่รวม\s*(ประเทศ)?\s*|ยกเว้น\s*(ประเทศ)?\s*)(U\.?S\.?A?(?![a-z])\.?|United States( of America)?|สหรัฐ(อเมริกา|ฯ)?|Japan|ญี่ปุ่น|China|จีน)/gi;
 const EXCLUDES_US = /U\.?S|United States|สหรัฐ/i;
 
 function regionFromNames(text: string): string | null {

@@ -417,6 +417,23 @@ describe("a target made of rules", () => {
     expect(rulesOf(id)).toEqual(stored);
   });
 
+  it("takes a fund with the portfolio that holds it, and refuses one not held there", async () => {
+    asUser(alice, () => hold("EXAMPLE-HELD"));
+    const portfolio = "alice-Portfolio";
+    const rules = (code: string) => ({
+      parts: [{ name: "W", max: 50, groups: [{ name: "W", funds: [{ code, portfolio }] }] }],
+    });
+    const made = await call(alice, "create_target_model", {
+      name: "Held",
+      rules: rules("EXAMPLE-HELD"),
+    });
+    expect(rulesOf(data(made).id as string)?.parts[0].groups[0].funds).toEqual([
+      { code: "EXAMPLE-HELD", kind: "listed" },
+    ]);
+    const args = { name: "Not held", rules: rules("EXAMPLE-NOWHERE") };
+    expect(isError(await call(alice, "create_target_model", args))).toBe(true);
+  });
+
   it("is copied with its rules", async () => {
     const id = await create();
     const res = await call(alice, "create_target_model", { name: "Copy", basedOn: id });
@@ -491,7 +508,7 @@ describe("a target made of rules", () => {
       "EXAMPLE-REST",
       "EXAMPLE-NEW",
     ]);
-    expect(after?.countAs).toEqual([{ fund: { code: "EXAMPLE-NEW" }, stocks: 60 }]);
+    expect(after?.countAs).toEqual([{ fund: { code: "EXAMPLE-NEW", kind: "listed" }, stocks: 60 }]);
     expect({ ...after, parts: null, countAs: null }).toEqual({
       ...before,
       parts: null,
@@ -555,7 +572,10 @@ describe("a target made of rules", () => {
       group: "US",
     });
     expect(isError(res)).toBe(false);
-    expect(rulesOf(id)?.parts[0].groups[0].funds).toContainEqual({ code: "EXAMPLE-X" });
+    expect(rulesOf(id)?.parts[0].groups[0].funds).toContainEqual({
+      code: "EXAMPLE-X",
+      kind: "listed",
+    });
     expect(rulesOf(id)?.outside).toEqual([{ code: "EXAMPLE-X", bucketId: bucketOf(alice) }]);
   });
 

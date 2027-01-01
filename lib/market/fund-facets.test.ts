@@ -304,3 +304,12 @@ describe("deriveFundFacets", () => {
     expect(unknown).toMatchObject({ regionFocus: "us", regionFocusSource: "benchmark" });
   });
 });
+
+it("reads Global X as an issuer, not as leaving a country out", () => {
+  const region = (feederMasterFund: string) =>
+    deriveFundFacets({ benchmarks: [], englishName: "Example Theme Fund", feederMasterFund })
+      .regionFocus;
+  expect(region("Global X Japan Robotics ETF")).toBe("japan");
+  expect(region("Global X U.S. Infrastructure ETF")).toBe("us");
+  expect(region("Example World x Japan Fund")).toBe("global");
+});

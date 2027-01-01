@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { setTickerOf } from "@/lib/market/set-symbols";
+import { isSetTicker, setTickerOf } from "@/lib/market/set-symbols";
 import { tickerKey } from "@/lib/market/sources";
 import {
   computeModelFigures,
@@ -23,6 +23,7 @@ import {
   RulesError,
   readStoredRules,
   refFor,
+  refKind,
   refMatches,
   type TargetRules,
   type TargetRulesInput,
@@ -129,10 +130,13 @@ const modelFields = z.object({
  * dropped, so the server alone sets them. It needs a name, and either a list of
  * funds or rules.
  */
-export const modelCreateBody = modelFields.refine((m) => !m.allocation !== !m.rules, {
-  message: "Give either a mix of funds or rules, not both.",
-  path: ["allocation"],
-});
+export const modelCreateBody = modelFields
+  /** The template this one copies: what its rules say about a portfolio deleted since is dropped. */
+  .extend({ copyOf: z.string().max(200).optional() })
+  .refine((m) => !m.allocation !== !m.rules, {
+    message: "Give either a mix of funds or rules, not both.",
+    path: ["allocation"],
+  });
 
 /**
  * Request body for updating a model portfolio: any subset of the create fields.
@@ -225,9 +229,13 @@ export function prepareRules(input: TargetRulesInput, previous?: TargetRules | n
     : [];
   /** What a bare code already meant in this target, when it meant one thing. */
   const meant = (f: FundRef) => {
-    const named = before.filter((b) => tickerKey(b.code) === tickerKey(f.code));
+    const named = before.filter(
+      (b) => tickerKey(b.code) === tickerKey(f.code) && (!f.kind || !b.kind || b.kind === f.kind),
+    );
     const one = named[0];
-    return named.every((b) => b.projId === one.projId && b.bucketId === one.bucketId) ? one : null;
+    const same = (b: FundRef) =>
+      b.projId === one.projId && b.bucketId === one.bucketId && b.kind === one.kind;
+    return named.every(same) ? one : null;
   };
   const portfolios = new Set(listBuckets().map((b) => b.id));
   const had = new Set(previous?.countAs.map((c) => c.portfolioId));
@@ -239,10 +247,18 @@ export function prepareRules(input: TargetRulesInput, previous?: TargetRules | n
   const spelling = catalogSpellings(loose.map((f) => f.code));
   const pin = (f: FundRef): FundRef => {
     if (f.bucketId || f.projId) return f;
-    const mine = holdings.find((h) => refMatches(f, h));
+    const exact = holdings.filter((h) => refMatches(f, h));
+    // People and agents give a Thai stock's plain code; it is held under its ticker.
+    const thai = { ...f, code: setTickerOf(f.code) };
+    const held = exact.length > 0 ? exact : holdings.filter((h) => refMatches(thai, h));
+    const mine = held[0];
     const was = meant(f);
     // A cash account's name that a security held now also has means the security.
     if (was && !(was.bucketId && mine)) return was;
+    if (new Set(held.map((h) => refKind(h.quoteSource))).size > 1)
+      throw new TargetError(
+        `You hold both a listed security and a Thai fund with the code ${f.code}. Say which one it is.`,
+      );
     if (mine) return refFor(mine);
     const accounts = holdings.filter(
       (h) => h.quoteSource === "cash" && tickerKey(h.ticker) === tickerKey(f.code),
@@ -251,8 +267,9 @@ export function prepareRules(input: TargetRulesInput, previous?: TargetRules | n
       throw new TargetError(`More than one cash account is named ${f.code}. Say which portfolio.`);
     if (accounts.length === 1) return refFor(accounts[0]);
     const code = spelling.get(tickerKey(f.code)) ?? f.code;
-    const projId = resolveCatalogSymbol({ ticker: code })?.projId;
-    return { code, ...(projId ? { projId } : {}) };
+    const projId = f.kind === "listed" ? undefined : resolveCatalogSymbol({ ticker: code })?.projId;
+    const kind = projId ? "fund" : isSetTicker(code) ? "listed" : f.kind;
+    return { code, ...(projId ? { projId } : {}), ...(kind ? { kind } : {}) };
   };
   const countAs = rules.countAs.filter((c) => {
     if (!c.portfolioId || portfolios.has(c.portfolioId)) return true;

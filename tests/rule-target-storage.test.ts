@@ -88,7 +88,7 @@ describe("saving rules", () => {
     const model = await res.json();
     expect(model).toMatchObject({ kind: "rules", allocation: [], ter: null, expectedReturn: null });
     expect(model.rules).toMatchObject({ version: 1, mix: { stocks: 80 } });
-    expect(model.rules.parts[0].groups[0].funds).toEqual([{ code: "EXAMPLE-US" }]);
+    expect(model.rules.parts[0].groups[0].funds).toEqual([{ code: "EXAMPLE-US", kind: "listed" }]);
     expect(model.rules.parts[0].groups[1].indexes).toEqual(["MSCI ACWI ex USA"]);
     expect(raw(model.id)).toMatchObject({ allocation: "[]", ter: null });
   });
@@ -234,5 +234,46 @@ describe("sorting one holding", () => {
     const sort = { place: { fund: { code: "X" }, groupId: null } };
     expect((await send("PATCH", { sort }, list.id)).status).toBe(400);
     expect((await send("PATCH", { sort }, "someone-elses")).status).toBe(404);
+  });
+});
+
+describe("naming a fund", () => {
+  const hold = (ticker: string, quoteSource = "market", bucketId = "Core") =>
+    createHoldingViaLedger({
+      bucketId,
+      ticker,
+      englishName: ticker,
+      quoteSource,
+      units: 10,
+      avgCost: 10,
+    });
+  const one = (fund: object): TargetRulesInput => ({
+    parts: [{ name: "W", max: 50, groups: [{ name: "W", funds: [fund as { code: string }] }] }],
+  });
+  const settled = (fund: object) => inDb(() => prepareRules(one(fund))).parts[0].groups[0].funds[0];
+
+  it("settles a Thai stock's plain code to the one held", () => {
+    inDb(() => hold("EXAMPLE.BK"));
+    expect(settled({ code: "example" })).toEqual({ code: "EXAMPLE.BK", kind: "listed" });
+  });
+
+  it("asks when a stock and a Thai fund held share the code, unless told which", () => {
+    inDb(() => {
+      hold("TWIN");
+      hold("TWIN", "thai_mutual_fund", "Side");
+    });
+    expect(() => settled({ code: "TWIN" })).toThrow(/both/);
+    expect(settled({ code: "TWIN", kind: "listed" })).toMatchObject({ kind: "listed" });
+  });
+
+  it("is copied without what it said about a portfolio deleted since", async () => {
+    const countAs = [{ portfolioId: "Side", stocks: 60 }];
+    const made = await (await send("POST", { name: "P", rules: { ...RULES, countAs } })).json();
+    inDb(() => deleteBucket("Side"));
+    const { rules } = made;
+    expect((await send("POST", { name: "Copy", rules })).status).toBe(400);
+    const res = await send("POST", { name: "Copy", rules, copyOf: made.id });
+    expect(res.status).toBe(201);
+    expect((await res.json()).rules).toEqual({ ...rules, countAs: [] });
   });
 });

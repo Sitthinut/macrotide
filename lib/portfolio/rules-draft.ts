@@ -1,10 +1,13 @@
 // The target editor's form, as typed, and the rules it stands for. Pure.
 
+import { setTickerOf } from "@/lib/market/set-symbols";
+import { tickerKey } from "@/lib/market/sources";
 import { canonicalIndexName, isKnownIndex, sameIndex } from "@/lib/market/tracked-index";
 import {
   completeRules,
   type FundRef,
   RulesError,
+  refKind,
   type TargetRules,
   type TargetRulesInput,
 } from "@/lib/portfolio/target-rules";
@@ -132,13 +135,29 @@ export function withTyped(g: GroupDraft, codes: readonly string[] = []): GroupDr
     : withFund(clear, typed);
 }
 
-export const withFund = (g: GroupDraft, code: string): GroupDraft => ({
-  ...g,
-  typed: "",
-  funds: g.funds.some((f) => !f.bucketId && f.code.toLowerCase() === code.toLowerCase())
-    ? g.funds
-    : [...g.funds, { code }],
-});
+export function withFund(g: GroupDraft, code: string, quoteSource?: string): GroupDraft {
+  const kind = refKind(quoteSource);
+  const added: FundRef = { code, ...(kind ? { kind } : {}) };
+  const there = g.funds.some((f) => !f.bucketId && mayBeSame(added, f));
+  return { ...g, typed: "", funds: there ? g.funds : [...g.funds, added] };
+}
+
+/** Whether a fund added here could be `ref`; a Thai stock may be given by its plain code. */
+function mayBeSame(added: FundRef, ref: FundRef): boolean {
+  if (added.kind && (ref.bucketId || (ref.kind && ref.kind !== added.kind))) return false;
+  const code = tickerKey(ref.code);
+  return tickerKey(added.code) === code || setTickerOf(added.code) === code;
+}
+
+/** The holdings not in a group, without the ones this draft now puts in one. */
+function stillOutside(parts: TargetRulesInput["parts"], previous?: TargetRules | null) {
+  const key = (f: FundRef) => JSON.stringify(f);
+  const had = new Set(previous?.parts.flatMap((p) => p.groups.flatMap((g) => g.funds.map(key))));
+  const added = (parts ?? []).flatMap((p) =>
+    p.groups.flatMap((g) => (g.funds ?? []).filter((f) => !had.has(key(f)))),
+  );
+  return previous?.outside.filter((f) => !added.some((a) => mayBeSame(a, f)));
+}
 
 export function withIndex(g: GroupDraft, name: string): GroupDraft {
   const index = canonicalIndexName(name);
@@ -181,36 +200,37 @@ export function rulesOfDraft(
     const reserve = d.reserve === null ? undefined : number(d.reserve, "The cash reserve");
     if (d.reserve !== null && !reserve)
       throw new DraftError("Give the cash reserve in baht, or remove it.");
+    const parts: TargetRulesInput["parts"] = d.parts.map((p, i) => {
+      const name = p.name.trim();
+      if (!name) throw new DraftError(`Give part ${i + 1} a name.`);
+      const split = p.groups.length > 1;
+      return {
+        ...(p.id ? { id: p.id } : {}),
+        name,
+        min: share(p.min, `${name}: the lowest share`),
+        max: share(p.max, `${name}: the highest share`),
+        maxHolding: share(p.maxHolding, `${name}: the most for any one holding`),
+        band: split ? share(p.band, `${name}: "give or take"`) : undefined,
+        groups: p.groups.map((g, gi) => {
+          const groupName = split ? g.name.trim() : name;
+          if (!groupName) throw new DraftError(`${name}: give group ${gi + 1} a name.`);
+          const { funds, indexes } = withTyped(g, codes);
+          return {
+            ...(g.id ? { id: g.id } : {}),
+            name: groupName,
+            pct: split ? share(g.pct, `${name}: the share of ${groupName}`) : 100,
+            funds,
+            indexes,
+          };
+        }),
+      };
+    });
     const rules: TargetRulesInput = {
       ...(stocks == null ? {} : { mix: { stocks, min, max } }),
-      parts: d.parts.map((p, i) => {
-        const name = p.name.trim();
-        if (!name) throw new DraftError(`Give part ${i + 1} a name.`);
-        const split = p.groups.length > 1;
-        return {
-          ...(p.id ? { id: p.id } : {}),
-          name,
-          min: share(p.min, `${name}: the lowest share`),
-          max: share(p.max, `${name}: the highest share`),
-          maxHolding: share(p.maxHolding, `${name}: the most for any one holding`),
-          band: split ? share(p.band, `${name}: "give or take"`) : undefined,
-          groups: p.groups.map((g, gi) => {
-            const groupName = split ? g.name.trim() : name;
-            if (!groupName) throw new DraftError(`${name}: give group ${gi + 1} a name.`);
-            const { funds, indexes } = withTyped(g, codes);
-            return {
-              ...(g.id ? { id: g.id } : {}),
-              name: groupName,
-              pct: split ? share(g.pct, `${name}: the share of ${groupName}`) : 100,
-              funds,
-              indexes,
-            };
-          }),
-        };
-      }),
+      parts,
       ...(reserve ? { reserve: { min: reserve } } : {}),
       countAs: previous?.countAs,
-      outside: previous?.outside,
+      outside: stillOutside(parts, previous),
     };
     completeRules(rules, nextKey, previous);
     return { rules };

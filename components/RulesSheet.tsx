@@ -142,7 +142,7 @@ function AddMember({
         label={`Fund code or index for ${name}`}
         placeholder="Fund code or index name"
         onChange={(text) => onChange({ ...group, typed: text })}
-        onPick={(s) => add(withFund(group, s.ticker))}
+        onPick={(s) => add(withFund(group, s.ticker, s.quoteSource))}
         onPickIndex={(index) => add(withIndex(group, index))}
         onEnter={() => add(withTyped(group, codes))}
       />

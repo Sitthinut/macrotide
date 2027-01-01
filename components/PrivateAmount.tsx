@@ -42,3 +42,14 @@ export function PrivateAmount({ children, wide = false }: { children: ReactNode;
     </span>
   );
 }
+
+const AMOUNT = /(฿[\d,]+(?:\.\d+)?)/;
+
+/** A sentence that may hold baht amounts, each masked as {@link PrivateAmount} does. */
+export function PrivateText({ children }: { children: string }) {
+  return children.split(AMOUNT).map((piece, i) =>
+    // `split` puts each captured amount at an odd place.
+    // biome-ignore lint/suspicious/noArrayIndexKey: pieces of one fixed sentence
+    i % 2 === 1 ? <PrivateAmount key={i}>{piece}</PrivateAmount> : piece,
+  );
+}

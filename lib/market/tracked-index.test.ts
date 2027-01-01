@@ -130,3 +130,14 @@ describe("findIndexNames", () => {
     expect(findIndexNames("s")).toEqual([]);
   });
 });
+
+it("keeps a value index and mainland Chinese shares apart from the plain index", () => {
+  const plainly = (name: string) => {
+    const read = readIndexName(name);
+    return read?.covers ? read.name : null;
+  };
+  expect(plainly("Vanguard S&P 500 Value ETF")).toBeNull();
+  expect(plainly("iShares Russell 2000 Value ETF")).toBeNull();
+  expect(plainly("iShares MSCI China A ETF")).toBe("MSCI China A");
+  expect(plainly("S&P 500 Index (Notional Value)")).toBe("S&P 500");
+});

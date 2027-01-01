@@ -6,7 +6,7 @@
 
 import { useState } from "react";
 import { Icon } from "@/components/Icon";
-import { PrivateAmount } from "@/components/PrivateAmount";
+import { PrivateAmount, PrivateText } from "@/components/PrivateAmount";
 import { CountSheet } from "@/components/portfolio/CountSheet";
 import { saveSort } from "@/lib/fetchers/sort-target";
 import { fmtTHBClean } from "@/lib/format";
@@ -84,7 +84,9 @@ function Row({
           {"kind" in r && r.kind === "reserve" ? <PrivateAmount>{now}</PrivateAmount> : now}
         </span>
       </div>
-      <div className="rule-row__line">{line}</div>
+      <div className="rule-row__line">
+        <PrivateText>{line}</PrivateText>
+      </div>
       <Bar r={r} scale={scale} />
       {open && <div className="rule-row__line">{open}</div>}
       {detail && <div className="rule-row__line">{detail}</div>}
