@@ -91,14 +91,41 @@ const INDEXES: readonly IndexDef[] = [
     covers: "large and mid-sized companies in Asia and Australasia, without Japan",
   },
   {
+    name: "MSCI ACWI ex USA",
+    re: /MSCI (ACWI|AC World|All Country World) ex[\s-]?U\.?S\.?A?\b/gi,
+    covers: "large and mid-sized companies in developed and emerging markets, without the US",
+  },
+  {
     name: "MSCI ACWI",
     re: /MSCI (ACWI|AC World)/gi,
     covers: "large and mid-sized companies in developed and emerging markets",
   },
   {
+    name: "MSCI World ex USA",
+    re: /MSCI World ex[\s-]?U\.?S\.?A?\b/gi,
+    covers: "large and mid-sized companies in developed markets, without the US",
+  },
+  {
     name: "MSCI World",
     re: /MSCI World/gi,
     covers: "large and mid-sized companies in developed markets only, no emerging markets",
+  },
+  // Vanguard's Total World and Total International funds don't name their index.
+  {
+    name: "FTSE Global All Cap ex US",
+    re: /FTSE Global All[\s-]?Cap ex[\s-]?U\.?S\.?A?\b|Vanguard Total International Stock\b/gi,
+    covers:
+      "large, mid-sized and small companies in developed and emerging markets, without the US",
+  },
+  {
+    name: "FTSE Global All Cap",
+    re: /FTSE Global All[\s-]?Cap|Vanguard Total World Stock\b/gi,
+    covers: "large, mid-sized and small companies in developed and emerging markets",
+  },
+  {
+    name: "FTSE All-World ex US",
+    re: /FTSE All[\s-]?World ex[\s-]?U\.?S\.?A?\b/gi,
+    covers: "large and mid-sized companies in developed and emerging markets, without the US",
   },
   {
     name: "FTSE All-World",

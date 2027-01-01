@@ -103,7 +103,32 @@ const BENCHMARK_PATTERNS: ReadonlyArray<{
   { re: /Asia (ex|ex-)\s?Japan|AC Asia/i, region: "asia" },
   { re: /ASEAN/i, region: "asean" },
   { re: /MSCI Emerging|Emerging Market/i, region: "emerging", indexFamily: "MSCI EM" },
+  // ── Global without the US ── above the index each one leaves the US out of: a fund
+  // that holds none of the US is not a fund of that index.
+  {
+    re: /FTSE Global All[\s-]?Cap ex[\s-]?U\.?S|Vanguard Total International Stock/i,
+    region: "global",
+    indexFamily: "FTSE Global All Cap ex US",
+  },
+  {
+    re: /FTSE All[\s-]?World ex[\s-]?U\.?S/i,
+    region: "global",
+    indexFamily: "FTSE All-World ex US",
+  },
+  {
+    re: /MSCI (ACWI|AC World) ex[\s-]?U\.?S/i,
+    region: "global",
+    indexFamily: "MSCI ACWI ex USA",
+  },
+  { re: /MSCI World ex[\s-]?U\.?S/i, region: "global", indexFamily: "MSCI World ex USA" },
+  { re: /FTSE (World|Developed) ex[\s-]?U\.?S/i, region: "global" },
   // ── Global (developed/world) ──
+  // Vanguard's Total World and Total International funds don't name their index.
+  {
+    re: /FTSE Global All[\s-]?Cap|Vanguard Total World Stock/i,
+    region: "global",
+    indexFamily: "FTSE Global All Cap",
+  },
   { re: /MSCI ACWI|AC World/i, region: "global", indexFamily: "MSCI ACWI" },
   { re: /MSCI World/i, region: "global", indexFamily: "MSCI World" },
   { re: /FTSE All[\s-]?World/i, region: "global", indexFamily: "FTSE All-World" },
@@ -226,6 +251,18 @@ const NAME_REGION_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/ทั่วโลก|โกลบอล|Global|World/i, "global"],
 ];
 
+// "World ex US" names the place the fund leaves OUT, so it is taken out of a name before
+// the gazetteer reads it. A name that says only "ex US" means the rest of the world.
+const EXCLUDED_PLACE =
+  /(\b(ex|x|excl|excluding|without)\b[\s.-]*(the\s+)?|ไม่รวม\s*(ประเทศ)?\s*|ยกเว้น\s*(ประเทศ)?\s*)(U\.?S\.?A?(?![a-z])\.?|United States( of America)?|สหรัฐ(อเมริกา|ฯ)?|Japan|ญี่ปุ่น|China|จีน)/gi;
+const EXCLUDES_US = /U\.?S|United States|สหรัฐ/i;
+
+function regionFromNames(text: string): string | null {
+  const excluded = text.match(EXCLUDED_PLACE) ?? [];
+  const region = firstNameMatch(text.replace(EXCLUDED_PLACE, " "), NAME_REGION_PATTERNS);
+  return region ?? (excluded.some((e) => EXCLUDES_US.test(e)) ? "global" : null);
+}
+
 const NAME_SECTOR_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/ทองคำ|Gold/i, "gold"],
   [/น้ำมัน|\bOil\b|Energy|พลังงาน/i, "energy"],
@@ -322,7 +359,7 @@ export function deriveFundFacets(input: FundFacetInput): FundFacets {
     .join(" | ");
 
   if (!regionFocus && nameText) {
-    regionFocus = firstNameMatch(nameText, NAME_REGION_PATTERNS);
+    regionFocus = regionFromNames(nameText);
     regionFocusSource = regionFocus ? "name" : null;
   }
   if (!sectorFocus && nameText) {

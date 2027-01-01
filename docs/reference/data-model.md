@@ -230,7 +230,8 @@ the fee check and the look-through all work on classes, in
   benchmark or master, so equal-weight, momentum and sector funds share the "S&P 500"
   family with the plain index. `trackedIndexOf`
   ([lib/market/tracked-index.ts](../../lib/market/tracked-index.ts)) reads the whole name
-  and keeps each variant apart.
+  and keeps each variant apart. A held fund carries both as `indexFacts`: `tracks` is proof,
+  `family` and `region` are only good for a suggestion.
 - The facts beyond the fee (all-in cost, fee rank, hedging, returns, size) are read in
   [lib/db/queries/fund-facts.ts](../../lib/db/queries/fund-facts.ts), always from the
   class's own rows. `fund_catalog.aum` is not the fund's size: for a multi-class fund it is

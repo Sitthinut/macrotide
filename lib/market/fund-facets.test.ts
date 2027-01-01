@@ -150,6 +150,50 @@ describe("deriveFundFacets", () => {
     ).toBeNull();
   });
 
+  it("doesn't read the place a fund leaves out as the place it invests in", () => {
+    const named = (englishName: string, feederMasterFund?: string) =>
+      deriveFundFacets({ benchmarks: [], englishName, feederMasterFund, investRegion: "foreign" });
+    for (const name of [
+      "EXAMPLE WORLD EX US STOCK FUND",
+      "Example World ex-U.S. Equity",
+      "Example World X-US Index",
+      "Example Global excluding United States",
+      "Example International Ex USA Equity Fund",
+    ])
+      expect(named(name).regionFocus).toBe("global");
+    expect(named("Example Asia ex Japan Equity").regionFocus).toBe("asia");
+    expect(named("Example Emerging Markets ex China").regionFocus).toBe("emerging");
+    expect(
+      deriveFundFacets({ benchmarks: [], thaiName: "กองทุนเปิดตัวอย่าง หุ้นทั่วโลกไม่รวมสหรัฐอเมริกา" })
+        .regionFocus,
+    ).toBe("global");
+    // A fund OF the US stays one, whatever else its name says.
+    expect(named("Example US Equity ex Financials").regionFocus).toBe("us");
+    expect(named("Example Flex US Equity").regionFocus).toBe("us");
+  });
+
+  it("names the all-cap world index, and keeps the world without the US apart from it", () => {
+    const feeder = (feederMasterFund: string) =>
+      deriveFundFacets({ benchmarks: [], feederMasterFund, investRegion: "foreign" });
+    expect(feeder("Vanguard Total World Stock ETF").indexFamily).toBe("FTSE Global All Cap");
+    expect(feeder("Vanguard Total International Stock ETF").indexFamily).toBe(
+      "FTSE Global All Cap ex US",
+    );
+    expect(classifyBenchmarkString("FTSE Global All Cap Index")).toEqual({
+      region: "global",
+      indexFamily: "FTSE Global All Cap",
+    });
+    for (const [text, indexFamily] of [
+      ["FTSE Global All Cap ex US Index", "FTSE Global All Cap ex US"],
+      ["MSCI ACWI ex USA Net", "MSCI ACWI ex USA"],
+      ["iShares MSCI ACWI ex U.S. ETF", "MSCI ACWI ex USA"],
+      ["MSCI World ex USA", "MSCI World ex USA"],
+      ["FTSE All-World ex US", "FTSE All-World ex US"],
+    ])
+      expect(classifyBenchmarkString(text)).toEqual({ region: "global", indexFamily });
+    expect(classifyBenchmarkString("ดัชนี FTSE World ex US")).toEqual({ region: "global" });
+  });
+
   it("prefers a specific country over generic asia/global words in names", () => {
     const facets = deriveFundFacets({
       benchmarks: [],

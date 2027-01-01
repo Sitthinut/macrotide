@@ -3,11 +3,13 @@ import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { isSetTicker } from "../../market/set-symbols";
 import { ownFee, publishedFee } from "../../market/share-class-select";
 import { tickerKey } from "../../market/sources";
+import { readIndexName } from "../../market/tracked-index";
 import { cleanUsSecurityName } from "../../market/us-security-name";
 import { type FundClosure, fundClosure } from "../../portfolio/fund-closure";
 import { translateThaiPolicy } from "../../portfolio/holding-taxonomy";
 import { getDb, getMarketDb } from "../context";
 import { fundCatalog, fundShareClasses, transactions } from "../schema";
+import { trackedIndexes } from "./fund-facts";
 import { listFundsUnderCode, navTickerFor, resolveCatalogSymbol } from "./funds";
 import type { Holding } from "./holdings";
 import { setFactsByTicker } from "./set-securities";
@@ -24,6 +26,22 @@ export interface CatalogHoldingMetadata {
   riskSpectrum: string | null;
   /** Set when the fund has closed (its catalog status is inactive), else null. */
   fundClosure: FundClosure | null;
+}
+
+/** The index evidence a holding carries, strongest first. */
+export interface IndexFacts {
+  /**
+   * The exact index the fund tracks, proven: a passive fund whose master or whole benchmark
+   * is that index, or an ETF named after it. Enough to sort a holding without asking.
+   */
+  tracks: string | null;
+  /**
+   * The looser `fund_catalog.index_family`: an active fund that only compares itself with an
+   * index has one too. Good for a suggestion, never as proof.
+   */
+  family: string | null;
+  /** The region focus (`fund_catalog.region_focus`). Also only a suggestion. */
+  region: string | null;
 }
 
 const CATALOG_FIELDS = [
@@ -255,6 +273,44 @@ function catalogMetadataForFund(
   );
 }
 
+/** Index facts by proj_id, for the funds the catalog says anything about. */
+function indexFactsForFunds(projIds: readonly string[]): Map<string, IndexFacts> {
+  const ids = [...new Set(projIds.filter(Boolean))];
+  const out = new Map<string, IndexFacts>();
+  if (ids.length === 0) return out;
+  const tracked = trackedIndexes();
+  for (const f of getMarketDb()
+    .select({
+      projId: fundCatalog.projId,
+      family: fundCatalog.indexFamily,
+      region: fundCatalog.regionFocus,
+    })
+    .from(fundCatalog)
+    .where(inArray(fundCatalog.projId, ids))
+    .all()) {
+    const tracks = tracked[f.projId]?.name ?? null;
+    if (tracks || f.family || f.region)
+      out.set(f.projId, { tracks, family: f.family, region: f.region });
+  }
+  return out;
+}
+
+const ETF_REGION: Readonly<Record<string, string>> = { US: "us", EM: "emerging", Global: "global" };
+
+/**
+ * An ETF is named after the index it tracks, and any word beyond the index ("Equal Weight",
+ * "Short", "BuyWrite") makes it another one. Holdings overlap (`tracks_index`) is no proof:
+ * an equal-weight fund holds the same companies.
+ */
+function etfIndexFacts(us: {
+  name: string;
+  exposureRegion: string | null;
+}): IndexFacts | undefined {
+  const tracks = readIndexName(us.name)?.name ?? null;
+  const region = ETF_REGION[us.exposureRegion ?? ""] ?? null;
+  return tracks || region ? { tracks, family: null, region } : undefined;
+}
+
 /**
  * Balanced Thai funds (SEC policy ผสม) carry no catalog asset_class, so they'd fall
  * into "Unclassified". Classify them "mixed" from the translated policy so they read as
@@ -309,7 +365,22 @@ export function enrichHoldingsWithCatalog<T extends Holding>(holdings: T[]): T[]
   const usHoldings = holdings.filter((h) => h.quoteSource === "market" && !isSetTicker(h.ticker));
   const usRows = resolveUsHoldings(usHoldings);
   const usOf = new Map(usHoldings.map((h, i) => [h, usRows[i]]));
-  return resolved.map(({ h, sym }) => withEvidencedEnd(enrichOne(h, sym)));
+  const fundFacts = indexFactsForFunds(
+    resolved.flatMap(({ h, sym }) =>
+      h.quoteSource === "thai_mutual_fund" ? [sym?.projId ?? h.catalogProjId ?? ""] : [],
+    ),
+  );
+  return resolved.map(({ h, sym }) => {
+    const out = withEvidencedEnd(enrichOne(h, sym));
+    const us = usOf.get(h);
+    const facts =
+      h.quoteSource === "thai_mutual_fund"
+        ? fundFacts.get(sym?.projId ?? h.catalogProjId ?? "")
+        : us?.securityType === "etf"
+          ? etfIndexFacts(us)
+          : undefined;
+    return facts ? { ...out, indexFacts: facts } : out;
+  });
 
   function enrichOne(h: T, sym: (typeof resolved)[number]["sym"]): T {
     if (h.quoteSource === "cash") return h;

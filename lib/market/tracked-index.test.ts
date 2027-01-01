@@ -47,6 +47,16 @@ describe("trackedIndexOf", () => {
     expect(feeder("Hang Seng China Enterprises Index ETF")).toBe("Hang Seng China Enterprises");
   });
 
+  it("keeps the world without the US apart from the whole world", () => {
+    expect(feeder("Vanguard Total World Stock ETF")).toBe("FTSE Global All Cap");
+    expect(feeder("Vanguard Total World Stock Index Fund ETF")).toBe("FTSE Global All Cap");
+    expect(feeder("Vanguard Total International Stock ETF")).toBe("FTSE Global All Cap ex US");
+    expect(feeder("iShares MSCI ACWI ex U.S. ETF")).toBe("MSCI ACWI ex USA");
+    expect(direct("FTSE Global All Cap Index")).toBe("FTSE Global All Cap");
+    expect(direct("MSCI World ex USA Index (Net)")).toBe("MSCI World ex USA");
+    expect(canonicalIndexName("ftse global all cap")).toBe("FTSE Global All Cap");
+  });
+
   it("separates on a word it doesn't know rather than guessing the funds are alike", () => {
     expect(feeder("Example S&P 500 Zebra ETF")).toBe("S&P 500 Example Zebra");
   });

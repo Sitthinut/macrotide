@@ -12,7 +12,7 @@ import { listBrokerConnections } from "./broker-connections";
 import { listEarmarks } from "./earmarks";
 import { keyByFund } from "./fund-positions";
 import { navTickerFor } from "./funds";
-import { enrichHoldingsWithCatalog } from "./holding-enrichment";
+import { enrichHoldingsWithCatalog, type IndexFacts } from "./holding-enrichment";
 import { projectBucket, rebuildHoldingsForBucket } from "./project-holdings";
 import { ownedBy } from "./scope";
 
@@ -89,6 +89,8 @@ export type Holding = HoldingRow & {
    * is reserved. Derived on read, like the position.
    */
   reservedUnits?: number;
+  /** What the catalog says about the index this fund follows; absent when it says nothing. */
+  indexFacts?: IndexFacts;
 };
 
 /** Rows of a position that need a pick of fund: how many, and the first in the ledger. */
