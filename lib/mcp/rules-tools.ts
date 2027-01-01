@@ -12,6 +12,7 @@ import {
   getOwnModelRow,
   type ModelPortfolio,
   prepareRules,
+  type SortChange,
   sortInTarget,
   TargetError,
 } from "@/lib/db/queries/models";
@@ -260,49 +261,121 @@ function groupId(r: TargetRules, ref: string): string {
   throw new ToolInputError(`No single group matches "${ref}". The groups are: ${names}.`);
 }
 
-/** sort_target_holding: it changes a target the user has, so it needs `macrotide:edit`. */
+/** One holding, or one whole "no target" portfolio, and what the user said about it. */
+const sortItem = z.strictObject({
+  holding: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      "The holding's code, or a cash account's name. Omit for a whole \"no target\" portfolio.",
+    ),
+  portfolio: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      'Its portfolio (name or id). Needed for what is marked "no target", and when a code or an account name is in several.',
+    ),
+  group: z
+    .string()
+    .trim()
+    .min(1)
+    .nullable()
+    .optional()
+    .describe('A group\'s id or name, or "Part / Group". null: not in a group.'),
+  stocks: pct
+    .nullable()
+    .optional()
+    .describe("How much of it is stocks, in %. null: take back what was said."),
+});
+
+/** One sort as the target stores it, with what it did in words. */
+function readSort(rules: TargetRules, item: z.infer<typeof sortItem>) {
+  const { holding, portfolio, group, stocks } = item;
+  const bucket = portfolio === undefined ? null : onePortfolio(portfolio);
+  const held = holding === undefined ? null : findHeld(holding, bucket?.id);
+  if (!held && !bucket) throw new ToolInputError("Give `holding`, `portfolio` or both.");
+  const what = held ? held.ticker : `the "${bucket?.name}" portfolio`;
+  if (group === undefined && stocks === undefined)
+    throw new ToolInputError(`Give \`group\`, \`stocks\` or both for ${what}.`);
+  if (!held && group !== undefined)
+    throw new ToolInputError("Only a holding goes in a group; give `holding`.");
+  if (!held && !bucket?.noTarget)
+    throw new ToolInputError(
+      `"${bucket?.name}" isn't marked "no target", so its holdings count by what they are.`,
+    );
+  const home = held ? listBuckets().find((b) => b.id === held.bucketId) : bucket;
+  const marked = held && (home?.noTarget || held.noTarget);
+  if (marked && group !== undefined)
+    throw new ToolInputError(
+      `${held.ticker} is marked "no target", so it is in no group already. Give \`stocks\` alone.`,
+    );
+  if (held && home?.noTarget)
+    throw new ToolInputError(
+      `The whole "${home.name}" portfolio is marked "no target". Omit \`holding\` to say how the portfolio counts.`,
+    );
+  if (held && !marked && stocks != null && held.assetClass === "cash")
+    throw new ToolInputError(`${held.ticker} is cash, so none of it counts as stocks.`);
+
+  const fund = held ? refFor(held) : undefined;
+  const portfolioId = !held || held.noTarget ? home?.id : undefined;
+  const change: SortChange = {
+    ...(group !== undefined && fund
+      ? { place: { fund, groupId: group === null ? null : groupId(rules, group) } }
+      : {}),
+    ...(stocks !== undefined
+      ? { count: { ...(portfolioId ? { portfolioId } : {}), fund, stocks } }
+      : {}),
+  };
+  const said = [
+    ...(group === undefined
+      ? []
+      : [group === null ? "not in a group" : `in ${groupName(rules, groupId(rules, group))}`]),
+    ...(stocks === undefined
+      ? []
+      : [stocks === null ? "with no stocks share of its own" : `as ${stocks}% stocks`]),
+  ].join(", ");
+  return { what, said, change, key: JSON.stringify([portfolioId, fund]) };
+}
+
+/** Names in a change's one-line summary, before "and N more". */
+const SUMMARY_NAMES = 8;
+
+/** "A, B: not in a group; C: as 60% stocks", so nine alike read as one thing. */
+function sortsInWords(sorts: readonly { what: string; said: string }[]): string {
+  if (sorts.length === 1) return sorts[0].said;
+  const alike = new Map<string, string[]>();
+  for (const { what, said } of sorts) alike.set(said, [...(alike.get(said) ?? []), what]);
+  return [...alike]
+    .map(([said, names]) => {
+      const more = names.length - SUMMARY_NAMES;
+      const shown = more > 0 ? [...names.slice(0, SUMMARY_NAMES), `and ${more} more`] : names;
+      return `${shown.join(", ")}: ${said}`;
+    })
+    .join("; ");
+}
+
+/** sort_target_holdings: it changes a target the user has, so it needs `macrotide:edit`. */
 export function registerSortTool(server: McpServer, w: WriteContext): void {
   const write = makeWriter(w);
   server.registerTool(
-    "sort_target_holding",
+    "sort_target_holdings",
     {
-      title: "Sort a holding in a target",
+      title: "Sort holdings in a target",
       description:
-        "For a target made of rules: say which group one holding belongs to (`group`), how much " +
-        "of it counts as stocks (`stocks`), or both. read_portfolio lists the holdings to sort, " +
-        "sometimes with a group that seems to fit. Only on the user's word: never pick a group " +
-        "or a share for them, or to make the target look met. A portfolio or holding marked " +
-        '"no target" belongs to no group, and is left out of the stocks share unless `stocks` ' +
-        "says how it counts. Nothing is bought or sold and no limit changes. Applies " +
+        "For a target made of rules: say which group each holding belongs to (`group`), how much " +
+        "of it counts as stocks (`stocks`), or both. Send every holding the user settled in one " +
+        "call: it is saved as one change, or not at all. read_portfolio lists the holdings to " +
+        "sort, sometimes with a group that seems to fit. Only on the user's word: never pick a " +
+        "group or a share for them, or to make the target look met. A portfolio or holding " +
+        'marked "no target" belongs to no group, and is left out of the stocks share unless ' +
+        "`stocks` says how it counts. Nothing is bought or sold and no limit changes. Applies " +
         "immediately; the user can undo it.",
       inputSchema: z.object({
-        holding: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe(
-            "The holding's code, or a cash account's name. Omit for a whole \"no target\" portfolio.",
-          ),
-        portfolio: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe(
-            'Its portfolio (name or id). Needed for what is marked "no target", and when a code or an account name is in several.',
-          ),
-        group: z
-          .string()
-          .trim()
-          .min(1)
-          .nullable()
-          .optional()
-          .describe('A group\'s id or name, or "Part / Group". null: not in a group.'),
-        stocks: pct
-          .nullable()
-          .optional()
-          .describe("How much of it is stocks, in %. null: take back what was said."),
+        sorts: z.array(sortItem).min(1).max(100).describe("One for each holding or portfolio."),
         model: z
           .string()
           .trim()
@@ -312,79 +385,27 @@ export function registerSortTool(server: McpServer, w: WriteContext): void {
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
-    ({ holding, portfolio, group, stocks, model }) =>
+    ({ sorts, model }) =>
       write(
-        "sort_target_holding",
-        { holding, portfolio, group, stocks, model },
+        "sort_target_holdings",
+        { sorts, model },
         (step) => {
-          if (group === undefined && stocks === undefined)
-            throw new ToolInputError("Give `group`, `stocks` or both.");
           const target = sortedTemplate(model);
           const before = getOwnModelRow(target.id);
-          const rules = target.rules;
+          const { rules } = target;
           if (!before || !rules) throw new ToolInputError(`"${target.name}" can't be changed.`);
 
-          const bucket = portfolio === undefined ? null : onePortfolio(portfolio);
-          const held = holding === undefined ? null : findHeld(holding, bucket?.id);
-          if (!held && !bucket) throw new ToolInputError("Give `holding`, `portfolio` or both.");
-          if (!held && group !== undefined)
-            throw new ToolInputError("Only a holding goes in a group; give `holding`.");
-          if (!held && !bucket?.noTarget)
-            throw new ToolInputError(
-              `"${bucket?.name}" isn't marked "no target", so its holdings count by what they are.`,
-            );
-          const home = held ? listBuckets().find((b) => b.id === held.bucketId) : bucket;
-          const marked = held && (home?.noTarget || held.noTarget);
-          if (marked && group !== undefined)
-            throw new ToolInputError(
-              `${held.ticker} is marked "no target", so it is in no group already. Give \`stocks\` alone.`,
-            );
-          if (held && home?.noTarget)
-            throw new ToolInputError(
-              `The whole "${home.name}" portfolio is marked "no target". Omit \`holding\` to say how the portfolio counts.`,
-            );
-
-          if (held && !marked && stocks != null && held.assetClass === "cash")
-            throw new ToolInputError(`${held.ticker} is cash, so none of it counts as stocks.`);
-
-          const fundRef = held ? refFor(held) : undefined;
+          // Every one is read before any is saved, and a refusal undoes the whole call.
+          const read = sorts.map((item) => readSort(rules, item));
+          const twice = read.find((r, i) => read.findIndex((o) => o.key === r.key) !== i);
+          if (twice) throw new ToolInputError(`${twice.what} is given twice. Nothing was saved.`);
           step.editing(1);
-          const after = refusable(() =>
-            sortInTarget(target.id, {
-              ...(group !== undefined && fundRef
-                ? {
-                    place: {
-                      fund: fundRef,
-                      groupId: group === null ? null : groupId(rules, group),
-                    },
-                  }
-                : {}),
-              ...(stocks !== undefined
-                ? {
-                    count: {
-                      ...(!held || held.noTarget ? { portfolioId: home?.id } : {}),
-                      fund: fundRef,
-                      stocks,
-                    },
-                  }
-                : {}),
-            }),
-          );
+          let after: ReturnType<typeof sortInTarget>;
+          for (const { change } of read) after = refusable(() => sortInTarget(target.id, change));
           if (!after) throw new ToolInputError(`"${target.name}" can't be changed.`);
-          const what = held ? held.ticker : `the "${home?.name}" portfolio`;
-          const place =
-            group === undefined
-              ? []
-              : group === null
-                ? ["not in a group"]
-                : [`in ${groupName(rules, groupId(rules, group))}`];
-          const count =
-            stocks === undefined
-              ? []
-              : stocks === null
-                ? ["with no stocks share of its own"]
-                : [`as ${stocks}% stocks`];
-          const summary = `Sorted ${what} in the target "${target.name}": ${[...place, ...count].join(", ")}`;
+
+          const what = read.length === 1 ? read[0].what : `${read.length} holdings`;
+          const summary = `Sorted ${what} in the target "${target.name}": ${sortsInWords(read)}`;
           const changeId = step.log(summary, { kind: "model_edit", before, after });
           return ok(`${summary}.`, {
             id: after.id,

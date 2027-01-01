@@ -82,7 +82,7 @@ const WRITE_NOTE = [
 ].join("\n");
 
 const EDIT_NOTE = [
-  "It can also edit and delete existing data by id: edit_transactions and delete_transactions (ids from read_transactions), edit_journal_entry and delete_journal_entries (ids from read_journal), edit_plan and remove_from_plan (text as read_plan shows it), and set targets: edit_target_model and set_target (ids from read_target_models), and sort_target_holding for where one holding belongs in a target made of rules.",
+  "It can also edit and delete existing data by id: edit_transactions and delete_transactions (ids from read_transactions), edit_journal_entry and delete_journal_entries (ids from read_journal), edit_plan and remove_from_plan (text as read_plan shows it), and set targets: edit_target_model and set_target (ids from read_target_models), and sort_target_holdings for where holdings belong in a target made of rules.",
   'It can also change what counts toward the target and the return, only when the user says so: mark a portfolio or holding "no target", or clear that (set_no_target), and set whether a cash account is investable or reserved (set_cash_purpose).',
   `Edit or delete only what the user asked to change. Deletes name specific rows, at most ${MCP_LIMITS.maxDeleteRowsPerCall} per call; there is no delete-all.`,
   `Each app may make ${MCP_LIMITS.changesPerHour} changes an hour and ${MCP_LIMITS.changesPerDay} a day, and delete ${MCP_LIMITS.deletedRowsPerDay} rows and edit ${MCP_LIMITS.editedRowsPerDay} rows a day; a refusal says when the limit frees up.`,

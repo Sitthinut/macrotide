@@ -172,6 +172,9 @@ async function call(
   return res;
 }
 
+const sortOne = (userId: string, { model, ...item }: Record<string, unknown>) =>
+  call(userId, "sort_target_holdings", { ...(model ? { model } : {}), sorts: [item] });
+
 function ownModel(userId: string, name = "Alice mix"): string {
   return asUser(userId, () =>
     createModelPortfolio({
@@ -495,7 +498,7 @@ describe("a target made of rules", () => {
       hold("Savings", 100, "cash");
     });
     const before = rulesOf(id);
-    const res = await call(alice, "sort_target_holding", {
+    const res = await sortOne(alice, {
       holding: "example-new",
       group: "World / Rest",
       stocks: 60,
@@ -517,12 +520,53 @@ describe("a target made of rules", () => {
     expect(undo()).toEqual({ ok: true });
     expect(rulesOf(id)).toEqual(before);
 
-    await call(alice, "sort_target_holding", { holding: "Savings", group: null });
+    await sortOne(alice, { holding: "Savings", group: null });
     expect(rulesOf(id)?.outside).toEqual([{ code: "Savings", bucketId: bucketOf(alice) }]);
     const asStocks = { holding: "Savings", stocks: 60 };
-    expect(text(await call(alice, "sort_target_holding", asStocks))).toContain("is cash");
-    await call(alice, "sort_target_holding", { holding: "Savings", group: "US" });
+    expect(text(await sortOne(alice, asStocks))).toContain("is cash");
+    await sortOne(alice, { holding: "Savings", group: "US" });
     expect(rulesOf(id)?.outside).toEqual([]);
+  });
+
+  it("sorts several holdings as one change with one undo, or none of them", async () => {
+    const id = await create();
+    asUser(alice, () => {
+      upsertPlan({ markdown: "", selectedModelId: id });
+      hold("EXAMPLE-NEW");
+      hold("EXAMPLE-OLD");
+      hold("EXAMPLE-MIX");
+      hold("Savings", 100, "cash");
+    });
+    const before = rulesOf(id);
+    const logged = latestChange(alice).id;
+    const sorts = [
+      { holding: "EXAMPLE-OLD", group: null },
+      { holding: "EXAMPLE-NEW", group: "World / Rest" },
+      { holding: "Savings", group: null },
+      { holding: "EXAMPLE-MIX", stocks: 60 },
+    ];
+    for (const bad of [
+      { holding: "EXAMPLE-NOT-HELD", group: null },
+      { holding: "Savings", stocks: 50 },
+      { holding: "example-new", group: "US" },
+    ]) {
+      const refused = await call(alice, "sort_target_holdings", { sorts: [...sorts, bad] });
+      expect(isError(refused)).toBe(true);
+      expect(rulesOf(id)).toEqual(before);
+    }
+    expect(latestChange(alice).id).toBe(logged);
+
+    const res = await call(alice, "sort_target_holdings", { sorts });
+    expect(text(res)).toContain(
+      'Sorted 4 holdings in the target "My rules": EXAMPLE-OLD, Savings: not in a group; ' +
+        "EXAMPLE-NEW: in World / Rest; EXAMPLE-MIX: as 60% stocks",
+    );
+    const after = rulesOf(id);
+    expect(after?.outside.map((f) => f.code)).toEqual(["EXAMPLE-OLD", "Savings"]);
+    expect(after?.parts[0].groups[1].funds.map((f) => f.code)).toContain("EXAMPLE-NEW");
+    expect(after?.countAs).toMatchObject([{ fund: { code: "EXAMPLE-MIX" }, stocks: 60 }]);
+    expect(undo()).toEqual({ ok: true });
+    expect(rulesOf(id)).toEqual(before);
   });
 
   it("asks which one when two portfolios share a name", async () => {
@@ -550,7 +594,7 @@ describe("a target made of rules", () => {
       upsertPlan({ markdown: "", selectedModelId: id });
       hold("EXAMPLE-X", 100, "cash");
     });
-    await call(alice, "sort_target_holding", { holding: "EXAMPLE-X", group: null });
+    await sortOne(alice, { holding: "EXAMPLE-X", group: null });
     asUser(alice, () => {
       createBucket({
         ...getBucket(bucketOf(alice)),
@@ -566,7 +610,7 @@ describe("a target made of rules", () => {
         avgCost: 1,
       });
     });
-    const res = await call(alice, "sort_target_holding", {
+    const res = await sortOne(alice, {
       holding: "EXAMPLE-X",
       portfolio: "Second",
       group: "US",
@@ -586,26 +630,26 @@ describe("a target made of rules", () => {
       hold("EXAMPLE-KEPT");
     });
     const count = { portfolio: "Alice-Portfolio", stocks: 60 };
-    expect(isError(await call(alice, "sort_target_holding", count))).toBe(true);
+    expect(isError(await sortOne(alice, count))).toBe(true);
     await call(alice, "set_no_target", { portfolio: "Alice-Portfolio", noTarget: true });
     const marked = rulesOf(id);
     const grouped = { holding: "EXAMPLE-KEPT", group: "US" };
-    expect(isError(await call(alice, "sort_target_holding", grouped))).toBe(true);
+    expect(isError(await sortOne(alice, grouped))).toBe(true);
     expect(rulesOf(id)).toEqual(marked);
     // The same fund may count in another portfolio, where "not in a group" would take its group away.
     const none = { holding: "EXAMPLE-KEPT", group: null };
-    expect(isError(await call(alice, "sort_target_holding", none))).toBe(true);
+    expect(isError(await sortOne(alice, none))).toBe(true);
     expect(rulesOf(id)).toEqual(marked);
-    expect(isError(await call(alice, "sort_target_holding", count))).toBe(false);
+    expect(isError(await sortOne(alice, count))).toBe(false);
     expect(rulesOf(id)?.countAs).toEqual([{ portfolioId: bucketOf(alice), stocks: 60 }]);
-    await call(alice, "sort_target_holding", { ...count, stocks: null });
+    await sortOne(alice, { ...count, stocks: null });
     expect(rulesOf(id)?.countAs).toEqual([]);
   });
 
   it("never reaches another user's target or holdings", async () => {
     const id = await create();
     const sort = { model: id, holding: "EXAMPLE-NEW", group: "US" };
-    expect(isError(await call(bob, "sort_target_holding", sort))).toBe(true);
+    expect(isError(await sortOne(bob, sort))).toBe(true);
     expect(isError(await call(bob, "edit_target_model", { model: id, rules: RULES }))).toBe(true);
     asUser(bob, () =>
       createHoldingViaLedger({
@@ -618,7 +662,7 @@ describe("a target made of rules", () => {
       }),
     );
     const theirs = { model: id, holding: "EXAMPLE-BOB", group: "US" };
-    expect(isError(await call(alice, "sort_target_holding", theirs))).toBe(true);
+    expect(isError(await sortOne(alice, theirs))).toBe(true);
     const counted = { ...RULES, countAs: [{ portfolio: bucketOf(bob), stocks: 50 }] };
     expect(isError(await call(alice, "edit_target_model", { model: id, rules: counted }))).toBe(
       true,

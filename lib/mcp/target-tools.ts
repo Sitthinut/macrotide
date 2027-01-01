@@ -345,7 +345,7 @@ function requireHolding(bucket: Bucket, ref: string) {
   return matches[0];
 }
 
-/** edit_target_model, sort_target_holding, set_no_target and set_target: they change what exists, so they need
+/** edit_target_model, sort_target_holdings, set_no_target and set_target: they change what exists, so they need
  * `macrotide:edit`. */
 export function registerTargetEditTools(server: McpServer, w: WriteContext): void {
   const write = makeWriter(w);
@@ -361,7 +361,7 @@ export function registerTargetEditTools(server: McpServer, w: WriteContext): voi
         "target using it measures drift against the new mix. A template made of `rules` takes the " +
         "whole of its rules instead: read them (read_target_models, detail='full'), change only " +
         "what the user asked and send all of them back. To only say where a holding belongs, use " +
-        "sort_target_holding. A template keeps its kind. Built-in templates are read-only: " +
+        "sort_target_holdings. A template keeps its kind. Built-in templates are read-only: " +
         "copy one with create_target_model (basedOn) instead. Applies immediately; the user can " +
         "undo it.",
       inputSchema: z.object({
