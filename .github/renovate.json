@@ -36,6 +36,11 @@
       "groupSlug": "all-minor-patch"
     },
     {
+      "description": "Packages listed only under `overrides`: rewrite the override itself. A lockfile-only update runs `npm install <package>@<version>`, which npm refuses for an overridden package (EOVERRIDE), and the whole grouped PR loses its lockfile",
+      "matchDepTypes": ["overrides"],
+      "rangeStrategy": "bump"
+    },
+    {
       "description": "better-auth pins its @better-auth/* packages to its exact version (peer deps), so they only resolve when bumped together. Auth changes can pass typecheck/build and still break sign-in, so they get their own PR",
       "matchPackageNames": ["better-auth", "@better-auth/**"],
       "groupName": "better-auth",
