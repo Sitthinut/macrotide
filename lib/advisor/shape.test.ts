@@ -399,14 +399,12 @@ describe("shapeForModel registry", () => {
 });
 
 describe("hedgingCostNote", () => {
-  it.each([
-    "full",
-    "partial",
-    "discretionary",
-    "per-class",
-  ])("says hedging isn't in the cost when a fund's policy is %s", (policy) => {
-    expect(hedgingCostNote(["none", policy])).toBe(HEDGING_COST_NOTE);
-  });
+  it.each(["full", "partial", "discretionary", "per-class"])(
+    "says hedging isn't in the cost when a fund's policy is %s",
+    (policy) => {
+      expect(hedgingCostNote(["none", policy])).toBe(HEDGING_COST_NOTE);
+    },
+  );
 
   it("adds nothing when no fund is known to hedge", () => {
     expect(hedgingCostNote(["none", "unknown", null, undefined])).toBeNull();

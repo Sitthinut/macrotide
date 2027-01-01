@@ -35,8 +35,7 @@ function holdLargeBody(): () => void {
 }
 
 export type JsonBodyResult =
-  | { ok: true; value: unknown }
-  | { ok: false; reason: "too_large" | "bad_json" };
+  { ok: true; value: unknown } | { ok: false; reason: "too_large" | "bad_json" };
 
 /** The body's bytes (empty when there is none), or null past `maxBytes`. */
 async function readBytes(
@@ -96,8 +95,7 @@ export async function readJsonBody(req: Request, maxBytes: number): Promise<Json
 }
 
 export type FormBodyResult =
-  | { ok: true; value: FormData }
-  | { ok: false; reason: "too_large" | "bad_form" };
+  { ok: true; value: FormData } | { ok: false; reason: "too_large" | "bad_form" };
 
 /** A multipart form, read with the same cap. */
 export async function readFormBody(req: Request, maxBytes: number): Promise<FormBodyResult> {

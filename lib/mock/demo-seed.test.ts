@@ -146,26 +146,29 @@ describe("seedDemoData (app-only demo DB)", () => {
     ["today", null],
     ["a year on", "2027-12-11"],
     ["three years on", "2029-07-01"],
-  ])("the three most-recent ledger rows are a cash/fund mix (two fund dividends, then cash), %s", (_label, day) => {
-    if (day) {
-      vi.useFakeTimers({ toFake: ["Date"] });
-      vi.setSystemTime(new Date(`${day}T12:00:00Z`));
-    }
-    const { sqlite, db } = freshDb();
-    seedDemoData(db);
+  ])(
+    "the three most-recent ledger rows are a cash/fund mix (two fund dividends, then cash), %s",
+    (_label, day) => {
+      if (day) {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date(`${day}T12:00:00Z`));
+      }
+      const { sqlite, db } = freshDb();
+      seedDemoData(db);
 
-    // Newest first, mirroring the "Recently recorded" peek (ORDER BY tradeDate, id).
-    const recent = sqlite
-      .prepare(
-        "SELECT kind, quote_source FROM transactions ORDER BY trade_date DESC, id DESC LIMIT 3",
-      )
-      .all() as Array<{ kind: string; quote_source: string }>;
-    expect(recent.map((r) => r.quote_source)).toEqual([
-      "thai_mutual_fund",
-      "thai_mutual_fund",
-      "cash",
-    ]);
-    expect(recent[0].kind).toBe("dividend");
-    expect(recent[2].kind).toBe("cash_balance");
-  });
+      // Newest first, mirroring the "Recently recorded" peek (ORDER BY tradeDate, id).
+      const recent = sqlite
+        .prepare(
+          "SELECT kind, quote_source FROM transactions ORDER BY trade_date DESC, id DESC LIMIT 3",
+        )
+        .all() as Array<{ kind: string; quote_source: string }>;
+      expect(recent.map((r) => r.quote_source)).toEqual([
+        "thai_mutual_fund",
+        "thai_mutual_fund",
+        "cash",
+      ]);
+      expect(recent[0].kind).toBe("dividend");
+      expect(recent[2].kind).toBe("cash_balance");
+    },
+  );
 });

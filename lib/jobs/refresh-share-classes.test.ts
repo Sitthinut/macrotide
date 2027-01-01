@@ -120,36 +120,36 @@ describe("a code that several funds claim", () => {
     const A = profile("P-A", "SHARED");
     const B = profile("P-B", "SHARED");
 
-    it.each([
-      { feed: [A, B] },
-      { feed: [B, A] },
-    ])("stays with the fund that already holds it", async ({ feed }) => {
-      seedFund("P-A", "SHARED", { status, regisDate: "2020-01-01" });
-      await refresh([A]);
-      seedFund("P-B", "SHARED", { status, regisDate: "2024-01-01" });
-      await refresh(feed);
-      expect(ownerOf("SHARED")).toBe("P-A");
-    });
+    it.each([{ feed: [A, B] }, { feed: [B, A] }])(
+      "stays with the fund that already holds it",
+      async ({ feed }) => {
+        seedFund("P-A", "SHARED", { status, regisDate: "2020-01-01" });
+        await refresh([A]);
+        seedFund("P-B", "SHARED", { status, regisDate: "2024-01-01" });
+        await refresh(feed);
+        expect(ownerOf("SHARED")).toBe("P-A");
+      },
+    );
 
-    it.each([
-      { feed: [A, B] },
-      { feed: [B, A] },
-    ])("goes to the latest registered when nobody holds it", async ({ feed }) => {
-      seedFund("P-A", "SHARED", { status, regisDate: "2024-01-01" });
-      seedFund("P-B", "SHARED", { status, regisDate: "2020-01-01" });
-      await refresh(feed);
-      expect(ownerOf("SHARED")).toBe("P-A");
-    });
+    it.each([{ feed: [A, B] }, { feed: [B, A] }])(
+      "goes to the latest registered when nobody holds it",
+      async ({ feed }) => {
+        seedFund("P-A", "SHARED", { status, regisDate: "2024-01-01" });
+        seedFund("P-B", "SHARED", { status, regisDate: "2020-01-01" });
+        await refresh(feed);
+        expect(ownerOf("SHARED")).toBe("P-A");
+      },
+    );
 
-    it.each([
-      { feed: [A, B] },
-      { feed: [B, A] },
-    ])("falls back to the project id when the dates don't tell them apart", async ({ feed }) => {
-      seedFund("P-A", "SHARED", { status });
-      seedFund("P-B", "SHARED", { status });
-      await refresh(feed);
-      expect(ownerOf("SHARED")).toBe("P-B");
-    });
+    it.each([{ feed: [A, B] }, { feed: [B, A] }])(
+      "falls back to the project id when the dates don't tell them apart",
+      async ({ feed }) => {
+        seedFund("P-A", "SHARED", { status });
+        seedFund("P-B", "SHARED", { status });
+        await refresh(feed);
+        expect(ownerOf("SHARED")).toBe("P-B");
+      },
+    );
   });
 
   it("a partial feed that misses the active fund doesn't hand the code back", async () => {
@@ -160,16 +160,16 @@ describe("a code that several funds claim", () => {
     expect(ownerOf("REUSED")).toBe("P-ACTIVE");
   });
 
-  it.each([
-    "active",
-    "inactive",
-  ] as const)("a partial feed doesn't move a code between two %s funds", async (status) => {
-    seedFund("P-A", "SHARED", { status });
-    seedFund("P-B", "SHARED", { status });
-    await refresh([profile("P-A", "SHARED")]);
-    await refresh([profile("P-B", "SHARED")]);
-    expect(ownerOf("SHARED")).toBe("P-A");
-  });
+  it.each(["active", "inactive"] as const)(
+    "a partial feed doesn't move a code between two %s funds",
+    async (status) => {
+      seedFund("P-A", "SHARED", { status });
+      seedFund("P-B", "SHARED", { status });
+      await refresh([profile("P-A", "SHARED")]);
+      await refresh([profile("P-B", "SHARED")]);
+      expect(ownerOf("SHARED")).toBe("P-A");
+    },
+  );
 
   it("a feed cut inside the active fund's classes doesn't hand a code to a closed fund", async () => {
     seedFund("P-ACTIVE", "FAMILY");

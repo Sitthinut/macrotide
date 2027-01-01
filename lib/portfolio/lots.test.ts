@@ -553,42 +553,40 @@ describe.each(METHODS)("reduceLots — rules shared by both methods (%s)", (meth
     expect(cash.basisTimeline.map((p) => p.netInvested)).toEqual([0, 0, 0]);
   });
 
-  it.each([
-    undefined,
-    null,
-    0,
-    -3,
-  ])("skips a trade or split whose units are %s, with a warning", (units) => {
-    const r = fold(
-      { kind: "buy", units: 10, amount: -100 },
-      { kind: "buy", units, amount: -50 },
-      { kind: "sell", units, amount: 50 },
-      { kind: "split", units, amount: 0 },
-    );
-    expect(r.positions).toEqual([{ ticker: A, units: 10, costBasis: 100, avgCost: 10 }]);
-    expect(r.realized).toEqual([]);
-    expect(last(r)?.netInvested).toBe(100);
-    expect(r.warnings).toEqual([
-      {
-        code: "missing_units",
-        ticker: A,
-        tradeDate: "2024-01-02",
-        detail: "buy has no positive units",
-      },
-      {
-        code: "missing_units",
-        ticker: A,
-        tradeDate: "2024-01-03",
-        detail: "sell has no positive units",
-      },
-      {
-        code: "missing_ratio",
-        ticker: A,
-        tradeDate: "2024-01-04",
-        detail: "split has no positive ratio (set units = post:pre ratio)",
-      },
-    ]);
-  });
+  it.each([undefined, null, 0, -3])(
+    "skips a trade or split whose units are %s, with a warning",
+    (units) => {
+      const r = fold(
+        { kind: "buy", units: 10, amount: -100 },
+        { kind: "buy", units, amount: -50 },
+        { kind: "sell", units, amount: 50 },
+        { kind: "split", units, amount: 0 },
+      );
+      expect(r.positions).toEqual([{ ticker: A, units: 10, costBasis: 100, avgCost: 10 }]);
+      expect(r.realized).toEqual([]);
+      expect(last(r)?.netInvested).toBe(100);
+      expect(r.warnings).toEqual([
+        {
+          code: "missing_units",
+          ticker: A,
+          tradeDate: "2024-01-02",
+          detail: "buy has no positive units",
+        },
+        {
+          code: "missing_units",
+          ticker: A,
+          tradeDate: "2024-01-03",
+          detail: "sell has no positive units",
+        },
+        {
+          code: "missing_ratio",
+          ticker: A,
+          tradeDate: "2024-01-04",
+          detail: "split has no positive ratio (set units = post:pre ratio)",
+        },
+      ]);
+    },
+  );
 
   it.each([undefined, null, 0, -3])("ignores a cash move whose units are %s", (units) => {
     const r = fold(
@@ -783,17 +781,13 @@ describe.each(METHODS)("reduceLots — rules shared by both methods (%s)", (meth
     expect(small.positions).toEqual([{ ticker: A, units: 0.0005, costBasis: 1, avgCost: 2000 }]);
   });
 
-  it.each([
-    undefined,
-    null,
-    0,
-    -30,
-    Number.NaN,
-    Number.POSITIVE_INFINITY,
-  ])("values cash at face when its rate is %s", (fxToThb) => {
-    const r = fold({ kind: "deposit", units: 10, amount: -10, fxToThb });
-    expect(r.positions).toEqual([{ ticker: A, units: 10, costBasis: 10, avgCost: 1 }]);
-  });
+  it.each([undefined, null, 0, -30, Number.NaN, Number.POSITIVE_INFINITY])(
+    "values cash at face when its rate is %s",
+    (fxToThb) => {
+      const r = fold({ kind: "deposit", units: 10, amount: -10, fxToThb });
+      expect(r.positions).toEqual([{ ticker: A, units: 10, costBasis: 10, avgCost: 1 }]);
+    },
+  );
 
   it("flags withdrawing more cash than is held and books no gain", () => {
     const r = fold(

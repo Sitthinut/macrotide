@@ -559,38 +559,41 @@ describe("splitting a cash account over MCP", () => {
   it.each([
     ["without a recent sale", undefined, 3],
     ["with a fund sold in the 30 days before", 20, 4],
-  ])("moves no money, scores only what stays, and undoes step by step, %s", async (_, sale, rows) => {
-    seedLedger(sale);
-    const before = await figures();
-    expect(before.irr).toBeGreaterThan(0);
+  ])(
+    "moves no money, scores only what stays, and undoes step by step, %s",
+    async (_, sale, rows) => {
+      seedLedger(sale);
+      const before = await figures();
+      expect(before.irr).toBeGreaterThan(0);
 
-    expect(isError(await split())).toBe(false);
-    const halves = await figures();
-    expect(money(halves)).toEqual(money(before));
-    expect(halves.reserved).toBe(0);
-    expect(halves.accounts).toEqual([
-      ["Emergency", 2000, "investable"],
-      ["Main", 3000, "investable"],
-    ]);
+      expect(isError(await split())).toBe(false);
+      const halves = await figures();
+      expect(money(halves)).toEqual(money(before));
+      expect(halves.reserved).toBe(0);
+      expect(halves.accounts).toEqual([
+        ["Emergency", 2000, "investable"],
+        ["Main", 3000, "investable"],
+      ]);
 
-    expect(isError(await reserve())).toBe(false);
-    const done = await figures();
-    expect(money(done)).toEqual(money(before));
-    expect(done.reserved).toBe(2000);
-    // 3,000 over the total without the reserve.
-    expect(done.idle).toBeCloseTo((3000 / (before.total - 2000)) * 100, 1);
-    expect(done.accounts).toEqual([
-      ["Emergency", 2000, "reserved"],
-      ["Main", 3000, "investable"],
-    ]);
+      expect(isError(await reserve())).toBe(false);
+      const done = await figures();
+      expect(money(done)).toEqual(money(before));
+      expect(done.reserved).toBe(2000);
+      // 3,000 over the total without the reserve.
+      expect(done.idle).toBeCloseTo((3000 / (before.total - 2000)) * 100, 1);
+      expect(done.accounts).toEqual([
+        ["Emergency", 2000, "reserved"],
+        ["Main", 3000, "investable"],
+      ]);
 
-    expect(undoLatest()).toEqual({ ok: true });
-    expect(await figures()).toEqual(halves);
-    expect(undoLatest()).toEqual({ ok: true });
-    expect(await figures()).toEqual(before);
-    expect(marksOf(alice)).toEqual([]);
-    expect(asUser(alice, () => listTransactionsByBucket(bucketOf(alice)))).toHaveLength(rows);
-  });
+      expect(undoLatest()).toEqual({ ok: true });
+      expect(await figures()).toEqual(halves);
+      expect(undoLatest()).toEqual({ ok: true });
+      expect(await figures()).toEqual(before);
+      expect(marksOf(alice)).toEqual([]);
+      expect(asUser(alice, () => listTransactionsByBucket(bucketOf(alice)))).toHaveLength(rows);
+    },
+  );
 
   it("says read_performance leaves the reserve out, and only when there is one", async () => {
     seedLedger();

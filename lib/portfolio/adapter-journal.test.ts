@@ -36,13 +36,10 @@ describe("adaptJournal", () => {
     expect(notes[0].url).toBe("http://example.com");
   });
 
-  it.each([
-    "javascript:alert(1)",
-    "data:text/html,x",
-    "#",
-    "not a link",
-    "",
-  ])("drops a link that isn't a web address: %s", (url) => {
-    expect(adaptJournal([entry({ kind: "reading", url })]).notes[0].url).toBeNull();
-  });
+  it.each(["javascript:alert(1)", "data:text/html,x", "#", "not a link", ""])(
+    "drops a link that isn't a web address: %s",
+    (url) => {
+      expect(adaptJournal([entry({ kind: "reading", url })]).notes[0].url).toBeNull();
+    },
+  );
 });

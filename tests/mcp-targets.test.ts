@@ -432,30 +432,30 @@ describe("set_no_target", () => {
     expect(marks().holdings).toEqual([]);
   });
 
-  it.each([
-    undefined,
-    "EXAMPLE-FUND-A",
-  ])("undoes newest first after on, off, on (holding: %s)", async (holding) => {
-    hold("EXAMPLE-FUND-A", "market");
-    hold("EXAMPLE-FUND-B", "market");
-    const on = () => (holding ? marks().holdings.length === 1 : marks().portfolio);
-    const set = async (noTarget: boolean) => {
-      await call(alice, "set_no_target", { portfolio: "Alice-Portfolio", holding, noTarget });
-      return latestChange(alice).id;
-    };
-    const undo = (id: string) => asUser(alice, () => undoChange(alice, id));
-    const ids = [await set(true), await set(false), await set(true)];
-    expect(undo(ids[0])).toMatchObject({ ok: false, error: "changed_since" });
-    expect(on()).toBe(true);
-    for (const [i, after] of [
-      [2, false],
-      [1, true],
-      [0, false],
-    ] as const) {
-      expect(undo(ids[i])).toEqual({ ok: true });
-      expect(on()).toBe(after);
-    }
-  });
+  it.each([undefined, "EXAMPLE-FUND-A"])(
+    "undoes newest first after on, off, on (holding: %s)",
+    async (holding) => {
+      hold("EXAMPLE-FUND-A", "market");
+      hold("EXAMPLE-FUND-B", "market");
+      const on = () => (holding ? marks().holdings.length === 1 : marks().portfolio);
+      const set = async (noTarget: boolean) => {
+        await call(alice, "set_no_target", { portfolio: "Alice-Portfolio", holding, noTarget });
+        return latestChange(alice).id;
+      };
+      const undo = (id: string) => asUser(alice, () => undoChange(alice, id));
+      const ids = [await set(true), await set(false), await set(true)];
+      expect(undo(ids[0])).toMatchObject({ ok: false, error: "changed_since" });
+      expect(on()).toBe(true);
+      for (const [i, after] of [
+        [2, false],
+        [1, true],
+        [0, false],
+      ] as const) {
+        expect(undo(ids[i])).toEqual({ ok: true });
+        expect(on()).toBe(after);
+      }
+    },
+  );
 
   it("refuses a cash account and names the tool for it", async () => {
     hold("EXAMPLE-SAVINGS", "cash");
