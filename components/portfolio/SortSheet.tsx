@@ -26,7 +26,8 @@ interface Answer {
 }
 const BLANK: Answer = { group: "", stocks: "" };
 
-const keyOf = (t: ToSort) => `${t.ref.bucketId ?? ""}:${t.code}`;
+/** The whole ref, since one code can be two funds, or a fund and a stock. */
+const keyOf = (t: ToSort) => JSON.stringify(t.ref);
 const typed = (a: Answer) => a.stocks.replace(/[%\s]/g, "");
 const groupsFor = (t: ToSort, groups: readonly Group[]) =>
   t.needsGroup ? groups.filter((g) => t.candidates?.includes(g.id) ?? true) : [];
@@ -99,7 +100,7 @@ export function SortSheet({
     }
   };
 
-  const groupField = (t: ToSort, id: string) => (
+  const groupField = (t: ToSort, id?: string) => (
     <select
       id={id}
       className="sheet-input"
@@ -119,7 +120,7 @@ export function SortSheet({
       <option value={NONE}>Not in a group</option>
     </select>
   );
-  const stocksField = (t: ToSort, id: string) => (
+  const stocksField = (t: ToSort, id?: string) => (
     <input
       id={id}
       className="sheet-input"
@@ -184,8 +185,8 @@ export function SortSheet({
           )}
         </div>
         <div className="sort-item__fields">
-          {mine.length > 0 && groupField(t, `sort-group-${keyOf(t)}`)}
-          {t.needsStocks && stocksField(t, `sort-stocks-${keyOf(t)}`)}
+          {mine.length > 0 && groupField(t)}
+          {t.needsStocks && stocksField(t)}
         </div>
       </div>
     );
