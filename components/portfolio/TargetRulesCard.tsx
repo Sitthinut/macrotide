@@ -8,10 +8,10 @@ import { useState } from "react";
 import { Icon } from "@/components/Icon";
 import { PrivateAmount, PrivateText } from "@/components/PrivateAmount";
 import { CountSheet } from "@/components/portfolio/CountSheet";
-import { saveSort } from "@/lib/fetchers/sort-target";
+import { SortSheet } from "@/components/portfolio/SortSheet";
 import { fmtTHBClean } from "@/lib/format";
 import type { GroupResult, RuleResult, RulesResult, ToSort } from "@/lib/portfolio/evaluate-rules";
-import { limitsShort, nowText, openText, rulesTitle, toSortText } from "@/lib/portfolio/rules-text";
+import { limitsShort, nowText, openText, rulesTitle } from "@/lib/portfolio/rules-text";
 import {
   type Counted,
   countedLines,
@@ -20,11 +20,12 @@ import {
 } from "@/lib/portfolio/rules-view";
 import type { Holding, ModelPortfolio } from "@/lib/static/types";
 
-/** Where a share is inside its allowed range. The text beside it says the same in words. */
+/**
+ * Where a share is inside its allowed range; the text beside it says the same in words. No
+ * mark while it isn't certain: a second stretch beside the allowed one reads as another limit.
+ */
 function Bar({ r, scale }: { r: RuleResult | GroupResult; scale: number }) {
   const at = (v: number) => `${Math.min(100, Math.max(0, (v / scale) * 100))}%`;
-  const low = Math.max(0, r.low);
-  const high = Math.min(scale, r.high);
   const from = r.min ?? 0;
   const to = r.max ?? scale;
   return (
@@ -33,14 +34,7 @@ function Bar({ r, scale }: { r: RuleResult | GroupResult; scale: number }) {
         className="rule-bar__range"
         style={{ left: at(from), width: `calc(${at(to)} - ${at(from)})` }}
       />
-      {r.now != null ? (
-        <span className="rule-bar__now" style={{ left: at(r.now) }} />
-      ) : high - low < scale ? (
-        <span
-          className="rule-bar__span"
-          style={{ left: at(low), width: `calc(${at(high)} - ${at(low)})` }}
-        />
-      ) : null}
+      {r.now != null && <span className="rule-bar__now" style={{ left: at(r.now) }} />}
     </span>
   );
 }
@@ -100,7 +94,7 @@ function Row({ line, detail }: { line: RuleLine; detail: string[] }) {
         </span>
       </span>
       <Bar r={r} scale={isRule ? scaleOf(r) : 100} />
-      <span className="num rule-row__now">
+      <span className="num rule-row__now" data-open={r.now == null || undefined}>
         {isRule && r.kind === "reserve" ? <PrivateAmount>{now}</PrivateAmount> : now}
       </span>
     </>
@@ -146,8 +140,7 @@ export function TargetRulesCard({
   label: (code: string) => string;
   portfolioName: (id: string) => string;
 }) {
-  const [saving, setSaving] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [sorting, setSorting] = useState<ToSort | null>(null);
   const [counting, setCounting] = useState<Counted | null>(null);
   const rules = model.rules;
   if (!rules) return null;
@@ -164,23 +157,50 @@ export function TargetRulesCard({
           : g.name,
   }));
 
-  const place = async (t: ToSort, groupId: string | null) => {
-    setSaving(t.code);
-    setError(null);
-    try {
-      await saveSort(model.id, { place: { fund: t.ref, groupId } });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't save this. Try again.");
-    } finally {
-      setSaving(null);
-    }
-  };
+  const title = rulesTitle(result, label);
+  // The summary says so only when a rule waits on it; then it comes first, and needs no heading.
+  const first = title.includes("to sort");
+  const named = (t: ToSort) =>
+    t.ref.bucketId
+      ? `Cash in ${portfolioName(t.ref.bucketId)}`
+      : t.name !== t.code
+        ? t.name
+        : undefined;
+  const toSort = result.toSort.length > 0 && (
+    <>
+      {!first && <div className="rule-head">Needs sorting</div>}
+      {result.toSort.map((t) => (
+        <div
+          key={`${t.ref.bucketId ?? ""}:${t.code}`}
+          className="rule-row row between"
+          style={{ gap: 10 }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <div className="rule-row__name">{label(t.code)}</div>
+            <div className="rule-row__line">
+              {named(t) && `${named(t)} · `}
+              <PrivateAmount>{fmtTHBClean(t.value)}</PrivateAmount>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn ghost sm"
+            aria-label={`Sort ${label(t.code)}`}
+            onClick={() => setSorting(t)}
+          >
+            Sort
+          </button>
+        </div>
+      ))}
+    </>
+  );
 
   return (
     <div className="card">
       <div className="rule-status">
-        <PrivateText>{rulesTitle(result, label)}</PrivateText>
+        <PrivateText>{title}</PrivateText>
       </div>
+      {first && toSort && <div className="rule-sort">{toSort}</div>}
       <div className="rule-list">
         <div className="rule-sections">
           {ruleSections(rules, result).map((s) => {
@@ -198,76 +218,7 @@ export function TargetRulesCard({
         </div>
       </div>
 
-      {result.toSort.length > 0 && (
-        <>
-          <div className="rule-head">Needs sorting</div>
-          {result.toSort.map((t) => {
-            const first = t.suggestion?.groupId;
-            const offered = t.candidates
-              ? groups.filter((g) => t.candidates?.includes(g.id))
-              : [...groups].sort((a, b) => Number(b.id === first) - Number(a.id === first));
-            return (
-              <div key={`${t.ref.bucketId ?? ""}:${t.code}`} className="rule-row">
-                <div className="row between" style={{ gap: 10, alignItems: "baseline" }}>
-                  <span className="rule-row__name">{label(t.code)}</span>
-                  <span className="num rule-row__now">
-                    <PrivateAmount>{fmtTHBClean(t.value)}</PrivateAmount>
-                  </span>
-                </div>
-                <div className="rule-row__line">
-                  {t.ref.bucketId
-                    ? `Cash in ${portfolioName(t.ref.bucketId)}, ${toSortText(t)}`
-                    : t.name !== t.code
-                      ? `${t.name}, ${toSortText(t)}`
-                      : `It ${toSortText(t)}`}
-                </div>
-                <div className="rule-choices">
-                  {t.needsGroup &&
-                    offered.map((g) => (
-                      <button
-                        key={g.id}
-                        type="button"
-                        className="chip"
-                        data-active={g.id === first || undefined}
-                        disabled={saving !== null}
-                        onClick={() => place(t, g.id)}
-                      >
-                        {g.name}
-                        {g.id === first && <span className="sr-only"> (suggested)</span>}
-                      </button>
-                    ))}
-                  {t.needsGroup && groups.length > 0 && (
-                    <button
-                      type="button"
-                      className="chip"
-                      disabled={saving !== null}
-                      onClick={() => place(t, null)}
-                    >
-                      Not in a group
-                    </button>
-                  )}
-                  {t.needsStocks && (
-                    <button
-                      type="button"
-                      className="chip"
-                      onClick={() =>
-                        setCounting({
-                          name: label(t.code),
-                          fund: t.ref,
-                          stocks: null,
-                          marked: false,
-                        })
-                      }
-                    >
-                      Set stocks %
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </>
-      )}
+      {!first && toSort}
 
       {counted.length > 0 && (
         <>
@@ -292,11 +243,14 @@ export function TargetRulesCard({
         </>
       )}
 
-      {error && (
-        <div role="alert" className="rule-row__line" style={{ color: "var(--loss)" }}>
-          {error}
-        </div>
-      )}
+      <SortSheet
+        modelId={model.id}
+        what={sorting}
+        name={sorting ? label(sorting.code) : ""}
+        detail={sorting ? named(sorting) : undefined}
+        groups={groups.filter((g) => sorting?.candidates?.includes(g.id) ?? true)}
+        onClose={() => setSorting(null)}
+      />
       <CountSheet modelId={model.id} what={counting} onClose={() => setCounting(null)} />
     </div>
   );

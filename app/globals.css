@@ -2674,6 +2674,9 @@ button.rule-line {
   font-size: 12px;
   color: var(--ink-soft);
 }
+.rule-row__now[data-open] {
+  color: var(--muted);
+}
 .rule-row__line {
   font-size: 11.5px;
   line-height: 1.45;
@@ -2693,19 +2696,11 @@ button.rule-line {
   border-radius: var(--r-full);
   background: var(--card-soft);
 }
-.rule-bar__range,
-.rule-bar__span {
+.rule-bar__range {
   position: absolute;
   inset-block: 0;
   border-radius: var(--r-full);
-}
-.rule-bar__range {
   background: color-mix(in srgb, var(--accent) 35%, var(--card-soft));
-}
-/* Not certain yet: the whole stretch it could be in. */
-.rule-bar__span {
-  inset-block: 2px;
-  background: color-mix(in srgb, var(--ink) 45%, transparent);
 }
 .rule-bar__now {
   position: absolute;
@@ -2722,9 +2717,35 @@ button.rule-line {
   gap: 6px;
   margin-top: 7px;
 }
-.rule-choices .chip[data-active="true"] {
+/* Sorting comes first while a rule waits on it. */
+.rule-sort {
+  margin-bottom: 20px;
+}
+/* A short list to pick one from, one to a line. */
+.pick-list {
+  display: grid;
+  gap: 6px;
+}
+.pick-list button {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pick-list button[data-active="true"] {
   border-color: var(--accent);
-  color: var(--accent-ink);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.segment-note {
+  margin-left: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
 }
 .rule-summary {
   display: grid;
