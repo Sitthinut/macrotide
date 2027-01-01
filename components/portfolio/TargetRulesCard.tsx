@@ -44,7 +44,8 @@ function Bar({ r, scale }: { r: RuleResult | GroupResult; scale: number }) {
  * with only a most put it halfway, so under and over read the same in each of them.
  */
 function scaleOf(r: RuleResult): number {
-  if (r.min == null && r.max) return r.max * 2;
+  // A small limit gets room to show a share past it, but no share goes past 100%.
+  if (r.min == null && r.max) return Math.min(100, r.max * 2);
   if (r.kind === "reserve") return Math.max((r.min ?? 0) * 1.5, r.low * 1.1);
   return 100;
 }
