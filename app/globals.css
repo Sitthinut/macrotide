@@ -2562,7 +2562,7 @@ button.chip {
   margin-bottom: 4px;
 }
 .rule-head {
-  margin-top: 12px;
+  margin-top: 20px;
   font-size: 13px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -2570,13 +2570,20 @@ button.chip {
 .rule-list {
   container-type: inline-size;
 }
+/* Rows of one part sit close; the wider gap around a part says where it starts and ends. */
+.rule-list > :first-child > .rule-head {
+  margin-top: 8px;
+}
+.rule-list > :has(> .rule-head) + :not(:has(> .rule-head)) {
+  margin-top: 20px;
+}
 .rule-line {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
-  gap: 8px 12px;
+  gap: 6px 12px;
   width: 100%;
-  padding: 9px 0;
+  padding: 5px 0;
   border: 0;
   background: none;
   color: inherit;
@@ -2607,7 +2614,7 @@ button.rule-line {
   transform: rotate(90deg);
 }
 .rule-line__more {
-  padding-bottom: 8px;
+  padding-bottom: 5px;
 }
 @container (min-width: 560px) {
   .rule-line {
@@ -2628,6 +2635,9 @@ button.rule-line {
 }
 .rule-row {
   padding: 9px 0;
+}
+.rule-row.row {
+  padding: 5px 0;
 }
 .rule-row__name {
   display: inline-flex;
@@ -2684,11 +2694,11 @@ button.rule-line {
 }
 .rule-bar__now {
   position: absolute;
-  top: -4px;
-  width: 3px;
-  height: 14px;
-  margin-left: -1.5px;
-  border-radius: 2px;
+  top: -2px;
+  width: 2px;
+  height: 10px;
+  margin-left: -1px;
+  border-radius: 1px;
   background: var(--ink);
 }
 .rule-choices {
