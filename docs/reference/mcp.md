@@ -177,6 +177,9 @@ old. `masterFee` names the ETF, its fee and when Macrotide last read its filings
 rest follow by own fee and `ordering` says how many of each there are. They are never
 ranked against each other, since a low own fee says nothing about the total.
 
+Currency hedging isn't in it. What hedging costs or earns shows up only in a fund's return, so
+the answer says so whenever one of the funds hedges.
+
 #### `compare_funds`
 
 Takes `codes` (one to eight share-class codes; one gives that class's full facts). Every

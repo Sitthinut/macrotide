@@ -498,6 +498,8 @@ export interface FundsOutput {
   regionNote?: string | null;
   /** Says which results have no all-in cost that can be compared. */
   costNote?: string | null;
+  /** Says that no fee includes what hedging costs, when one of them hedges. */
+  hedgingNote?: string | null;
   /** Names the variants of the asked-for index that were left out. */
   variantNote?: string | null;
   message: string;
@@ -512,6 +514,16 @@ export const FX_HEDGING_LABEL: Record<string, string> = {
   "per-class": "currency: hedging differs by share class, see the factsheet",
   unknown: "currency: hedging unknown",
 };
+/** What no fee figure shows: hedging is paid for (or earned on) inside a fund's return. */
+export const HEDGING_COST_NOTE =
+  "Hedging isn't in any cost here, all-in cost included: what it costs or earns shows up only in " +
+  "the fund's return, and changes with the gap between foreign and Thai interest rates. Don't call " +
+  "a hedged fund cheaper to own than an unhedged one on fees alone.";
+
+/** The note, when at least one of these funds hedges; null when none is known to. */
+export const hedgingCostNote = (policies: readonly (string | null | undefined)[]): string | null =>
+  policies.some((p) => p != null && p !== "none" && p !== "unknown") ? HEDGING_COST_NOTE : null;
+
 const fxTag = (fxHedging: string | null | undefined) =>
   fxHedging ? (FX_HEDGING_LABEL[fxHedging] ?? FX_HEDGING_LABEL.unknown) : null;
 
@@ -562,7 +574,8 @@ export function fundsModelText(o: FundsOutput): string {
       : ""
   }:`;
   const lines = [head, ...o.funds.map(fundLine)];
-  for (const note of [o.costNote, o.regionNote, o.variantNote]) if (note) lines.push(note);
+  for (const note of [o.costNote, o.hedgingNote, o.regionNote, o.variantNote])
+    if (note) lines.push(note);
   return [...lines, CLASS_ACCESS_NOTE].join("\n");
 }
 
@@ -586,6 +599,8 @@ export interface CheaperOutput {
   referenceTerLabel?: string;
   /** Set when the input named a fund with several classes and one stood in for it. */
   referenceNote?: string | null;
+  /** Says that no fee includes what hedging costs, when one of them hedges. */
+  hedgingNote?: string | null;
   message: string;
 }
 
@@ -616,6 +631,7 @@ export function cheaperModelText(o: CheaperOutput): string {
     `Cheaper than ${held} (${o.count}, ${order}):`,
     ...lines,
     ...(o.referenceNote ? [o.referenceNote] : []),
+    ...(o.hedgingNote ? [o.hedgingNote] : []),
     CLASS_ACCESS_NOTE,
   ].join("\n");
 }

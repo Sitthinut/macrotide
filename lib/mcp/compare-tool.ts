@@ -3,7 +3,14 @@ import "server-only";
 // agent can choose between them without searching the web. Read only, catalog data only.
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { allInText, CLASS_ACCESS_NOTE, FX_HEDGING_LABEL, pct } from "@/lib/advisor/shape";
+import {
+  allInText,
+  CLASS_ACCESS_NOTE,
+  FX_HEDGING_LABEL,
+  HEDGING_COST_NOTE,
+  hedgingCostNote,
+  pct,
+} from "@/lib/advisor/shape";
 import { fundRow } from "@/lib/advisor/tools";
 import {
   byAllInCost,
@@ -37,6 +44,7 @@ const FACT_NOTES = {
     "After fees. 3- and 5-year figures are per year. Past returns don't predict future ones.",
   feeRank:
     "By the class's own fee, before any master fund's fee, among classes sold to the public.",
+  hedging: HEDGING_COST_NOTE,
 } as const;
 
 interface Compared {
@@ -338,7 +346,16 @@ function summaryText(
     lines.push(
       `Not in the catalog: ${notFound.join(", ")}. Look the code up with find_funds and a query.`,
     );
-  return [lines.join("\n"), ...funds.map(fundText), CLASS_ACCESS_NOTE].filter(Boolean).join("\n\n");
+  return [
+    lines.join("\n"),
+    ...funds.map(fundText),
+    hedgingCostNote(
+      funds.map((f) => (f.item.investRegion === "domestic" ? null : f.item.fxHedgingPolicy)),
+    ),
+    CLASS_ACCESS_NOTE,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 type ToolResult = {

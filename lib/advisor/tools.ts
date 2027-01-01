@@ -71,6 +71,7 @@ import {
   type CheaperOutput,
   CLASS_ACCESS_NOTE,
   type FundsOutput,
+  hedgingCostNote,
   type PerformanceOutput,
   type PortfolioOutput,
   shapeForModel,
@@ -1171,6 +1172,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
           ? `All-in cost isn't fully known, or is out of date, for ${unranked} of ` +
             `${items.length}: don't call those cheap on their own fee alone.`
           : null;
+      const hedgingNote = hedgingCostNote(items.map((i) => i.fxHedging));
 
       return {
         ok: true as const,
@@ -1180,6 +1182,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         cheapestAllInAbbr: cheapestTotal?.abbr ?? null,
         ordering: orderNote,
         costNote,
+        hedgingNote,
         costSources: COST_SOURCES,
         regionNote,
         variantNote,
@@ -1197,6 +1200,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
             : "No TER data available for these funds — suggest the user verify fees " +
               "on the fund factsheet before committing. ") +
           (costNote ? `${costNote} ` : "") +
+          (hedgingNote ? `${hedgingNote} ` : "") +
           (regionNote ? `${regionNote} ` : "") +
           (variantNote ? `${variantNote} ` : "") +
           CLASS_ACCESS_NOTE,
@@ -1320,6 +1324,10 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         hedgingDiffers: hedgingDiffers(held.item, f),
       }));
       const unsure = items.filter((i) => !i.cheaperInTotal).length;
+      const hedgingNote = hedgingCostNote([
+        held.item.investRegion === "domestic" ? null : held.item.fxHedgingPolicy,
+        ...items.map((i) => i.fxHedging),
+      ]);
       return {
         ok: true as const,
         count: items.length,
@@ -1327,6 +1335,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         ...reference,
         referenceTracks: tracks,
         cheapestAlternativeAbbr: items[0].abbr,
+        hedgingNote,
         message:
           `Found ${items.length} cheaper alternative${items.length === 1 ? "" : "s"} for ` +
           `${ref.abbr} (${ref.terLabel}) — all with a lower own fee. ` +
@@ -1337,6 +1346,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
             : "") +
           "Even a 0.5% TER difference compounds materially over a 10-year horizon — " +
           "present this as the fee-creep opportunity and offer to propose a switch. " +
+          (hedgingNote ? `${hedgingNote} ` : "") +
           `${CLASS_ACCESS_NOTE}${noteTail}`,
       };
     },
