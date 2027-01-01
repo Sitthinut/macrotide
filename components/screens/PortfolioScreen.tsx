@@ -476,7 +476,14 @@ function NamedCheckRow({ check, last }: { check: NamedCheck; last: boolean }) {
           {check.label}
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
-          <span style={{ fontSize: 12, color: "var(--ink-soft)", whiteSpace: "nowrap" }}>
+          <span
+            style={{
+              fontSize: 12,
+              color: "var(--ink-soft)",
+              textAlign: "right",
+              textWrap: "balance",
+            }}
+          >
             {check.value}
           </span>
           {/* Fixed-width, centred pill. One width across all statuses (sized to
