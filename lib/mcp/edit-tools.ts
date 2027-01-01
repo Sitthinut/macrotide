@@ -27,7 +27,13 @@ import {
   type JournalEntryUpdate,
   updateJournalEntry,
 } from "@/lib/db/queries/journal";
-import { LISTED_ON, ListingChoiceError, resolveListings } from "@/lib/db/queries/listed-codes";
+import {
+  LISTED_ON,
+  ListingChoiceError,
+  learnSetCodes,
+  resolveListings,
+  unlistedWarnings,
+} from "@/lib/db/queries/listed-codes";
 import { getPlan, upsertPlan } from "@/lib/db/queries/plan";
 import { holdingRowsForBuckets, syncedBrokerForTicker } from "@/lib/db/queries/project-holdings";
 import {
@@ -38,7 +44,7 @@ import {
   type TransactionInsert,
   updateTransactions,
 } from "@/lib/db/queries/transactions";
-import { isSetTicker } from "@/lib/market/set-symbols";
+import { isSetTicker, setCodeOf } from "@/lib/market/set-symbols";
 import { tickerKey } from "@/lib/market/sources";
 import { describeAnchorProblems, newAnchorProblems } from "@/lib/portfolio/anchor-integrity";
 import type { TxnKind } from "@/lib/portfolio/lots";
@@ -98,7 +104,8 @@ const txnEdit = z.object({
     .enum(LISTED_ON)
     .optional()
     .describe(
-      "With a new ticker that more than one security uses: SET (the Thai stock), US, or fund (the Thai fund).",
+      "For a code that more than one security uses, with a new ticker or alone to correct " +
+        "which one the row means: SET (the Thai stock), US, or fund (the Thai fund).",
     ),
   units: z.number().finite().nonnegative().nullable().optional(),
   amount: z
@@ -203,14 +210,16 @@ function patchFor(row: Transaction, edit: TxnEdit): TxnPatch {
       );
     }
   }
-  const tickerChanged =
-    edit.ticker !== undefined && tickerKey(edit.ticker) !== tickerKey(row.ticker);
-  if (tickerChanged && anchor) {
+  // `listedOn` alone can change the row's ticker too: TOP, listed on the SET, is TOP.BK.
+  const newIdentity =
+    edit.listedOn !== undefined ||
+    (edit.ticker !== undefined && tickerKey(edit.ticker) !== tickerKey(row.ticker));
+  if (newIdentity && anchor) {
     throw new ToolInputError(
       `Transaction ${row.id} is a balance, which keeps its ticker. Delete it and record a balance for the right ticker instead.`,
     );
   }
-  if (tickerChanged && isCashKind(row.kind)) {
+  if (newIdentity && isCashKind(row.kind)) {
     throw new ToolInputError(
       `Transaction ${row.id} belongs to a cash account, which keeps its name. Delete it and record it in the right account instead.`,
     );
@@ -266,13 +275,15 @@ function patchFor(row: Transaction, edit: TxnEdit): TxnPatch {
       patch.marketPrice = edit.pricePerUnit;
     }
   }
-  if (tickerChanged && edit.ticker) {
+  if (newIdentity) {
     // As recordTransactions does: a SET stock's plain code becomes its .BK ticker.
+    const named = edit.ticker ?? row.ticker;
     let ticker: string;
     let us = false;
     try {
       const given = {
-        ticker: edit.ticker,
+        // What `listedOn` says wins over a .BK already on the code.
+        ticker: edit.listedOn && isSetTicker(named) ? setCodeOf(named) : named,
         listedOn: edit.listedOn,
         tradeCurrency: row.tradeCurrency,
       };
@@ -286,22 +297,37 @@ function patchFor(row: Transaction, edit: TxnEdit): TxnPatch {
         );
       throw e;
     }
-    const broker = syncedBrokerForTicker(row.bucketId, ticker);
-    if (broker) {
+    const source = catalogQuoteSource([ticker]).get(tickerKey(ticker));
+    if (edit.listedOn === "fund" && source !== "thai_mutual_fund") {
       throw new ToolInputError(
-        `A broker connection already keeps ${ticker} up to date in that portfolio (synced from ${broker}); moving transaction ${row.id} onto it would count it twice.`,
+        `Transaction ${row.id}: ${ticker} isn't a Thai fund Macrotide knows. Nothing was changed.`,
       );
     }
-    patch.ticker = ticker;
-    // The old fund's name would follow the row onto the new ticker; drop it so
-    // the holding takes the new ticker's own name (its row, or the ticker).
-    patch.englishName = null;
-    // Route the new ticker's prices by what it is, as recordTransactions does:
-    // a catalogued Thai fund, else a market symbol.
-    const source = catalogQuoteSource([ticker]).get(tickerKey(ticker));
-    if (source === "thai_mutual_fund" && !us) patch.quoteSource = source;
-    else if (row.quoteSource === "thai_mutual_fund" || us || isSetTicker(ticker))
-      patch.quoteSource = "market";
+    if (tickerKey(ticker) !== tickerKey(row.ticker)) {
+      const broker = syncedBrokerForTicker(row.bucketId, ticker);
+      if (broker) {
+        throw new ToolInputError(
+          `A broker connection already keeps ${ticker} up to date in that portfolio (synced from ${broker}); moving transaction ${row.id} onto it would count it twice.`,
+        );
+      }
+      patch.ticker = ticker;
+      // The old fund's name would follow the row onto the new ticker; drop it so
+      // the holding takes the new ticker's own name (its row, or the ticker).
+      patch.englishName = null;
+      // Route the new ticker's prices by what it is, as recordTransactions does:
+      // a catalogued Thai fund, else a market symbol.
+      if (source === "thai_mutual_fund" && !us) patch.quoteSource = source;
+      else if (row.quoteSource === "thai_mutual_fund" || us || isSetTicker(ticker))
+        patch.quoteSource = "market";
+    } else if (
+      (us && row.quoteSource === "thai_mutual_fund") ||
+      (edit.listedOn === "fund" && row.quoteSource !== "thai_mutual_fund")
+    ) {
+      // A US ticker and a Thai fund of one code share a position, which keeps its link.
+      throw new ToolInputError(
+        `Transaction ${row.id} can't switch between the US security and the Thai fund ${ticker} by an edit. Delete it and record it again with listedOn. Nothing was changed.`,
+      );
+    }
   }
   try {
     Object.assign(
@@ -424,9 +450,38 @@ export function registerEditTools(server: McpServer, w: WriteContext): void {
             holdings,
             marked,
           });
-          return ok(`${summary}.`, { count: n, ids: pairs.map((p) => p.after.id), changeId });
+          const warnings = unlistedWarnings(
+            pairs
+              .filter((p) => tickerKey(p.before.ticker) !== tickerKey(p.after.ticker))
+              .map((p) => p.after),
+          );
+          const warningText = warnings.length > 0 ? `\nCheck: ${warnings.join(" ")}` : "";
+          return ok(`${summary}.${warningText}`, {
+            count: n,
+            ids: pairs.map((p) => p.after.id),
+            changeId,
+            ...(warnings.length > 0 ? { warnings } : {}),
+          });
         },
         IDEMPOTENT,
+        // As when recording: a new code no catalog has is looked up on the SET first.
+        edits.some((e) => e.ticker !== undefined)
+          ? async () => {
+              const codes = await w.inCtx(() => {
+                const rows = getOwnedTransactions(
+                  edits.map((e) => e.id),
+                  listBuckets().map((b) => b.id),
+                );
+                const wanted = new Map(edits.map((e) => [e.id, e.ticker]));
+                return rows.flatMap((r) => {
+                  const code = wanted.get(r.id);
+                  const isNew = code && tickerKey(code) !== tickerKey(r.ticker);
+                  return isNew && !isCashKind(r.kind) ? [code] : [];
+                });
+              });
+              await w.inCtx(() => learnSetCodes(codes)).catch(() => {});
+            }
+          : undefined,
       ),
   );
 

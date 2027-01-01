@@ -306,7 +306,7 @@ the caller's is reported as not found.
 
 | Tool | Does |
 |---|---|
-| `edit_transactions` | Changes fields of up to 50 ledger events by id (date, kind, ticker, units, amount, value, price, fee, note); unnamed fields stay. A new ticker that more than one security uses takes `listedOn`, as when recording |
+| `edit_transactions` | Changes fields of up to 50 ledger events by id (date, kind, ticker, units, amount, value, price, fee, note); unnamed fields stay. A code that more than one security uses takes `listedOn`, as when recording; given without a new ticker, it corrects which one the row means |
 | `delete_transactions` | Deletes up to 10 ledger events by id |
 | `edit_journal_entry` | Changes one entry's kind, title, text, link or tags |
 | `delete_journal_entries` | Deletes up to 10 entries by id |

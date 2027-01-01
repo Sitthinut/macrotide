@@ -23,7 +23,7 @@ import {
 } from "@/lib/db/queries/transactions";
 import { setDividends } from "@/lib/db/queries/us-dividends";
 import { upsertUsSecurities } from "@/lib/db/queries/us-securities";
-import { user as userTable } from "@/lib/db/schema";
+import { fundCatalog, fundShareClasses, user as userTable } from "@/lib/db/schema";
 import { createAppKey } from "@/lib/mcp/app-keys";
 import { computeTransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
 
@@ -224,6 +224,53 @@ describe("read_missing_dividends", () => {
   });
 });
 
+describe("when Yahoo refuses a Thai stock", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it("still fetches the US ones, and doesn't ask Yahoo for the next Thai one", async () => {
+    const now = new Date().toISOString();
+    upsertSetSecurities(
+      [
+        { code: "EXRA", name: "Example Refused One PCL", securityType: "stock" },
+        { code: "EXRB", name: "Example Refused Two PCL", securityType: "stock" },
+      ],
+      now,
+    );
+    upsertUsSecurities(
+      [{ symbol: "EXUV", name: "Example Later Inc. - Common Stock", securityType: "stock" }],
+      now,
+    );
+    vi.stubEnv("ALPACA_API_KEY_ID", "test");
+    vi.stubEnv("ALPACA_API_SECRET_KEY", "test");
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (u: URL | string) => {
+      const url = new URL(String(u));
+      asked.push(url.searchParams.get("symbols") ?? url.pathname.split("/").pop() ?? "");
+      return url.searchParams.has("symbols")
+        ? Response.json({
+            corporate_actions: {
+              cash_dividends: [{ symbol: "EXUV", ex_date: "2025-08-08", rate: 0.25 }],
+            },
+          })
+        : new Response("no", { status: 429 });
+    });
+    asUser(alice, () =>
+      insertTransactions([
+        row({ ticker: "EXRA.BK" }),
+        row({ ticker: "EXRB.BK" }),
+        row({ ticker: "EXUV", tradeCurrency: "USD", fxToThb: 35 }),
+      ]),
+    );
+    const r = await report(await connect(alice, "read"));
+    expect(r.dividends).toMatchObject([{ ticker: "EXUV", exDate: "2025-08-08" }]);
+    expect(r.unchecked.map((u) => u.ticker).sort()).toEqual(["EXRA.BK", "EXRB.BK"]);
+    expect(asked.filter((a) => a.startsWith("EXR"))).not.toContain("EXRB.BK");
+  });
+});
+
 describe("recording a confirmed dividend", () => {
   const confirm = (client: Client, over: Record<string, unknown> = {}) =>
     client.callTool({
@@ -330,6 +377,102 @@ describe("recording a Thai stock by its plain code", () => {
     expect(text(unclear)).toContain('listedOn "US"');
     expect(failed(await move({ listedOn: "US" }))).toBe(false);
     expect(ledger()).toMatchObject({ ticker: "EXUS", quoteSource: "market" });
+  });
+
+  it("corrects which security a row means while its code stays the same", async () => {
+    const client = await connect(alice, "edit");
+    await buy(client, { ticker: "EXUS", listedOn: "US" });
+    const ledger = () => asUser(alice, () => listTransactionsByBucket(bucketId))[0];
+    const edit = (over: Record<string, unknown>) =>
+      client.callTool({
+        name: "edit_transactions",
+        arguments: { edits: [{ id: ledger().id, ...over }] },
+      });
+    expect(ledger().ticker).toBe("EXUS");
+    expect(failed(await edit({ ticker: "EXUS", listedOn: "SET" }))).toBe(false);
+    expect(ledger()).toMatchObject({ ticker: "EXUS.BK", quoteSource: "market" });
+    expect(failed(await edit({ listedOn: "US" }))).toBe(false);
+    expect(ledger().ticker).toBe("EXUS");
+
+    const notAFund = await edit({ listedOn: "fund" });
+    expect(failed(notAFund)).toBe(true);
+    expect(text(notAFund)).toContain("EXUS is not listed there");
+    expect(ledger().ticker).toBe("EXUS");
+  });
+
+  it("says so instead of ignoring a US to Thai fund switch under one code", async () => {
+    upsertUsSecurities(
+      [{ symbol: "EXFU", name: "Example Shared Inc. - Common Stock", securityType: "stock" }],
+      new Date().toISOString(),
+    );
+    marketDb
+      .insert(fundCatalog)
+      .values({ projId: "PXFU", abbrName: "EXFU", englishName: "Example Shared Fund" })
+      .onConflictDoNothing()
+      .run();
+    marketDb
+      .insert(fundShareClasses)
+      .values({ projId: "PXFU", className: "main", ticker: "EXFU" })
+      .onConflictDoNothing()
+      .run();
+    asUser(alice, () => insertTransactions([row({ ticker: "EXFU" }), row({ ticker: "EXUV2" })]));
+    const client = await connect(alice, "edit");
+    const rows = asUser(alice, () => listTransactionsByBucket(bucketId));
+    const toFund = (ticker: string) =>
+      client.callTool({
+        name: "edit_transactions",
+        arguments: {
+          edits: [{ id: rows.find((r) => r.ticker === ticker)?.id, listedOn: "fund" }],
+        },
+      });
+    const shared = await toFund("EXFU");
+    expect(failed(shared)).toBe(true);
+    expect(text(shared)).toContain("Delete it and record it again with listedOn");
+    const unknown = await toFund("EXUV2");
+    expect(failed(unknown)).toBe(true);
+    expect(text(unknown)).toContain("isn't a Thai fund Macrotide knows");
+    expect(asUser(alice, () => listTransactionsByBucket(bucketId))).toEqual(rows);
+  });
+
+  it("looks up a code no catalog has when a row moves to it, and warns if it stays unknown", async () => {
+    const client = await connect(alice, "edit");
+    await buy(client, { ticker: "EXTH" });
+    const ledger = () => asUser(alice, () => listTransactionsByBucket(bucketId))[0];
+    const move = (ticker: string) =>
+      client.callTool({
+        name: "edit_transactions",
+        arguments: { edits: [{ id: ledger().id, ticker }] },
+      });
+    vi.stubGlobal("fetch", async (u: URL | string) =>
+      String(u).includes("EXINF.BK")
+        ? Response.json({
+            chart: {
+              result: [
+                {
+                  meta: {
+                    currency: "THB",
+                    exchangeName: "SET",
+                    longName: "Example Infrastructure Fund",
+                  },
+                  indicators: { quote: [{}] },
+                },
+              ],
+            },
+          })
+        : new Response("no", { status: 404 }),
+    );
+    try {
+      const found = await move("EXINF");
+      expect(failed(found), text(found)).toBe(false);
+      expect(text(found)).not.toContain("doesn't know");
+      expect(ledger().ticker).toBe("EXINF.BK");
+
+      const unknown = await move("ZZQX");
+      expect(failed(unknown)).toBe(false);
+      expect(text(unknown)).toContain(`Macrotide doesn't know "ZZQX"`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("takes an app's own dollar currency as meaning the US one, and says so", async () => {

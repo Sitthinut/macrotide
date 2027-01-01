@@ -61,12 +61,16 @@ async function fillDividends(symbols: readonly string[]): Promise<void> {
     const at = getDividends(s).fetchedAt;
     return !at || Date.parse(at) < week;
   });
+  let setRefused = false;
   for (const symbol of wanted.slice(0, MAX_FETCHES)) {
+    const fromYahoo = isSetTicker(symbol);
+    if (fromYahoo && setRefused) continue;
     if (!mayFetchMarketData()) return;
     const had = getDividends(symbol).fetchedAt;
     await ensureDividends(symbol);
-    // Yahoo refuses by address: one refusal means the other SET stocks fail too.
-    if (isSetTicker(symbol) && getDividends(symbol).fetchedAt === had) return;
+    // Yahoo refuses by address: one refusal means the other SET stocks fail too. US ones
+    // come from elsewhere.
+    if (fromYahoo && getDividends(symbol).fetchedAt === had) setRefused = true;
   }
 }
 
