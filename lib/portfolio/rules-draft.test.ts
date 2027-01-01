@@ -57,7 +57,7 @@ describe("the target editor's form", () => {
     expect(problem({ stocks: "180", min: "70" })).toMatchObject({
       problem: "The stocks target is over 100%.",
     });
-    expect(problem({ reserve: "abc" })).toEqual({ problem: "The cash reserve isn't a number." });
+    expect(problem({ reserve: "abc" })).toEqual({ problem: "The reserved cash isn't a number." });
     expect(problem({ parts: [blankPart()] })).toEqual({ problem: "Give part 1 a name." });
   });
 

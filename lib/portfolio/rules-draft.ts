@@ -103,7 +103,7 @@ export function draftOf(r: TargetRules): RulesDraft {
         indexes: g.indexes,
       })),
     })),
-    reserve: r.reserve ? text(r.reserve.min) : null,
+    reserve: r.reserve ? r.reserve.min.toLocaleString("en-US", { maximumFractionDigits: 2 }) : null,
   };
 }
 
@@ -197,9 +197,9 @@ export function rulesOfDraft(
     const max = share(d.max, "The highest stocks share");
     if (stocks == null && (min != null || max != null))
       throw new DraftError("Give a stocks target to go with its limits.");
-    const reserve = d.reserve === null ? undefined : number(d.reserve, "The cash reserve");
+    const reserve = d.reserve === null ? undefined : number(d.reserve, "The reserved cash");
     if (d.reserve !== null && !reserve)
-      throw new DraftError("Give the cash reserve in baht, or remove it.");
+      throw new DraftError("Give the reserved cash in baht, or remove it.");
     const parts: TargetRulesInput["parts"] = d.parts.map((p, i) => {
       const name = p.name.trim();
       if (!name) throw new DraftError(`Give part ${i + 1} a name.`);

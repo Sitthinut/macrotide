@@ -1,7 +1,7 @@
 "use client";
 
 // RulesSheet — create or edit a target made of rules. It opens on the one rule most people
-// want, a stocks share with limits; parts with groups of funds and a cash reserve are added
+// want, a stocks share with limits; parts with groups of funds and reserved cash are added
 // as needed. How single holdings are sorted and counted is set on the Portfolio screen and
 // kept here as it is.
 
@@ -12,7 +12,7 @@ import { Modal } from "@/components/Modal";
 import { SymbolCombobox } from "@/components/portfolio/SymbolCombobox";
 import { FormRow } from "@/components/ui/FormRow";
 import { mergeWithHoldings, type TickerSuggestion } from "@/lib/data/known-holdings";
-import { useHoldings, usePortfolioNames } from "@/lib/fetchers/portfolio";
+import { useHoldings, usePortfolioNames, useSymbolLabels } from "@/lib/fetchers/portfolio";
 import { writeFetch } from "@/lib/fetchers/write";
 import {
   blankDraft,
@@ -53,7 +53,7 @@ function NumberField({
   placeholder?: string;
 }) {
   return (
-    <label>
+    <label className="rule-field">
       <span>{label}</span>
       <input
         className="sheet-input"
@@ -67,42 +67,19 @@ function NumberField({
   );
 }
 
-/** The chips of a list, each with a button to take it out. */
+/** What a group takes, as chips, then a button that opens one field for a fund or an index. */
 function Members({
-  items,
-  onRemove,
-}: {
-  items: { key: string; label: string }[];
-  onRemove: (at: number) => void;
-}) {
-  if (items.length === 0) return null;
-  return (
-    <div className="rule-choices">
-      {items.map((m, i) => (
-        <button
-          key={m.key}
-          type="button"
-          className="chip"
-          aria-label={`Remove ${m.label}`}
-          onClick={() => onRemove(i)}
-        >
-          {m.label} <Icon name="close" size={10} />
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** One button that opens one field for a fund or an index, and closes again once it is added. */
-function AddMember({
   group,
   name,
+  members,
   pool,
   codes,
   onChange,
 }: {
   group: GroupDraft;
   name: string;
+  /** What is in the group so far, each with how to take it out. */
+  members: { key: string; label: string; without: Partial<GroupDraft> }[];
   pool: TickerSuggestion[];
   codes: readonly string[];
   onChange: (next: GroupDraft) => void;
@@ -117,17 +94,31 @@ function AddMember({
     wasOpen.current = open;
   }, [open]);
 
+  const chips = members.map((m) => (
+    <button
+      key={m.key}
+      type="button"
+      className="chip"
+      aria-label={`Remove ${m.label}`}
+      onClick={() => onChange({ ...group, ...m.without })}
+    >
+      {m.label} <Icon name="close" size={10} />
+    </button>
+  ));
   if (!open)
     return (
-      <button
-        ref={button}
-        type="button"
-        className="rec-add-row"
-        aria-label={`Add a fund or index to ${name}`}
-        onClick={() => setOpen(true)}
-      >
-        <Icon name="plus" size={13} /> Add fund or index
-      </button>
+      <div className="rule-choices">
+        {chips}
+        <button
+          ref={button}
+          type="button"
+          className="chip chip--add"
+          aria-label={`Add a fund or index to ${name}`}
+          onClick={() => setOpen(true)}
+        >
+          <Icon name="plus" size={11} /> Add fund or index
+        </button>
+      </div>
     );
   const add = (next: GroupDraft) => {
     onChange(next);
@@ -135,31 +126,35 @@ function AddMember({
   };
   const typed = group.typed.trim() !== "";
   return (
-    <div ref={field} className="rule-add">
-      <SymbolCombobox
-        value={group.typed}
-        pool={pool}
-        label={`Fund code or index for ${name}`}
-        placeholder="Fund code or index name"
-        onChange={(text) => onChange({ ...group, typed: text })}
-        onPick={(s) => add(withFund(group, s.ticker, s.quoteSource))}
-        onPickIndex={(index) => add(withIndex(group, index))}
-        onEnter={() => add(withTyped(group, codes))}
-      />
-      <button
-        type="button"
-        className="icon-btn"
-        aria-label={typed ? `Add ${group.typed.trim()}` : "Close without adding"}
-        onClick={() => add(withTyped(group, codes))}
-      >
-        <Icon name={typed ? "check" : "close"} size={13} />
-      </button>
-    </div>
+    <>
+      {chips.length > 0 && <div className="rule-choices">{chips}</div>}
+      <div ref={field} className="rule-add">
+        <SymbolCombobox
+          value={group.typed}
+          pool={pool}
+          label={`Fund code or index for ${name}`}
+          placeholder="Fund code or index name"
+          onChange={(text) => onChange({ ...group, typed: text })}
+          onPick={(s) => add(withFund(group, s.ticker, s.quoteSource))}
+          onPickIndex={(index) => add(withIndex(group, index))}
+          onEnter={() => add(withTyped(group, codes))}
+        />
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={typed ? `Add ${group.typed.trim()}` : "Close without adding"}
+          onClick={() => add(withTyped(group, codes))}
+        >
+          <Icon name={typed ? "check" : "close"} size={13} />
+        </button>
+      </div>
+    </>
   );
 }
 
 export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
   const [name, setName] = useState("");
+  const [tagline, setTagline] = useState("");
   const [draft, setDraft] = useState<RulesDraft>(blankDraft);
   const [initial, setInitial] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -172,8 +167,9 @@ export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
     if (!open) return;
     const d = model?.rules ? draftOf(model.rules) : blankDraft();
     setName(model?.name ?? "");
+    setTagline(model?.tagline ?? "");
     setDraft(d);
-    setInitial(JSON.stringify([model?.name ?? "", d]));
+    setInitial(JSON.stringify([model?.name ?? "", model?.tagline ?? "", d]));
     setError(null);
     setSubmitting(false);
     setConfirmDiscard(false);
@@ -181,6 +177,7 @@ export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
 
   const { data: holdings } = useHoldings();
   const portfolioName = usePortfolioNames();
+  const labels = useSymbolLabels();
   const pool = useMemo(
     () =>
       mergeWithHoldings(
@@ -193,7 +190,7 @@ export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
     [holdings],
   );
   const codes = useMemo(() => pool.map((s) => s.ticker), [pool]);
-  const dirty = open && JSON.stringify([name, draft]) !== initial;
+  const dirty = open && JSON.stringify([name, tagline, draft]) !== initial;
 
   const setPart = (key: string, patch: Partial<PartDraft>) =>
     setDraft((d) => ({
@@ -229,7 +226,11 @@ export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
         {
           method: model ? "PATCH" : "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ name: name.trim(), rules: made.rules }),
+          body: JSON.stringify({
+            name: name.trim(),
+            tagline: tagline.trim() || null,
+            rules: made.rules,
+          }),
         },
       );
       const body = await res.json().catch(() => null);
@@ -251,7 +252,9 @@ export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
   };
 
   const fundLabel = (f: GroupDraft["funds"][number]) =>
-    f.bucketId ? `${f.code} in ${portfolioName(f.bucketId) ?? "a deleted portfolio"}` : f.code;
+    f.bucketId
+      ? `${f.code} in ${portfolioName(f.bucketId) ?? "a deleted portfolio"}`
+      : labels.label(f.code);
 
   return (
     <>
@@ -273,7 +276,21 @@ export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
             />
           </FormRow>
 
-          <FormRow label="Stocks" hint="In % of everything. The rest is bonds and cash to invest.">
+          <FormRow label="Tagline" htmlFor="rs-tagline" hint="Optional one-liner.">
+            <input
+              id="rs-tagline"
+              className="sheet-input"
+              value={tagline}
+              onChange={(e) => setTagline(e.target.value)}
+              placeholder="Mostly stocks, with cash kept aside"
+              maxLength={500}
+            />
+          </FormRow>
+
+          <FormRow
+            label="Stocks"
+            hint="In % of everything that counts. The rest is bonds and cash to invest."
+          >
             <div className="rule-fields">
               <NumberField
                 label="Target"
@@ -302,15 +319,18 @@ export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
             const partName = p.name.trim() || `Part ${at + 1}`;
             return (
               <div key={p.key} className="card-soft">
-                <div className="row between" style={{ gap: 8, marginBottom: 10 }}>
-                  <input
-                    className="sheet-input"
-                    value={p.name}
-                    aria-label={`Name of part ${at + 1}`}
-                    placeholder="Name this part, e.g. World stocks"
-                    maxLength={80}
-                    onChange={(e) => setPart(p.key, { name: e.target.value })}
-                  />
+                <div className="rule-part__head">
+                  <label className="rule-field">
+                    <span>Part</span>
+                    <input
+                      className="sheet-input"
+                      value={p.name}
+                      aria-label={`Name of part ${at + 1}`}
+                      placeholder="Name this part, e.g. World stocks"
+                      maxLength={80}
+                      onChange={(e) => setPart(p.key, { name: e.target.value })}
+                    />
+                  </label>
                   <button
                     type="button"
                     className="icon-btn"
@@ -329,21 +349,22 @@ export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
                     <div key={g.key} className="rule-group">
                       {split && (
                         <div className="rule-group__head">
-                          <input
-                            className="sheet-input"
-                            value={g.name}
-                            aria-label={`Name of group ${gi + 1} in ${partName}`}
-                            placeholder="Group, e.g. US"
-                            maxLength={80}
-                            onChange={(e) => setGroup(p, g.key, { name: e.target.value })}
-                          />
-                          <input
-                            className="sheet-input"
-                            inputMode="decimal"
+                          <label className="rule-field">
+                            <span>Group</span>
+                            <input
+                              className="sheet-input"
+                              value={g.name}
+                              aria-label={`Name of group ${gi + 1} in ${partName}`}
+                              placeholder="e.g. US"
+                              maxLength={80}
+                              onChange={(e) => setGroup(p, g.key, { name: e.target.value })}
+                            />
+                          </label>
+                          <NumberField
+                            label="% of part"
+                            name={`${groupName} share of ${partName}, in percent`}
                             value={g.pct}
-                            aria-label={`${groupName} share of ${partName}, in percent`}
-                            placeholder="%"
-                            onChange={(e) => setGroup(p, g.key, { pct: e.target.value })}
+                            onChange={(v) => setGroup(p, g.key, { pct: v })}
                           />
                           <button
                             type="button"
@@ -358,26 +379,20 @@ export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
                         </div>
                       )}
                       <Members
-                        items={[
-                          ...g.funds.map((f) => ({
-                            key: JSON.stringify(f),
-                            label: fundLabel(f),
-                          })),
-                          ...g.indexes.map((i) => ({ key: `index:${i}`, label: `Tracks ${i}` })),
-                        ]}
-                        onRemove={(i) =>
-                          setGroup(
-                            p,
-                            g.key,
-                            i < g.funds.length
-                              ? { funds: g.funds.filter((_, x) => x !== i) }
-                              : { indexes: g.indexes.filter((_, x) => x !== i - g.funds.length) },
-                          )
-                        }
-                      />
-                      <AddMember
                         group={g}
                         name={groupName}
+                        members={[
+                          ...g.funds.map((f, x) => ({
+                            key: JSON.stringify(f),
+                            label: fundLabel(f),
+                            without: { funds: g.funds.filter((_, y) => y !== x) },
+                          })),
+                          ...g.indexes.map((i, x) => ({
+                            key: `index:${i}`,
+                            label: `Tracks ${i}`,
+                            without: { indexes: g.indexes.filter((_, y) => y !== x) },
+                          })),
+                        ]}
                         pool={pool}
                         codes={codes}
                         onChange={(next) => setGroup(p, g.key, next)}
@@ -393,41 +408,48 @@ export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
                   <Icon name="plus" size={13} /> {split ? "Add group" : "Split into groups"}
                 </button>
 
-                <div
-                  className={split ? "rule-fields two" : "rule-fields"}
-                  style={{ marginTop: 12 }}
-                >
-                  {split && (
+                {split && (
+                  <div className="rule-part__terms">
+                    <div className="rule-fields">
+                      <NumberField
+                        label="Give or take"
+                        name={`How far each group of ${partName} may be from its share, in percent`}
+                        value={p.band}
+                        onChange={(v) => setPart(p.key, { band: v })}
+                      />
+                    </div>
+                    <div className="rule-part__hint">
+                      In %, how far each group may be above or below its share of this part.
+                    </div>
+                  </div>
+                )}
+
+                <div className="rule-part__terms">
+                  <div className="rule-fields">
                     <NumberField
-                      label="Give or take"
-                      name={`How far each group of ${partName} may be from its share, in percent`}
-                      value={p.band}
-                      onChange={(v) => setPart(p.key, { band: v })}
+                      label="Lowest"
+                      name={`Lowest share of everything for ${partName}, in percent`}
+                      value={p.min}
+                      onChange={(v) => setPart(p.key, { min: v })}
                     />
-                  )}
-                  <NumberField
-                    label="Lowest %"
-                    name={`Lowest share of everything for ${partName}, in percent`}
-                    value={p.min}
-                    onChange={(v) => setPart(p.key, { min: v })}
-                  />
-                  <NumberField
-                    label="Highest %"
-                    name={`Highest share of everything for ${partName}, in percent`}
-                    value={p.max}
-                    onChange={(v) => setPart(p.key, { max: v })}
-                  />
-                  <NumberField
-                    label="Any one fund %"
-                    name={`Most for any one holding in ${partName}, in percent of everything`}
-                    value={p.maxHolding}
-                    onChange={(v) => setPart(p.key, { maxHolding: v })}
-                  />
-                </div>
-                <div style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 6 }}>
-                  {split
-                    ? "Each group's share is of this part, give or take the first figure. The limits are in % of everything and can be blank."
-                    : "Limits are in % of everything. Fill in the ones you want checked."}
+                    <NumberField
+                      label="Highest"
+                      name={`Highest share of everything for ${partName}, in percent`}
+                      value={p.max}
+                      onChange={(v) => setPart(p.key, { max: v })}
+                    />
+                    <NumberField
+                      label="Any one holding"
+                      name={`Most for any one holding in ${partName}, in percent of everything`}
+                      value={p.maxHolding}
+                      onChange={(v) => setPart(p.key, { maxHolding: v })}
+                    />
+                  </div>
+                  <div className="rule-part__hint">
+                    {split
+                      ? "Optional limits for the whole part, in % of everything that counts."
+                      : "In % of everything that counts. Fill in the limits you want checked."}
+                  </div>
                 </div>
               </div>
             );
@@ -435,7 +457,7 @@ export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
 
           {draft.reserve !== null && (
             <FormRow
-              label="Cash reserve"
+              label="Reserved cash"
               htmlFor="rs-reserve"
               hint="The least to keep in accounts marked Reserved, in baht."
             >
@@ -451,7 +473,7 @@ export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
                 <button
                   type="button"
                   className="icon-btn"
-                  aria-label="Remove the cash reserve"
+                  aria-label="Remove reserved cash"
                   onClick={() => setDraft((d) => ({ ...d, reserve: null }))}
                 >
                   <Icon name="trash" size={13} />
@@ -474,7 +496,7 @@ export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
                 className="rec-add-row"
                 onClick={() => setDraft((d) => ({ ...d, reserve: "" }))}
               >
-                <Icon name="plus" size={13} /> Add a cash reserve
+                <Icon name="plus" size={13} /> Add reserved cash
               </button>
             )}
           </div>
