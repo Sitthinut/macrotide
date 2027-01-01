@@ -6,6 +6,7 @@ import { ModelDonut } from "@/components/charts";
 import { Icon } from "@/components/Icon";
 import { Modal } from "@/components/Modal";
 import { NoteLink } from "@/components/NoteLink";
+import { RulesSummary } from "@/components/portfolio/RulesSummary";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { authClient } from "@/lib/auth/client";
 import { useJournalView, useModelPortfoliosView, useSelectedModelId } from "@/lib/fetchers/legacy";
@@ -404,7 +405,9 @@ function PlanSpineCard({
             marginBottom: 10,
           }}
         >
-          <ModelDonut mix={model.mix} size={48} thickness={7} />
+          {!model.rules && !model.unreadable && (
+            <ModelDonut mix={model.mix} size={48} thickness={7} />
+          )}
           <div style={{ flex: 1, minWidth: 0 }}>
             <div
               style={{
@@ -416,9 +419,13 @@ function PlanSpineCard({
             >
               {model.name}
             </div>
-            <div style={{ fontSize: 11.5, color: "var(--muted)", lineHeight: 1.35 }}>
-              {model.mix.map((m) => `${m.pct}% ${m.label}`).join(" · ")}
-            </div>
+            {model.rules ? (
+              <RulesSummary rules={model.rules} />
+            ) : (
+              <div style={{ fontSize: 11.5, color: "var(--muted)", lineHeight: 1.35 }}>
+                {model.mix.map((m) => `${m.pct}% ${m.label}`).join(" · ")}
+              </div>
+            )}
           </div>
         </div>
         <div style={{ fontSize: 12.5, color: "var(--ink-soft)", lineHeight: 1.5 }}>{body}</div>
@@ -870,7 +877,7 @@ function JournalModels({ saved, onOpenModels }: { saved: string[]; onOpenModels:
             {...onActivate(onOpenModels)}
           >
             <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-              <ModelDonut mix={m.mix} size={48} thickness={7} />
+              {!m.rules && !m.unreadable && <ModelDonut mix={m.mix} size={48} thickness={7} />}
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div
                   style={{

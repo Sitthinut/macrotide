@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import type { Bucket } from "@/lib/db/queries/buckets";
 import type { Earmark } from "@/lib/db/queries/earmarks";
 import type { Holding as DbHolding } from "@/lib/db/queries/holdings";
@@ -18,6 +18,12 @@ export type { Bucket, DbHolding, DbModelPortfolio, FundQuote, JournalEntry, Plan
 
 export function useBuckets() {
   return useResource<Bucket[]>("/api/buckets");
+}
+
+/** The user's name for a portfolio id; undefined for one that isn't there. */
+export function usePortfolioNames(): (id: string) => string | undefined {
+  const { data } = useBuckets();
+  return useCallback((id) => data?.find((b) => b.id === id)?.name, [data]);
 }
 
 /** One configured connector, for the multi-broker picker / grouped list. */

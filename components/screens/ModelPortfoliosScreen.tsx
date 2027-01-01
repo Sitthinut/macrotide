@@ -4,12 +4,16 @@ import { useState } from "react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ModelDonut } from "@/components/charts";
 import { Icon } from "@/components/Icon";
+import { Modal } from "@/components/Modal";
+import { RulesSummary } from "@/components/portfolio/RulesSummary";
+import { RulesSheet } from "@/components/RulesSheet";
 import { TemplateSheet } from "@/components/TemplateSheet";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { useModelPortfoliosView } from "@/lib/fetchers/legacy";
 import { invalidate } from "@/lib/fetchers/swr";
 import { writeFetch } from "@/lib/fetchers/write";
 import { modelPortfolioToInsert } from "@/lib/portfolio/adapter";
+import { UNREADABLE_TARGET } from "@/lib/portfolio/target-rules";
 import type { ModelPortfolio } from "@/lib/static/types";
 import { onActivate } from "@/lib/ui-events";
 
@@ -31,11 +35,32 @@ export function ModelPortfoliosScreen({
   const { models, isLoading, error } = useModelPortfoliosView();
   const [openId, setOpenId] = useState<string | null>(null);
   const [buildOpen, setBuildOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const [duplicateError, setDuplicateError] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "curated" | "custom">("all");
 
   const list = models ?? [];
   const open = list.find((m) => m.id === openId);
+
+  const startNew = (open: (v: boolean) => void) => () => {
+    setAddOpen(false);
+    open(true);
+  };
+  const addCards = (
+    <>
+      <AddCard
+        title="Add custom template"
+        line="Pick funds or stocks and set each one's weight"
+        onOpen={startNew(setBuildOpen)}
+      />
+      <AddCard
+        title="Set shares and limits"
+        line="Such as 80% stocks, never under 70%, met by any fitting fund"
+        onOpen={startNew(setRulesOpen)}
+      />
+    </>
+  );
 
   const filtered =
     filter === "custom"
@@ -165,7 +190,7 @@ export function ModelPortfoliosScreen({
         <button
           className="icon-btn"
           aria-label="Add custom"
-          onClick={() => setBuildOpen(true)}
+          onClick={() => setAddOpen(true)}
           style={{ borderColor: "var(--accent)" }}
         >
           <svg
@@ -246,7 +271,7 @@ export function ModelPortfoliosScreen({
             {...onActivate(() => setOpenId(m.id))}
           >
             <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
-              <ModelDonut mix={m.mix} size={56} />
+              {!m.rules && !m.unreadable && <ModelDonut mix={m.mix} size={56} />}
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div
                   style={{
@@ -294,84 +319,38 @@ export function ModelPortfoliosScreen({
                 >
                   {m.tagline}
                 </div>
-                <div
-                  style={{
-                    display: "flex",
-                    gap: 12,
-                    fontSize: 11,
-                    color: "var(--ink-soft)",
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <span className="num">
-                    <span style={{ color: "var(--muted)" }}>Return</span>{" "}
-                    {m.expectedReturn.toFixed(1)}%
-                  </span>
-                  <span className="num">
-                    <span style={{ color: "var(--muted)" }}>Vol</span> {m.expectedVol.toFixed(1)}%
-                  </span>
-                  <span className="num">
-                    <span style={{ color: "var(--muted)" }}>TER</span> {terText(m)}
-                  </span>
-                </div>
+                {m.rules ? (
+                  <RulesSummary rules={m.rules} max={3} />
+                ) : m.unreadable ? (
+                  <div className="rule-summary">{UNREADABLE_TARGET}</div>
+                ) : (
+                  <div
+                    style={{
+                      display: "flex",
+                      gap: 12,
+                      fontSize: 11,
+                      color: "var(--ink-soft)",
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <span className="num">
+                      <span style={{ color: "var(--muted)" }}>Return</span>{" "}
+                      {m.expectedReturn.toFixed(1)}%
+                    </span>
+                    <span className="num">
+                      <span style={{ color: "var(--muted)" }}>Vol</span> {m.expectedVol.toFixed(1)}%
+                    </span>
+                    <span className="num">
+                      <span style={{ color: "var(--muted)" }}>TER</span> {terText(m)}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           </div>
         ))}
 
-        <div
-          className="card"
-          style={{
-            padding: 14,
-            cursor: "pointer",
-            borderStyle: "dashed",
-            borderColor: "var(--line)",
-            background: "transparent",
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-          }}
-          {...onActivate(() => setBuildOpen(true))}
-        >
-          <div
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 11,
-              background: "var(--card-soft)",
-              display: "grid",
-              placeItems: "center",
-              color: "var(--accent)",
-            }}
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-          </div>
-          <div style={{ flex: 1 }}>
-            <div
-              style={{
-                fontSize: 14,
-                fontWeight: 500,
-                letterSpacing: "-0.01em",
-              }}
-            >
-              Add custom template
-            </div>
-            <div style={{ fontSize: 12, color: "var(--muted)" }}>
-              Pick funds or stocks and set each one&apos;s weight
-            </div>
-          </div>
-        </div>
+        {addCards}
       </div>
 
       <div className="section">
@@ -389,6 +368,24 @@ export function ModelPortfoliosScreen({
         </div>
       </div>
 
+      <Modal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        variant="form"
+        labelledBy="add-template-title"
+      >
+        <Modal.Header title="New template" id="add-template-title" showClose />
+        <Modal.Body gap={10}>{addCards}</Modal.Body>
+      </Modal>
+      <RulesSheet
+        open={rulesOpen}
+        model={null}
+        onClose={() => setRulesOpen(false)}
+        onSaved={async (id) => {
+          await invalidate("/api/models");
+          setOpenId(id);
+        }}
+      />
       <TemplateSheet
         open={buildOpen}
         model={null}
@@ -398,6 +395,63 @@ export function ModelPortfoliosScreen({
           setOpenId(id);
         }}
       />
+    </div>
+  );
+}
+
+/** The dashed card that starts a new template of one kind. */
+function AddCard({ title, line, onOpen }: { title: string; line: string; onOpen: () => void }) {
+  return (
+    <div
+      className="card"
+      style={{
+        padding: 14,
+        cursor: "pointer",
+        borderStyle: "dashed",
+        borderColor: "var(--line)",
+        background: "transparent",
+        display: "flex",
+        alignItems: "center",
+        gap: 12,
+      }}
+      {...onActivate(onOpen)}
+    >
+      <div
+        style={{
+          width: 44,
+          height: 44,
+          borderRadius: 11,
+          background: "var(--card-soft)",
+          display: "grid",
+          placeItems: "center",
+          color: "var(--accent)",
+        }}
+      >
+        <svg
+          width="20"
+          height="20"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+      </div>
+      <div style={{ flex: 1 }}>
+        <div
+          style={{
+            fontSize: 14,
+            fontWeight: 500,
+            letterSpacing: "-0.01em",
+          }}
+        >
+          {title}
+        </div>
+        <div style={{ fontSize: 12, color: "var(--muted)" }}>{line}</div>
+      </div>
     </div>
   );
 }
@@ -461,108 +515,122 @@ function ModelDetail({
         </p>
       </div>
 
-      <div className="section" style={{ marginTop: 14 }}>
-        <div className="card">
-          <div style={{ display: "flex", gap: 16, alignItems: "center" }}>
-            <ModelDonut mix={model.mix} size={92} thickness={14} />
-            <div style={{ flex: 1 }}>
-              {model.mix.map((m) => (
+      {model.rules || model.unreadable ? (
+        <div className="section" style={{ marginTop: 14 }}>
+          <div className="card">
+            {model.rules ? (
+              <RulesSummary rules={model.rules} />
+            ) : (
+              <div className="rule-summary">{UNREADABLE_TARGET}</div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="section" style={{ marginTop: 14 }}>
+            <div className="card">
+              <div style={{ display: "flex", gap: 16, alignItems: "center" }}>
+                <ModelDonut mix={model.mix} size={92} thickness={14} />
+                <div style={{ flex: 1 }}>
+                  {model.mix.map((m) => (
+                    <div
+                      key={m.label}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        marginBottom: 5,
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 8,
+                          height: 8,
+                          borderRadius: "50%",
+                          background: m.color,
+                        }}
+                      ></span>
+                      <span style={{ flex: 1, fontWeight: 500 }}>{m.label}</span>
+                      <span className="num" style={{ color: "var(--muted)" }}>
+                        {m.pct.toFixed(0)}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="section">
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr 1fr",
+                gap: 8,
+              }}
+            >
+              {[
+                {
+                  lbl: "EXPECTED RETURN",
+                  val: `${model.expectedReturn.toFixed(1)}%`,
+                  color: "var(--gain)",
+                },
+                {
+                  lbl: "VOLATILITY",
+                  val: `${model.expectedVol.toFixed(1)}%`,
+                  color: "var(--ink)",
+                },
+                {
+                  lbl: "BLENDED TER",
+                  val: terText(model),
+                  color: "var(--ink)",
+                },
+              ].map((s) => (
                 <div
-                  key={m.label}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    marginBottom: 5,
-                    fontSize: 12.5,
-                  }}
+                  key={s.lbl}
+                  className="card-soft"
+                  style={{ padding: "10px 12px", textAlign: "left" }}
                 >
-                  <span
+                  <div
                     style={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: "50%",
-                      background: m.color,
+                      fontSize: 9.5,
+                      fontFamily: "var(--font-mono)",
+                      color: "var(--muted)",
+                      letterSpacing: "0.04em",
+                      marginBottom: 2,
                     }}
-                  ></span>
-                  <span style={{ flex: 1, fontWeight: 500 }}>{m.label}</span>
-                  <span className="num" style={{ color: "var(--muted)" }}>
-                    {m.pct.toFixed(0)}%
-                  </span>
+                  >
+                    {s.lbl}
+                  </div>
+                  <div className="num" style={{ fontSize: 16, fontWeight: 500, color: s.color }}>
+                    {s.val}
+                  </div>
                 </div>
               ))}
             </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="section">
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr 1fr",
-            gap: 8,
-          }}
-        >
-          {[
-            {
-              lbl: "EXPECTED RETURN",
-              val: `${model.expectedReturn.toFixed(1)}%`,
-              color: "var(--gain)",
-            },
-            {
-              lbl: "VOLATILITY",
-              val: `${model.expectedVol.toFixed(1)}%`,
-              color: "var(--ink)",
-            },
-            {
-              lbl: "BLENDED TER",
-              val: terText(model),
-              color: "var(--ink)",
-            },
-          ].map((s) => (
-            <div
-              key={s.lbl}
-              className="card-soft"
-              style={{ padding: "10px 12px", textAlign: "left" }}
-            >
+            {model.estimate && (
               <div
                 style={{
-                  fontSize: 9.5,
-                  fontFamily: "var(--font-mono)",
+                  fontSize: 11,
                   color: "var(--muted)",
-                  letterSpacing: "0.04em",
-                  marginBottom: 2,
+                  lineHeight: 1.5,
+                  padding: "8px 4px 0",
+                  fontFamily: "var(--font-mono)",
                 }}
               >
-                {s.lbl}
+                ⓘ Estimated from the mix using long-run assumptions per asset class, not guarantees.
+                {model.estimate.terCoverage > 0 && model.estimate.terCoverage < 100
+                  ? ` TER known for ${model.estimate.terCoverage}% of the mix.`
+                  : ""}
+                {model.estimate.unclassifiedPct > 0
+                  ? ` ${model.estimate.unclassifiedPct}% of the mix has no known asset class and is counted as mixed.`
+                  : ""}
               </div>
-              <div className="num" style={{ fontSize: 16, fontWeight: 500, color: s.color }}>
-                {s.val}
-              </div>
-            </div>
-          ))}
-        </div>
-        {model.estimate && (
-          <div
-            style={{
-              fontSize: 11,
-              color: "var(--muted)",
-              lineHeight: 1.5,
-              padding: "8px 4px 0",
-              fontFamily: "var(--font-mono)",
-            }}
-          >
-            ⓘ Estimated from the mix using long-run assumptions per asset class, not guarantees.
-            {model.estimate.terCoverage > 0 && model.estimate.terCoverage < 100
-              ? ` TER known for ${model.estimate.terCoverage}% of the mix.`
-              : ""}
-            {model.estimate.unclassifiedPct > 0
-              ? ` ${model.estimate.unclassifiedPct}% of the mix has no known asset class and is counted as mixed.`
-              : ""}
+            )}
           </div>
-        )}
-      </div>
+        </>
+      )}
 
       {/* A user's own template has no horizon, pros or cons: each shows only when set,
           and the card only when one is. */}
@@ -649,7 +717,7 @@ function ModelDetail({
             {duplicateError}
           </div>
         )}
-        {isCustom && (
+        {isCustom && !model.unreadable && (
           <button
             className="btn ghost full"
             style={{ marginTop: 8 }}
@@ -681,7 +749,15 @@ function ModelDetail({
         onCancel={() => setConfirmDelete(false)}
       />
 
-      {isCustom && (
+      {model.rules && (
+        <RulesSheet
+          open={editing}
+          model={model}
+          onClose={() => setEditing(false)}
+          onSaved={() => invalidate("/api/models")}
+        />
+      )}
+      {isCustom && !model.rules && !model.unreadable && (
         <TemplateSheet
           open={editing}
           model={model}

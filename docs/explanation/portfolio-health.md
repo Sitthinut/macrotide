@@ -175,6 +175,11 @@ moves the overall mix but is in no part, and nothing suggests changing it.
 - **No score and no gap.** A rule is kept or it isn't, so there is no drift figure, and the
   composite leaves the component out as it does with no target.
 
+On the Portfolio screen such a target has its own Target section in place of the drift card:
+each rule with where it is now, its limits and a thin bar (the allowed range, and a mark for
+now), then the holdings to sort, each put in a group with one tap, then how no-target
+portfolios and mixed funds count. Only a rule past its limits carries a dot.
+
 What the user decides (which fund is in which group, how a fund counts) is stored inside
 the rules, so copying, undoing or deleting the target carries it. The rules have a version;
 one this app doesn't know is refused, never partly read. Code:

@@ -84,15 +84,15 @@ export function describeRules(
   const fund = (f: FundRef) => (f.bucketId ? `${f.code} in ${where(f.bucketId)}` : f.code);
   const members = (g: RuleGroup) => {
     const list = [...g.funds.map(fund), ...g.indexes.map((i) => `any fund tracking ${i}`)];
-    return list.length > 0 ? ` (${list.join(", ")})` : " (nothing in it yet)";
+    return list.join(", ") || "nothing in it yet";
   };
   const lines: string[] = [];
   if (r.mix) lines.push(`Stocks ${pct(r.mix.stocks)}, ${rangeText(r.mix.min, r.mix.max)}`);
   for (const p of r.parts) {
     const groups =
       p.groups.length === 1
-        ? members(p.groups[0]).trim()
-        : `${p.groups.map((g) => `${g.name} ${pct(g.pct)}${members(g)}`).join(", ")}, give or take ${pct(p.band ?? 0)}`;
+        ? members(p.groups[0])
+        : `${p.groups.map((g) => `${g.name} ${pct(g.pct)} (${members(g)})`).join(", ")}, give or take ${pct(p.band ?? 0)}`;
     const share = rangeText(p.min, p.max);
     lines.push(
       [
@@ -165,11 +165,10 @@ export function unknownText(r: RuleResult): string | null {
 
 /** What a holding needs before the rules can count it. */
 export function toSortText(t: ToSort): string {
-  const needs = [
-    ...(t.needsGroup ? [t.candidates ? "fits more than one group" : "needs a group"] : []),
-    ...(t.needsStocks ? ["needs a stocks %"] : []),
-  ];
-  return needs.join(", ");
+  const group = t.candidates ? "fits more than one group" : "needs a group";
+  if (!t.needsGroup) return "needs a stocks %";
+  if (!t.needsStocks) return group;
+  return t.candidates ? `${group} and needs a stocks %` : `${group} and a stocks %`;
 }
 
 /**

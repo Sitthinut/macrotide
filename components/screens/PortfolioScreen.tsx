@@ -17,6 +17,7 @@ import {
 import { Modal } from "@/components/Modal";
 import { PrivateAmount } from "@/components/PrivateAmount";
 import { BenchmarkPicker } from "@/components/portfolio/BenchmarkPicker";
+import { TargetRulesCard } from "@/components/portfolio/TargetRulesCard";
 import { TargetSplit } from "@/components/portfolio/TargetSplit";
 import type { RecordTarget } from "@/components/RecordSheet";
 import { ReturnsBreakdownSheet } from "@/components/ReturnsBreakdownSheet";
@@ -1878,6 +1879,25 @@ function PortfolioScreenInner({
         </div>
       )}
 
+      {hasHoldings && targetModel && health.rules && (
+        <div className="section" style={{ marginTop: 8 }}>
+          <div className="section-header" style={{ padding: "0 4px" }}>
+            <h3>Target</h3>
+            <button type="button" className="link" onClick={onOpenModels}>
+              {targetModel.name} →
+            </button>
+          </div>
+          <TargetRulesCard
+            key={activePfId}
+            model={targetModel}
+            result={health.rules}
+            holdings={view.holdings}
+            label={labels.label}
+            portfolioName={(id) => portfolios.find((p) => p.id === id)?.name ?? "Portfolio"}
+          />
+        </div>
+      )}
+
       {hasHoldings && (
         <div style={{ marginBottom: 14 }}>
           <div className="section-header" style={{ padding: "0 20px" }}>
@@ -1904,7 +1924,7 @@ function PortfolioScreenInner({
               </div>
             </div>
 
-            {!portfolioNoTarget && (
+            {!portfolioNoTarget && !health.rules && !health.unreadableTarget && (
               <div className="chart-card">
                 <div className="h">
                   DRIFT FROM TARGET{targetModel ? ` · ${targetModel.name}` : ""}
@@ -2531,7 +2551,9 @@ function PortfolioScreenInner({
             {...onActivate(onOpenModels)}
           >
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-              <ModelDonut mix={targetModel.mix} size={44} thickness={7} />
+              {!targetModel.rules && !targetModel.unreadable && (
+                <ModelDonut mix={targetModel.mix} size={44} thickness={7} />
+              )}
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div
                   style={{

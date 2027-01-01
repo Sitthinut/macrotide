@@ -464,7 +464,8 @@ export function modelPortfolioToInsert(m: ModelPortfolio): {
   tagline: string | null;
   blurb: string | null;
   builtIn: boolean;
-  allocation: ModelPortfolio["mix"];
+  allocation?: ModelPortfolio["mix"];
+  rules?: ModelPortfolio["rules"];
   expectedReturn: number | null;
   expectedVolatility: number | null;
   ter: number | null;
@@ -479,7 +480,7 @@ export function modelPortfolioToInsert(m: ModelPortfolio): {
     tagline: m.tagline || null,
     blurb: m.blurb || null,
     builtIn: false,
-    allocation: m.mix,
+    ...(m.rules ? { rules: m.rules } : { allocation: m.mix }),
     expectedReturn: m.expectedReturn,
     expectedVolatility: m.expectedVol,
     ter: m.ter,
