@@ -8,7 +8,7 @@
 // Why this and not the issuer's own CSV: iShares/VanEck holdings CSVs are
 // Akamai bot-gated (a datacenter fetch gets an HTML challenge page, not CSV).
 // EDGAR is official, free, and returns real data to a plain server-side GET —
-// it only requires a User-Agent that declares a contact (secEdgarUserAgent).
+// it only requires a User-Agent that declares a contact (lib/market/user-agent.ts).
 //
 // Trade-off: NPORT-P is filed within ~60 days of each fiscal quarter end, so
 // holdings are "as of" the last quarter — fine for an informational look-through
@@ -21,7 +21,7 @@
 //   2. Fetch https://www.sec.gov/Archives/edgar/data/{registrantCik}/{acc}/primary_doc.xml
 //   3. Parse <invstOrSec> blocks; sort by weight; keep the top N.
 
-import { secEdgarUserAgent } from "../user-agent";
+import { secEdgarGet } from "../sec-fetch";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -83,15 +83,13 @@ export interface NportResult {
 
 // www.sec.gov (Archives) enforces SEC's "Fair Access" policy and 403s a plain
 // browser UA from a datacenter IP; it serves only a UA declaring a contact. We
-// send the declared SEC EDGAR UA (lib/market/user-agent.ts); SEC_EDGAR_USER_AGENT
+// send the declared SEC EDGAR UA (lib/market/sec-fetch.ts); SEC_EDGAR_USER_AGENT
 // overrides it with a real project contact.
 const EFTS_SEARCH = "https://efts.sec.gov/LATEST/search-index";
 const ARCHIVES = "https://www.sec.gov/Archives/edgar/data";
 // Look back far enough to always include the latest quarterly filing (filed
 // within ~60 days of a quarter end, quarters 90 days apart).
 const LOOKBACK_DAYS = 200;
-
-const userAgent = secEdgarUserAgent;
 
 // NPORT-P asset-category codes → human labels (raw code as fallback).
 const ASSET_CAT_LABELS: Record<string, string> = {
@@ -352,28 +350,8 @@ export function parseNportXml(xml: string, topN = 50): NportResult {
 
 // ─── Fetch ──────────────────────────────────────────────────────────────────
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-// SEC rate-limits bursts (429) and occasionally 503s; one retry after a short
-// pause clears almost all of them. A hard 4xx (e.g. 404) is not retried.
-async function fetchWithRetry(url: string, accept: string, retries = 1): Promise<Response | null> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const res = await fetch(url, {
-        headers: { "User-Agent": userAgent(), Accept: accept },
-        cache: "no-store",
-      });
-      if (res.ok) return res;
-      if (attempt >= retries || (res.status < 500 && res.status !== 429)) return null;
-    } catch {
-      if (attempt >= retries) return null;
-    }
-    await sleep(1200);
-  }
-}
-
 async function fetchJson(url: string): Promise<unknown | null> {
-  const res = await fetchWithRetry(url, "application/json");
+  const res = await secEdgarGet(url, "application/json");
   if (!res) return null;
   try {
     return await res.json();
@@ -413,7 +391,7 @@ export async function fetchNportHoldings(
     if (!adsh) return empty;
 
     const acc = adsh.replace(/-/g, "");
-    const xmlRes = await fetchWithRetry(`${ARCHIVES}/${ref.cik}/${acc}/primary_doc.xml`, "*/*");
+    const xmlRes = await secEdgarGet(`${ARCHIVES}/${ref.cik}/${acc}/primary_doc.xml`, "*/*");
     if (!xmlRes) return empty;
     return parseNportXml(await xmlRes.text(), topN);
   } catch {
