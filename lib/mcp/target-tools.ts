@@ -33,7 +33,9 @@ import { holdingMarkKey, mixLabel } from "./changes";
 import { makeWriter, ok, resolvePortfolio, ToolInputError, type WriteContext } from "./write-tools";
 
 /** The description fields a template copied from another one carries over. */
-function describedLike(src: ModelPortfolio | null): ModelPortfolioUpdate {
+function describedLike(
+  src: ModelPortfolio | null,
+): Omit<ModelPortfolioUpdate, "allocation" | "rules"> {
   if (!src) return {};
   return {
     tagline: src.tagline,

@@ -6,13 +6,14 @@ import { cashAccountKey, type EarmarkInput, resolveEarmarks } from "@/lib/portfo
 import { customAssetPrice } from "@/lib/portfolio/estimated-price";
 import type { FundClosure } from "@/lib/portfolio/fund-closure";
 import type { ProjectedPosition } from "@/lib/portfolio/project-positions";
+import type { IndexFacts } from "../../static/types";
 import { getDb } from "../context";
 import { buckets, holdings, transactions } from "../schema";
 import { listBrokerConnections } from "./broker-connections";
 import { listEarmarks } from "./earmarks";
 import { keyByFund } from "./fund-positions";
 import { navTickerFor } from "./funds";
-import { enrichHoldingsWithCatalog, type IndexFacts } from "./holding-enrichment";
+import { enrichHoldingsWithCatalog } from "./holding-enrichment";
 import { projectBucket, rebuildHoldingsForBucket } from "./project-holdings";
 import { ownedBy } from "./scope";
 

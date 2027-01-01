@@ -5,6 +5,8 @@ import {
   getModelPortfolio,
   modelUpdateBody,
   normalizeMix,
+  prepareRules,
+  TargetError,
   updateModelPortfolio,
 } from "@/lib/db/queries/models";
 
@@ -32,13 +34,23 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       { status: 400 },
     );
   }
-  const { allocation, ...rest } = parsed.data;
-  const patch = allocation ? { ...rest, allocation: normalizeMix(allocation) } : rest;
+  const { allocation, rules, ...rest } = parsed.data;
   return withDb(() => {
-    // Only the caller's own templates change; a built-in answers 404 (duplicate it).
-    const row = updateModelPortfolio(id, patch);
-    if (!row) return NextResponse.json({ error: "not_found" }, { status: 404 });
-    return NextResponse.json(getModelPortfolio(id) ?? row);
+    try {
+      const patch = {
+        ...rest,
+        ...(allocation ? { allocation: normalizeMix(allocation) } : {}),
+        ...(rules ? { rules: prepareRules(rules, getModelPortfolio(id)?.rules) } : {}),
+      };
+      // Only the caller's own templates change; a built-in answers 404 (duplicate it).
+      const row = updateModelPortfolio(id, patch);
+      if (!row) return NextResponse.json({ error: "not_found" }, { status: 404 });
+      return NextResponse.json(getModelPortfolio(id) ?? row);
+    } catch (e) {
+      if (e instanceof TargetError)
+        return NextResponse.json({ error: "target_refused", message: e.message }, { status: 400 });
+      throw e;
+    }
   });
 }
 

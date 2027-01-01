@@ -13,10 +13,24 @@ import {
   type ModelFigures,
   type SleeveFacts,
 } from "@/lib/portfolio/model-figures";
+import {
+  completeRules,
+  type FundRef,
+  RulesError,
+  readStoredRules,
+  refFor,
+  refMatches,
+  type TargetRules,
+  type TargetRulesInput,
+  targetRules,
+  targetRulesInput,
+} from "@/lib/portfolio/target-rules";
 import { getDb, getMarketDb } from "../context";
 import { buckets, fundShareClasses, type ModelMixSlice, modelPortfolios } from "../schema";
-import { getBucket, updateBucket } from "./buckets";
+import { getBucket, listBuckets, updateBucket } from "./buckets";
+import { resolveCatalogSymbol } from "./funds";
 import { catalogMetadataForHoldings } from "./holding-enrichment";
+import { listHoldings } from "./holdings";
 import { listedQuoteSources } from "./listed-codes";
 import { getPlan, upsertPlan } from "./plan";
 import { ownedBy, ownerId, pickEditable } from "./scope";
@@ -38,7 +52,15 @@ export interface ModelEstimate {
  * and fee are estimated from its mix when read (`estimate` says how); a
  * built-in keeps its curated figures.
  */
-export type ModelPortfolio = ModelPortfolioRow & { estimate?: ModelEstimate };
+export type ModelPortfolio = ModelPortfolioRow & {
+  /**
+   * What kind of target this is: a list of funds (`allocation`), named `rules`, or rules this
+   * version of the app can't read, which nothing may measure against. `rules` is null unless
+   * the kind is "rules".
+   */
+  kind: "allocation" | "rules" | "unreadable";
+  estimate?: ModelEstimate;
+};
 
 /**
  * The columns a model-portfolio update may change. Ownership, the id, the
@@ -50,6 +72,7 @@ export const MODEL_PORTFOLIO_EDITABLE_FIELDS = [
   "tagline",
   "blurb",
   "allocation",
+  "rules",
   "horizon",
   "risk",
   "pros",
@@ -83,16 +106,12 @@ export const allocationList = z
     message: `The sleeves must add up to 100% (within ${MIX_TOTAL_TOLERANCE}).`,
   });
 
-/**
- * Request body for creating a model portfolio: the editable fields, each
- * type-checked; unknown keys (id, owner, `builtIn`, timestamps, figures) are
- * dropped, so the server alone sets them. `name` and `allocation` are NOT NULL.
- */
-export const modelCreateBody = z.object({
+const modelFields = z.object({
   name: z.string().trim().min(1).max(200),
   tagline: shortText(500).nullish(),
   blurb: z.string().max(5000).nullish(),
-  allocation: allocationList,
+  allocation: allocationList.optional(),
+  rules: targetRulesInput.optional(),
   horizon: shortText(200).nullish(),
   risk: shortText(200).nullish(),
   pros: listOfText.nullish(),
@@ -100,10 +119,21 @@ export const modelCreateBody = z.object({
 });
 
 /**
- * Request body for updating a model portfolio: any subset of the create fields.
- * `name` and `allocation` can be changed but not cleared.
+ * Request body for creating a model portfolio: the editable fields, each
+ * type-checked; unknown keys (id, owner, `builtIn`, timestamps, figures) are
+ * dropped, so the server alone sets them. It needs a name, and either a list of
+ * funds or rules.
  */
-export const modelUpdateBody = modelCreateBody.partial();
+export const modelCreateBody = modelFields.refine((m) => !m.allocation !== !m.rules, {
+  message: "Give either a mix of funds or rules, not both.",
+  path: ["allocation"],
+});
+
+/**
+ * Request body for updating a model portfolio: any subset of the create fields.
+ * `name`, `allocation` and `rules` can be changed but not cleared.
+ */
+export const modelUpdateBody = modelFields.partial();
 
 export type ModelSleeveInput = z.infer<typeof allocationSlice>;
 
@@ -146,6 +176,62 @@ function catalogSpellings(tickers: string[]): Map<string, string> {
     console.error("[models] catalog lookup for ticker spelling failed:", err);
   }
   return out;
+}
+
+/**
+ * Rules ready to store: checked, with ids, and each fund pinned to the fund it means now, so
+ * it stays that fund when its code is renamed or taken by another. Throws {@link TargetError}.
+ * `previous` is what the same target had, whose ids carry over.
+ */
+export function prepareRules(input: TargetRulesInput, previous?: TargetRules | null): TargetRules {
+  let rules: TargetRules;
+  try {
+    rules = completeRules(input, randomUUID, previous);
+  } catch (e) {
+    if (e instanceof RulesError) throw new TargetError(e.message);
+    throw e;
+  }
+  const holdings = listHoldings();
+  const portfolios = new Set(listBuckets().map((b) => b.id));
+  const had = new Set(previous?.countAs.map((c) => c.portfolioId));
+  const loose = [
+    ...rules.parts.flatMap((p) => p.groups.flatMap((g) => g.funds)),
+    ...rules.outside,
+    ...rules.countAs.flatMap((c) => c.fund ?? []),
+  ].filter((f) => !f.bucketId && !f.projId && !holdings.some((h) => refMatches(f, h)));
+  const spelling = catalogSpellings(loose.map((f) => f.code));
+  const pin = (f: FundRef): FundRef => {
+    if (f.bucketId || f.projId) return f;
+    const mine = holdings.find((h) => refMatches(f, h));
+    if (mine) return refFor(mine);
+    const accounts = holdings.filter(
+      (h) => h.quoteSource === "cash" && tickerKey(h.ticker) === tickerKey(f.code),
+    );
+    if (accounts.length > 1)
+      throw new TargetError(`More than one cash account is named ${f.code}. Say which portfolio.`);
+    if (accounts.length === 1) return refFor(accounts[0]);
+    const code = spelling.get(tickerKey(f.code)) ?? f.code;
+    const projId = resolveCatalogSymbol({ ticker: code })?.projId;
+    return { code, ...(projId ? { projId } : {}) };
+  };
+  const countAs = rules.countAs.filter((c) => {
+    if (!c.portfolioId || portfolios.has(c.portfolioId)) return true;
+    // A portfolio deleted since just falls away; a new id that isn't theirs is a mistake.
+    if (had.has(c.portfolioId)) return false;
+    throw new TargetError("That portfolio isn't one of yours.");
+  });
+  const pinned = targetRules.safeParse({
+    ...rules,
+    parts: rules.parts.map((p) => ({
+      ...p,
+      groups: p.groups.map((g) => ({ ...g, funds: g.funds.map(pin) })),
+    })),
+    outside: rules.outside.map(pin),
+    countAs: countAs.map((c) => (c.fund ? { ...c, fund: pin(c.fund) } : c)),
+  });
+  // Two spellings of one fund are only seen to be the same once both are settled.
+  if (!pinned.success) throw new TargetError(pinned.error.issues[0].message);
+  return pinned.data;
 }
 
 // ── Figures ─────────────────────────────────────────────────────────────
@@ -204,16 +290,23 @@ export function estimateMix(mix: readonly ModelMixSlice[]): ModelFigures {
 }
 
 function withEstimates(rows: ModelPortfolioRow[]): ModelPortfolio[] {
-  const custom = rows.filter((r) => !r.builtIn);
-  if (custom.length === 0) return rows;
+  const custom = rows.filter((r) => !r.builtIn && readStoredRules(r).kind === "allocation");
   const catalog = catalogFacts(
     custom.flatMap((r) => (r.allocation ?? []).flatMap((s) => (s.ticker ? [s.ticker] : []))),
   );
   return rows.map((r) => {
-    if (r.builtIn) return r;
+    const stored = readStoredRules(r);
+    if (stored.kind !== "allocation") {
+      // No list of funds to estimate from: the same rules can be met by many funds.
+      const rules = stored.kind === "rules" ? stored.rules : null;
+      return { ...r, kind: stored.kind, rules, ...NO_FIGURES };
+    }
+    if (r.builtIn) return { ...r, kind: stored.kind, rules: null };
     const f = computeModelFigures(r.allocation ?? [], sleeveFacts(r.allocation ?? [], catalog));
     return {
       ...r,
+      kind: stored.kind,
+      rules: null,
       expectedReturn: f.expectedReturn,
       expectedVolatility: f.expectedVolatility,
       ter: f.ter,
@@ -221,6 +314,8 @@ function withEstimates(rows: ModelPortfolioRow[]): ModelPortfolio[] {
     };
   });
 }
+
+const NO_FIGURES = { expectedReturn: null, expectedVolatility: null, ter: null };
 
 function figureColumns(mix: readonly ModelMixSlice[]) {
   const f = estimateMix(mix);
@@ -276,7 +371,11 @@ export function createModelPortfolio(
   // A user's own template stores its figures as estimated from the mix (a
   // snapshot; reads re-estimate). The preset seeder creates built-ins with
   // their curated figures through this same path.
-  const figures = input.builtIn ? {} : figureColumns(input.allocation);
+  const figures = input.builtIn
+    ? {}
+    : input.rules
+      ? { ...NO_FIGURES, allocation: [] }
+      : figureColumns(input.allocation);
   return (
     getDb()
       .insert(modelPortfolios)
@@ -291,18 +390,27 @@ export function createModelPortfolio(
 
 /** Create one of the caller's own templates, with a server-minted id. */
 export function createCustomModel(
-  fields: ModelPortfolioUpdate & { name: string; allocation: ModelMixSlice[] },
+  fields: Omit<ModelPortfolioUpdate, "rules"> & {
+    name: string;
+  } & (
+      | { allocation: ModelMixSlice[]; rules?: undefined }
+      | { rules: TargetRules; allocation?: [] }
+    ),
 ): ModelPortfolioRow {
   return createModelPortfolio({
     ...pickEditable(fields, MODEL_PORTFOLIO_EDITABLE_FIELDS),
     name: fields.name,
-    allocation: fields.allocation,
+    allocation: fields.allocation ?? [],
     id: randomUUID(),
     builtIn: false,
   });
 }
 
-/** Update one of the caller's own templates; undefined for a built-in or someone else's. */
+/**
+ * Update one of the caller's own templates; undefined for a built-in or someone else's. A
+ * template keeps its kind: a list of funds written onto rules, or rules onto a list, would
+ * leave two targets in one, so either throws {@link TargetError}.
+ */
 export function updateModelPortfolio(
   id: string,
   patch: ModelPortfolioUpdate,
@@ -311,7 +419,14 @@ export function updateModelPortfolio(
   if (!current) return undefined;
   const set = pickEditable(patch, MODEL_PORTFOLIO_EDITABLE_FIELDS);
   if (Object.keys(set).length === 0) return current;
-  const figures = set.allocation ? figureColumns(set.allocation) : {};
+  const { kind } = readStoredRules(current);
+  if (kind === "unreadable" && (set.allocation || set.rules))
+    throw new TargetError(UNREADABLE_TARGET);
+  if (kind === "rules" && set.allocation)
+    throw new TargetError("This target is made of rules, so it has no list of funds to change.");
+  if (kind === "allocation" && set.rules)
+    throw new TargetError("This target is a list of funds. Create a new target to use rules.");
+  const figures = set.allocation ? { ...figureColumns(set.allocation), rules: null } : {};
   return getDb()
     .update(modelPortfolios)
     .set({ ...set, ...figures })
@@ -325,7 +440,8 @@ export function restoreModelRow(row: ModelPortfolioRow): boolean {
   const { id, userId: _u, builtIn: _b, createdAt: _c, ...columns } = row;
   const restored = getDb()
     .update(modelPortfolios)
-    .set(columns)
+    // A snapshot from before the column existed had no rules.
+    .set({ ...columns, rules: columns.rules ?? null })
     .where(ownCustom(id))
     .returning()
     .get();
@@ -348,8 +464,11 @@ export function currentTarget(target: TargetScope): string | null | undefined {
   return b ? (b.targetModelId ?? null) : undefined;
 }
 
-/** Thrown when a target can't be set; the message is safe to show. */
+/** Thrown when a target can't be saved or set; the message is safe to show. */
 export class TargetError extends Error {}
+
+export const UNREADABLE_TARGET =
+  "This target was made by a newer version of Macrotide, which this one can't read.";
 
 /**
  * Point a target at a template the caller can see (a built-in or their own), or

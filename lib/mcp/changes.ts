@@ -241,12 +241,19 @@ function same(a: unknown, b: unknown): boolean {
   return stableJson(a) === stableJson(b);
 }
 
-/** A row's fields for comparison: no update timestamp, and a null field the same as a
- * missing one, so a snapshot logged before a column existed still matches the row. */
+/** A null field the same as a missing one, so a snapshot logged before a column existed
+ * still matches the row. */
+const setFields = (row: object) =>
+  Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null));
+
+/** A row's fields for comparison, without its update timestamp. */
 function txnFields(row: Transaction): Record<string, unknown> {
   const { updatedAt: _, ...rest } = row;
-  return Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== null));
+  return setFields(rest);
 }
+
+/** Two snapshots of one template match. */
+const sameModel = (a: ModelPortfolioRow, b: ModelPortfolioRow) => same(setFields(a), setFields(b));
 
 /** Two snapshots of one ledger row match, ignoring the update timestamp. */
 export function sameTxn(a: Transaction, b: Transaction): boolean {
@@ -983,7 +990,7 @@ function reverse(spec: UndoSpec, later: readonly UndoSpec[]): true | string {
     }
     case "model": {
       const current = getOwnModelRow(spec.model.id);
-      if (!current || !same(current, spec.model)) return CHANGED_SINCE.model;
+      if (!current || !sameModel(current, spec.model)) return CHANGED_SINCE.model;
       const using = targetsUsing(spec.model.id);
       if (using.plan || using.bucketIds.length > 0) {
         return "That template is a target now. Set another target first, then undo this.";
@@ -993,7 +1000,7 @@ function reverse(spec: UndoSpec, later: readonly UndoSpec[]): true | string {
     }
     case "model_edit": {
       const current = getOwnModelRow(spec.after.id);
-      if (!current || !same(current, spec.after)) return CHANGED_SINCE.model_edit;
+      if (!current || !sameModel(current, spec.after)) return CHANGED_SINCE.model_edit;
       return restoreModelRow(spec.before) || CHANGED_SINCE.model_edit;
     }
     case "target": {

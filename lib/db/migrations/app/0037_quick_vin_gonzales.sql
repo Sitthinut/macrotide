@@ -1,0 +1,1 @@
+ALTER TABLE `model_portfolios` ADD `rules` text;

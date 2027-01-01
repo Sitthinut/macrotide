@@ -71,7 +71,10 @@ const COUNTED: Counted[] = [
   {
     table: "model_portfolios",
     perRow: 512,
-    text: ["id", "name", "tagline", "blurb", "allocation", "horizon", "risk", "pros", "cons"],
+    text: [
+      ...["id", "name", "tagline", "blurb", "allocation", "rules"],
+      ...["horizon", "risk", "pros", "cons"],
+    ],
   },
   { table: "chat_threads", perRow: 256, text: ["title"] },
   {

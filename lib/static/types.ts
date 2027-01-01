@@ -91,6 +91,29 @@ export interface Holding {
    * fund took, before its own NAV is cached): what the price was taken from.
    */
   priceEstimate?: EstimatedPrice["basis"] | null;
+  /**
+   * Set when `value` is only what the holding cost, because it has no price or its currency no
+   * exchange rate. Fine for a rough total, never for saying a limit is kept.
+   */
+  valueMissing?: "price" | "fx";
+  /** What the catalog says about the index this fund follows. */
+  indexFacts?: IndexFacts;
+}
+
+/** The index evidence a holding carries, strongest first. */
+export interface IndexFacts {
+  /**
+   * The exact index the fund tracks, proven: a passive fund whose master or whole benchmark
+   * is that index, or an ETF named after it. Enough to sort a holding without asking.
+   */
+  tracks: string | null;
+  /**
+   * The looser `fund_catalog.index_family`: an active fund that only compares itself with an
+   * index has one too. Good for a suggestion, never as proof.
+   */
+  family: string | null;
+  /** The region focus (`fund_catalog.region_focus`). Also only a suggestion. */
+  region: string | null;
 }
 
 export interface PerfPct {

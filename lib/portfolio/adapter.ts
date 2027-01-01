@@ -84,11 +84,13 @@ function holdingFromDb(
   let nav: number;
   let value: number;
   let priceEstimate: EstimatedPrice["basis"] | null = null;
+  let valueMissing: Holding["valueMissing"];
   if (nativePrice != null) {
     const currency = inferHoldingCurrency(h.quoteSource, h.ticker, h.currency);
     const rate = currency === BASE_CURRENCY ? 1 : fxRates?.[currency];
     nav = nativePrice;
     value = rate != null ? h.units * nativePrice * rate : cost;
+    if (rate == null) valueMissing = "fx";
   } else {
     // No quote. A class whose code a different fund took and whose own NAV isn't
     // cached yet takes the same stand-in as the analytics (last recorded price,
@@ -105,6 +107,8 @@ function holdingFromDb(
     priceEstimate = standIn?.basis ?? (h.fundClosure && h.avgCost != null ? "average_cost" : null);
     nav = standIn?.price ?? h.avgCost ?? 0;
     value = h.units * nav;
+    // A price recorded in the ledger is still a price; what it cost isn't one.
+    if (standIn?.basis !== "recorded_price") valueMissing = "price";
   }
   const assetClass = ASSET_CLASSES.includes(h.assetClass as AssetClass)
     ? (h.assetClass as AssetClass)
@@ -147,6 +151,8 @@ function holdingFromDb(
     syncedBroker: h.syncedBroker ?? null,
     fundClosure: h.fundClosure ?? null,
     priceEstimate,
+    ...(valueMissing ? { valueMissing } : {}),
+    ...(h.indexFacts ? { indexFacts: h.indexFacts } : {}),
   };
 }
 

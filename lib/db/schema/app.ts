@@ -10,6 +10,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import type { NativeInputs } from "@/lib/portfolio/native-inputs";
+import type { TargetRules } from "@/lib/portfolio/target-rules";
 
 // ───────────────────────────────────────────────────────────────────────────
 // app.db — the system of record (env DB_PATH, default data/app.db). Holds every
@@ -470,7 +471,11 @@ export const modelPortfolios = sqliteTable("model_portfolios", {
   tagline: text("tagline"),
   blurb: text("blurb"),
   builtIn: integer("built_in", { mode: "boolean" }).notNull().default(false),
+  // A target is one of two kinds: a list of funds here, or `rules` below with this
+  // empty. Read both through `readStoredRules` (lib/portfolio/target-rules.ts).
   allocation: text("allocation", { mode: "json" }).$type<ModelMixSlice[]>().notNull(),
+  // Versioned named rules; null for a list of funds.
+  rules: text("rules", { mode: "json" }).$type<TargetRules>(),
   expectedReturn: real("expected_return"),
   expectedVolatility: real("expected_volatility"),
   ter: real("ter"),

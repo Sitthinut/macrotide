@@ -1,0 +1,128 @@
+// The words for a target made of rules, shared by the screens, the health checks and the
+// connected apps so they can't tell the same rule two ways. Pure.
+
+import { fmtTHBClean } from "@/lib/format";
+import type { GroupResult, RuleResult, RulesResult, ToSort } from "./evaluate-rules";
+
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * A share, with enough decimals that it never reads as equal to a limit it is past: 4.01%
+ * against a 4% limit says "4.01%", not "4%".
+ */
+export function shareText(value: number, limits: readonly (number | null)[] = []): string {
+  for (let dp = 1; dp <= 4; dp++) {
+    const shown = Number(value.toFixed(dp));
+    const misleads = limits.some(
+      (l) => l != null && Math.abs(value - l) > 1e-9 && shown === Number(l.toFixed(dp)),
+    );
+    if (!misleads) return `${shown}%`;
+  }
+  const near = limits.find((l) => l != null && Math.abs(value - l) < 1e-3) ?? value;
+  return `just ${value > near ? "over" : "under"} ${Number(near.toFixed(4))}%`;
+}
+
+/** Where a rule or group is now: a share, or the span it could be in. */
+export function nowText(r: RuleResult | GroupResult): string {
+  const limits = [r.min, r.max];
+  if ("kind" in r && r.kind === "reserve")
+    return r.now == null ? `At least ${fmtTHBClean(r.low)}` : fmtTHBClean(r.now);
+  if (r.now != null) return shareText(r.now, limits);
+  if ("kind" in r && r.why.includes("empty")) return "Nothing yet";
+  if (r.low <= 0 && r.high >= 100) return "Not known yet";
+  return `${shareText(r.low, limits)} to ${shareText(r.high, limits)}`;
+}
+
+const pct = (n: number) => `${Number(n.toFixed(2))}%`;
+
+/** A rule's limits in one line: "Target 80%, from 75% to 85%". */
+export function limitsText(r: RuleResult): string {
+  if (r.kind === "reserve") return `At least ${fmtTHBClean(r.min ?? 0)}`;
+  if (r.kind === "holding") return `At most ${pct(r.max ?? 0)} in any one`;
+  if (r.kind === "split")
+    return r.groups.map((g) => `${g.name} ${pct(g.target)}`).join(", ") + bandText(r.groups);
+  const range =
+    r.min != null && r.max != null
+      ? `from ${pct(r.min)} to ${pct(r.max)}`
+      : r.min != null
+        ? `at least ${pct(r.min)}`
+        : `at most ${pct(r.max ?? 0)}`;
+  return r.kind === "mix"
+    ? `Target ${pct(r.target)}, ${range}`
+    : range.charAt(0).toUpperCase() + range.slice(1);
+}
+
+function bandText(groups: readonly GroupResult[]): string {
+  const band = Math.max(...groups.map((g) => Math.max(g.max - g.target, g.target - g.min)));
+  return `, give or take ${pct(band)}`;
+}
+
+/** What a rule is called where it stands alone, as in a list of rules. */
+export function ruleName(r: RuleResult): string {
+  if (r.kind === "split") return `Split inside ${r.name}`;
+  return r.kind === "holding" ? `Largest in ${r.name}` : r.name;
+}
+
+/** One sentence on a rule outside its limits; null for any other rule. */
+export function breachText(r: RuleResult): string | null {
+  if (r.state !== "outside") return null;
+  if (r.kind === "reserve") {
+    const short = (r.min ?? 0) - r.value;
+    const dp = short < 1 ? 2 : 0;
+    return `Reserved cash is ${fmtTHBClean(r.value, dp)}, ${fmtTHBClean(short, dp)} short of ${fmtTHBClean(r.min ?? 0)}.`;
+  }
+  if (r.kind === "split") {
+    const off = r.groups.filter((g) => g.low > g.max + 1e-9 || g.high < g.min - 1e-9);
+    // In a split of two, one side over is the other side under: say it once.
+    const said = r.groups.length === 2 ? off.slice(0, 1) : off;
+    return said
+      .map((g) => {
+        const over = g.low > g.max;
+        return `${g.name} is ${nowText(g)} of ${r.name}, ${over ? "over" : "under"} its ${pct(over ? g.max : g.min)} limit.`;
+      })
+      .join(" ");
+  }
+  if (r.kind === "holding") {
+    const names = r.over.map((h) => `${h.code} (${shareText(h.pct, [r.max])})`).join(", ");
+    return `Over the ${pct(r.max ?? 0)} limit for one holding in ${r.name}: ${names || "one holding"}.`;
+  }
+  const over = r.max != null && r.low > r.max;
+  return `${r.name} ${r.kind === "mix" ? "are" : "is"} ${nowText(r)}, ${over ? "over" : "under"} the ${pct((over ? r.max : r.min) ?? 0)} limit.`;
+}
+
+/** Why a rule can't be worked out yet; null when it can. */
+export function unknownText(r: RuleResult): string | null {
+  if (r.state !== "unknown") return null;
+  if (r.why.includes("empty")) return "Nothing held to measure yet.";
+  const needs = [
+    ...(r.why.includes("sort") ? ["holdings to sort"] : []),
+    ...(r.why.includes("price") ? ["a missing price"] : []),
+  ];
+  return `Can't tell yet: ${needs.join(" and ") || "not enough is known"}.`;
+}
+
+/** What a holding needs before the rules can count it. */
+export function toSortText(t: ToSort): string {
+  const needs = [
+    ...(t.needsGroup ? [t.candidates ? "fits more than one group" : "needs a group"] : []),
+    ...(t.needsStocks ? ["needs a stocks %"] : []),
+  ];
+  return needs.join(", ");
+}
+
+/** The one line that sums a target up. */
+export function rulesHeadline(r: RulesResult): string {
+  if (r.state === "inside") return "On plan";
+  const off = r.rules.filter((x) => x.state === "outside").length;
+  const open = r.rules.filter((x) => x.state === "unknown");
+  const parts = [
+    ...(off > 0 ? [`${count(off, "rule")} to look at`] : []),
+    ...(open.some((x) => x.why.includes("sort"))
+      ? [`${count(r.toSort.length, "holding")} to sort`]
+      : []),
+  ];
+  if (parts.length > 0) return parts.join(", ");
+  if (open.some((x) => x.why.includes("price")))
+    return `${count(r.unpriced.length, "holding")} without a price`;
+  return `${count(open.length, "rule")} can't be checked yet`;
+}

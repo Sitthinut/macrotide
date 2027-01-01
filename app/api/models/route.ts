@@ -6,6 +6,8 @@ import {
   listModelPortfolios,
   modelCreateBody,
   normalizeMix,
+  prepareRules,
+  TargetError,
 } from "@/lib/db/queries/models";
 
 export async function GET() {
@@ -29,9 +31,17 @@ export async function POST(req: Request) {
   // A user-created model is always a private customization: the schema drops any
   // client `builtIn`, owner, id or figures, the query stamps the owner, mints the
   // id and estimates the figures. The preset seeder creates built-ins directly.
-  const { allocation, ...fields } = parsed.data;
+  const { allocation, rules, ...fields } = parsed.data;
   return withDb(() => {
-    const row = createCustomModel({ ...fields, allocation: normalizeMix(allocation) });
-    return NextResponse.json(getModelPortfolio(row.id) ?? row, { status: 201 });
+    try {
+      const row = rules
+        ? createCustomModel({ ...fields, rules: prepareRules(rules) })
+        : createCustomModel({ ...fields, allocation: normalizeMix(allocation ?? []) });
+      return NextResponse.json(getModelPortfolio(row.id) ?? row, { status: 201 });
+    } catch (e) {
+      if (e instanceof TargetError)
+        return NextResponse.json({ error: "target_refused", message: e.message }, { status: 400 });
+      throw e;
+    }
   });
 }
