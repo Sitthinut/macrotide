@@ -2571,10 +2571,10 @@ button.chip {
   container-type: inline-size;
 }
 /* Rows of one part sit close; the wider gap around a part says where it starts and ends. */
-.rule-list > :first-child > .rule-head {
+.rule-section:first-child > .rule-head {
   margin-top: 8px;
 }
-.rule-list > :has(> .rule-head) + :not(:has(> .rule-head)) {
+.rule-section:has(> .rule-head) + .rule-section:not(:has(> .rule-head)) {
   margin-top: 20px;
 }
 .rule-line {
@@ -2616,11 +2616,26 @@ button.rule-line {
 .rule-line__more {
   padding-bottom: 5px;
 }
+/* One set of columns for the whole card, so the bars line up and end at the widest figure. */
 @container (min-width: 560px) {
+  .rule-sections {
+    display: grid;
+    grid-template-columns: 30% minmax(0, 1fr) max-content;
+    column-gap: 16px;
+  }
+  .rule-section,
+  .rule-item,
   .rule-line {
-    grid-template-columns: minmax(0, 1fr) 44% 112px;
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+  .rule-section > :not(.rule-item),
+  .rule-line__more {
+    grid-column: 1 / -1;
+  }
+  .rule-line {
     align-items: center;
-    gap: 16px;
   }
   .rule-line__what {
     flex-direction: column;

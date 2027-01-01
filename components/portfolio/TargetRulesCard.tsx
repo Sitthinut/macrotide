@@ -106,7 +106,7 @@ function Row({ line, detail }: { line: RuleLine; detail: string[] }) {
     </>
   );
   return (
-    <div>
+    <div className="rule-item">
       {detail.length > 0 ? (
         <button
           type="button"
@@ -182,18 +182,20 @@ export function TargetRulesCard({
         <PrivateText>{rulesTitle(result, label)}</PrivateText>
       </div>
       <div className="rule-list">
-        {ruleSections(rules, result).map((s) => {
-          const waiting = s.split && openText(s.split);
-          return (
-            <div key={s.key}>
-              {s.heading && <div className="rule-head">{s.heading}</div>}
-              {waiting && <div className="rule-row__line">{waiting}</div>}
-              {s.lines.map((l) => (
-                <Row key={l.key} line={l} detail={detailOf(l, result, label)} />
-              ))}
-            </div>
-          );
-        })}
+        <div className="rule-sections">
+          {ruleSections(rules, result).map((s) => {
+            const waiting = s.split && openText(s.split);
+            return (
+              <div key={s.key} className="rule-section">
+                {s.heading && <div className="rule-head">{s.heading}</div>}
+                {waiting && <div className="rule-row__line">{waiting}</div>}
+                {s.lines.map((l) => (
+                  <Row key={l.key} line={l} detail={detailOf(l, result, label)} />
+                ))}
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {result.toSort.length > 0 && (
