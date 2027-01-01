@@ -56,6 +56,9 @@ const nextConfig: NextConfig = {
   },
   outputFileTracingRoot: path.join(__dirname),
   experimental: {
+    // Upgrade reminders write their own block into AGENTS.md too, and stop an agent's first
+    // `next dev` or `next build`. Renovate proposes upgrades here.
+    agentUpgrade: false,
     // What proxy.ts may pass on: the same size it refuses by declared length.
     proxyClientMaxBodySize: "1mb",
   },
