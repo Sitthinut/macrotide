@@ -395,13 +395,16 @@ export function registerSortTool(server: McpServer, w: WriteContext): void {
           const { rules } = target;
           if (!before || !rules) throw new ToolInputError(`"${target.name}" can't be changed.`);
 
-          // Every one is read before any is saved, and a refusal undoes the whole call.
           const read = sorts.map((item) => readSort(rules, item));
           const twice = read.find((r, i) => read.findIndex((o) => o.key === r.key) !== i);
           if (twice) throw new ToolInputError(`${twice.what} is given twice. Nothing was saved.`);
           step.editing(1);
-          let after: ReturnType<typeof sortInTarget>;
-          for (const { change } of read) after = refusable(() => sortInTarget(target.id, change));
+          const after = refusable(() =>
+            sortInTarget(
+              target.id,
+              read.map((r) => r.change),
+            ),
+          );
           if (!after) throw new ToolInputError(`"${target.name}" can't be changed.`);
 
           const what = read.length === 1 ? read[0].what : `${read.length} holdings`;

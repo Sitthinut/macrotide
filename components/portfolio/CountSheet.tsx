@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { Modal } from "@/components/Modal";
 import { FormRow } from "@/components/ui/FormRow";
 import { ChoiceField } from "@/components/ui/SegmentedControl";
-import { saveSort } from "@/lib/fetchers/sort-target";
+import { saveSorts } from "@/lib/fetchers/sort-target";
 import type { Counted } from "@/lib/portfolio/rules-view";
 
 export function CountSheet({
@@ -44,13 +44,15 @@ export function CountSheet({
     setSaving(true);
     setError(null);
     try {
-      await saveSort(modelId, {
-        count: {
-          ...(what.portfolioId ? { portfolioId: what.portfolioId } : {}),
-          ...(what.fund ? { fund: what.fund } : {}),
-          stocks,
+      await saveSorts(modelId, [
+        {
+          count: {
+            ...(what.portfolioId ? { portfolioId: what.portfolioId } : {}),
+            ...(what.fund ? { fund: what.fund } : {}),
+            stocks,
+          },
         },
-      });
+      ]);
       onClose();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't save this. Try again.");

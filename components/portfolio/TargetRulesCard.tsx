@@ -2,14 +2,13 @@
 
 // A target made of rules, as it stands: one headline, then each rule with where it is now and
 // its limits, the holdings that need sorting, and how no-target money and mixed funds count.
-// What the user says here is saved in the target itself, one holding at a time.
+// What the user says here is saved in the target itself.
 
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { PrivateAmount, PrivateText } from "@/components/PrivateAmount";
 import { CountSheet } from "@/components/portfolio/CountSheet";
 import { SortSheet } from "@/components/portfolio/SortSheet";
-import { fmtTHBClean } from "@/lib/format";
 import type { GroupResult, RuleResult, RulesResult, ToSort } from "@/lib/portfolio/evaluate-rules";
 import { limitsShort, nowText, openText, rulesTitle } from "@/lib/portfolio/rules-text";
 import {
@@ -126,6 +125,9 @@ function Row({ line, detail }: { line: RuleLine; detail: string[] }) {
   );
 }
 
+/** Holdings named in the row to sort, before "and N more". */
+const SORT_NAMES = 3;
+
 const pct = (n: number) => `${Number(n.toFixed(4))}%`;
 
 export function TargetRulesCard({
@@ -141,7 +143,7 @@ export function TargetRulesCard({
   label: (code: string) => string;
   portfolioName: (id: string) => string;
 }) {
-  const [sorting, setSorting] = useState<ToSort | null>(null);
+  const [sorting, setSorting] = useState<readonly ToSort[] | null>(null);
   const [counting, setCounting] = useState<Counted | null>(null);
   const rules = model.rules;
   if (!rules) return null;
@@ -167,49 +169,46 @@ export function TargetRulesCard({
       : t.name !== t.code
         ? t.name
         : undefined;
-  const toSort = result.toSort.length > 0 && (
-    <>
-      {!first && <div className="rule-head">Needs sorting</div>}
-      {result.toSort.map((t) => (
-        <div
-          key={`${t.ref.bucketId ?? ""}:${t.code}`}
-          className="rule-row row between"
-          style={{ gap: 10 }}
-        >
-          <div style={{ minWidth: 0 }}>
-            <div className="rule-row__name">{label(t.code)}</div>
-            <div className="rule-row__line">
-              {named(t) && `${named(t)} · `}
-              <PrivateAmount>{fmtTHBClean(t.value)}</PrivateAmount>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="btn ghost sm"
-            aria-label={`Sort ${label(t.code)}`}
-            onClick={() => setSorting(t)}
-          >
-            Sort
-          </button>
+  const waiting = result.toSort;
+  const shown = waiting.slice(0, SORT_NAMES).map((t) => label(t.code));
+  // One row however many there are; the window lists them.
+  const toSort = (heading: ReactNode) => (
+    <div className="row between" style={{ gap: 12 }}>
+      <div style={{ minWidth: 0 }}>
+        {heading}
+        <div className="rule-row__line">
+          {waiting.length > SORT_NAMES
+            ? `${shown.join(", ")}, and ${waiting.length - SORT_NAMES} more`
+            : shown.join(", ")}
         </div>
-      ))}
-    </>
+      </div>
+      <button
+        type="button"
+        className="btn ghost sm"
+        aria-label={waiting.length === 1 ? `Sort ${shown[0]}` : `Sort ${waiting.length} holdings`}
+        onClick={() => setSorting(waiting)}
+      >
+        Sort
+      </button>
+    </div>
+  );
+  const status = (
+    <div className="rule-status">
+      <PrivateText>{title}</PrivateText>
+    </div>
   );
 
   return (
     <div className="card">
-      <div className="rule-status">
-        <PrivateText>{title}</PrivateText>
-      </div>
-      {first && toSort && <div className="rule-sort">{toSort}</div>}
+      {first ? <div className="rule-sort">{toSort(status)}</div> : status}
       <div className="rule-list">
         <div className="rule-sections">
           {ruleSections(rules, result).map((s) => {
-            const waiting = s.split && openText(s.split);
+            const open = s.split && openText(s.split);
             return (
               <div key={s.key} className="rule-section">
                 <div className="rule-head">{s.heading}</div>
-                {waiting && <div className="rule-row__line">{waiting}</div>}
+                {open && <div className="rule-row__line">{open}</div>}
                 {s.lines.map((l) => (
                   <Row key={l.key} line={l} detail={detailOf(l, result, label)} />
                 ))}
@@ -219,7 +218,7 @@ export function TargetRulesCard({
         </div>
       </div>
 
-      {!first && toSort}
+      {!first && waiting.length > 0 && toSort(<div className="rule-head">Needs sorting</div>)}
 
       {counted.length > 0 && (
         <>
@@ -247,10 +246,10 @@ export function TargetRulesCard({
 
       <SortSheet
         modelId={model.id}
-        what={sorting}
-        name={sorting ? label(sorting.code) : ""}
-        detail={sorting ? named(sorting) : undefined}
-        groups={groups.filter((g) => sorting?.candidates?.includes(g.id) ?? true)}
+        items={sorting}
+        label={label}
+        detailOf={named}
+        groups={groups}
         onClose={() => setSorting(null)}
       />
       <CountSheet modelId={model.id} what={counting} onClose={() => setCounting(null)} />

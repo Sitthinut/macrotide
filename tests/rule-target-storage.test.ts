@@ -216,7 +216,7 @@ describe("sorting one holding", () => {
     const made = await (await send("POST", { name: "Plan", rules: RULES })).json();
     const [us, rest] = made.rules.parts[0].groups.map((g: { id: string }) => g.id);
     const place = (groupId: string | null) =>
-      send("PATCH", { sort: { place: { fund: { code: "EXAMPLE-US" }, groupId } } }, made.id);
+      send("PATCH", { sort: [{ place: { fund: { code: "EXAMPLE-US" }, groupId } }] }, made.id);
     const groups = async (res: Promise<Response>) => {
       const { rules } = await (await res).json();
       return [
@@ -228,12 +228,29 @@ describe("sorting one holding", () => {
     expect(await groups(place(null))).toEqual([0, 0, 1]);
     expect(await groups(place(us))).toEqual([1, 0, 0]);
     expect((await place("gone")).status).toBe(400);
-    const mixed = { name: "Renamed", sort: { place: { fund: { code: "X" }, groupId: null } } };
+    const mixed = { name: "Renamed", sort: [{ place: { fund: { code: "X" }, groupId: null } }] };
     expect((await send("PATCH", mixed, made.id)).status).toBe(400);
     const list = await (await send("POST", { name: "List", allocation: MIX })).json();
-    const sort = { place: { fund: { code: "X" }, groupId: null } };
+    const sort = [{ place: { fund: { code: "X" }, groupId: null } }];
     expect((await send("PATCH", { sort }, list.id)).status).toBe(400);
     expect((await send("PATCH", { sort }, "someone-elses")).status).toBe(404);
+  });
+
+  it("saves several together, or none when one is refused", async () => {
+    const made = await (await send("POST", { name: "Plan", rules: RULES })).json();
+    const place = (code: string, groupId: string | null) => ({
+      place: { fund: { code }, groupId },
+    });
+    const count = { count: { fund: { code: "EXAMPLE-MIX" }, stocks: 60 } };
+    const two = [place("EXAMPLE-A", null), place("EXAMPLE-B", null), count];
+    const refused = await send("PATCH", { sort: [...two, place("EXAMPLE-C", "gone")] }, made.id);
+    expect(refused.status).toBe(400);
+    expect(inDb(() => getOwnModelRow(made.id))?.rules).toEqual(
+      expect.objectContaining({ outside: made.rules.outside, countAs: made.rules.countAs }),
+    );
+    const { rules } = await (await send("PATCH", { sort: two }, made.id)).json();
+    expect(rules.outside.map((f: { code: string }) => f.code)).toEqual(["EXAMPLE-A", "EXAMPLE-B"]);
+    expect(rules.countAs).toMatchObject([{ stocks: 60 }]);
   });
 });
 

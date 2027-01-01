@@ -1,4 +1,4 @@
-// Saves one answer about a holding in a target made of rules. The server applies it to the
+// Saves what was said about holdings in a target made of rules. The server applies it to the
 // rules as they are now, so a screen open for a while never writes back an older copy.
 
 import { invalidate } from "@/lib/fetchers/swr";
@@ -10,8 +10,8 @@ export interface SortBody {
   count?: { portfolioId?: string; fund?: FundRef; stocks: number | null };
 }
 
-/** Save one answer about a holding; throws with words to show. */
-export async function saveSort(modelId: string, sort: SortBody): Promise<void> {
+/** Save answers about holdings, all of them or none; throws with words to show. */
+export async function saveSorts(modelId: string, sort: readonly SortBody[]): Promise<void> {
   const res = await writeFetch(`/api/models/${encodeURIComponent(modelId)}`, {
     method: "PATCH",
     headers: { "content-type": "application/json" },

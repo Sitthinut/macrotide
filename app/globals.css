@@ -2717,6 +2717,35 @@ button.rule-line {
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line-soft);
 }
+.rule-sort .rule-status {
+  margin-bottom: 2px;
+}
+/* One holding in the window that sorts several: its fields sit beside it, or under it when narrow. */
+.sort-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 12px 0;
+}
+.sort-item:first-child {
+  padding-top: 0;
+}
+.sort-item:last-child {
+  padding-bottom: 0;
+}
+.sort-item + .sort-item {
+  border-top: 1px solid var(--line-soft);
+}
+.sort-item__what,
+.sort-item__fields {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.sort-item__fields {
+  display: grid;
+  gap: 8px;
+  align-content: center;
+}
 .rule-summary {
   display: grid;
   gap: 4px;

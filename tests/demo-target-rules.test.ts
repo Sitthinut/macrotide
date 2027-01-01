@@ -33,7 +33,7 @@ it("keeps a visitor's rules and sorting in their own session", async () => {
     )
   ).json();
   const groupId = made.rules.parts[0].groups[0].id;
-  const sort = { place: { fund: { code: "EXAMPLE-FUND-A" }, groupId } };
+  const sort = [{ place: { fund: { code: "EXAMPLE-FUND-A" }, groupId } }];
   const res = await PATCH(json("PATCH", { sort }), { params: Promise.resolve({ id: made.id }) });
   expect(res.status).toBe(200);
   const list = (await (await GET()).json()) as { id: string; rules: typeof made.rules }[];

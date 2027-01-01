@@ -143,24 +143,28 @@ export const modelCreateBody = modelFields
  * `name`, `allocation` and `rules` can be changed but not cleared.
  */
 const modelPatch = modelFields.partial().extend({
-  /** Sort one holding in a target made of rules, leaving the rest of it as it is. */
+  /** Sort holdings in a target made of rules, all or none, leaving the rest of it as it is. */
   sort: z
-    .object({
-      place: z.object({ fund: fundRef, groupId: z.string().max(64).nullable() }).optional(),
-      count: z
-        .object({
-          portfolioId: z.string().min(1).max(64).optional(),
-          fund: fundRef.optional(),
-          stocks: z.number().finite().min(0).max(100).nullable(),
-        })
-        .refine((c) => c.portfolioId || c.fund, { message: "Say which fund or portfolio." })
-        .optional(),
-    })
+    .array(
+      z.object({
+        place: z.object({ fund: fundRef, groupId: z.string().max(64).nullable() }).optional(),
+        count: z
+          .object({
+            portfolioId: z.string().min(1).max(64).optional(),
+            fund: fundRef.optional(),
+            stocks: z.number().finite().min(0).max(100).nullable(),
+          })
+          .refine((c) => c.portfolioId || c.fund, { message: "Say which fund or portfolio." })
+          .optional(),
+      }),
+    )
+    .min(1)
+    .max(500)
     .optional(),
 });
 export const modelUpdateBody = modelPatch.refine(
   (m) => !m.sort || Object.values(m).filter((v) => v !== undefined).length === 1,
-  { message: "Sort a holding on its own, not with other changes.", path: ["sort"] },
+  { message: "Sort holdings on their own, not with other changes.", path: ["sort"] },
 );
 
 export type ModelSleeveInput = z.infer<typeof allocationSlice>;
@@ -298,11 +302,15 @@ export interface SortChange {
 }
 
 /**
- * Sort one holding in one of the caller's own targets made of rules. Worked out on the rules
- * as they are now, so it never writes back an older copy of the rest. Undefined when there is
- * no such target of theirs; throws {@link TargetError} when it can't be done.
+ * Sort holdings in one of the caller's own targets made of rules, all of them or none. Worked
+ * out on the rules as they are now, so it never writes back an older copy of the rest.
+ * Undefined when there is no such target of theirs; throws {@link TargetError} when it can't
+ * be done.
  */
-export function sortInTarget(id: string, change: SortChange): ModelPortfolioRow | undefined {
+export function sortInTarget(
+  id: string,
+  changes: readonly SortChange[],
+): ModelPortfolioRow | undefined {
   const row = getOwnModelRow(id);
   if (!row) return undefined;
   const stored = readStoredRules(row);
@@ -316,15 +324,16 @@ export function sortInTarget(id: string, change: SortChange): ModelPortfolioRow 
   const identity = (f: FundRef) => holdings.find((h) => refMatches(f, h)) ?? identityOf(f);
   let { rules } = stored;
   try {
-    if (change.place)
-      rules = placeHolding(rules, identity(change.place.fund), change.place.groupId);
-    if (change.count) {
-      const { portfolioId, fund, stocks } = change.count;
-      rules = countHolding(
-        rules,
-        { portfolioId, ...(fund ? { holding: identity(fund) } : {}) },
-        stocks,
-      );
+    for (const { place, count } of changes) {
+      if (place) rules = placeHolding(rules, identity(place.fund), place.groupId);
+      if (count) {
+        const { portfolioId, fund, stocks } = count;
+        rules = countHolding(
+          rules,
+          { portfolioId, ...(fund ? { holding: identity(fund) } : {}) },
+          stocks,
+        );
+      }
     }
   } catch (e) {
     if (e instanceof RulesError) throw new TargetError(e.message);
