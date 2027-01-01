@@ -319,6 +319,12 @@ export function App({ isDemo }: { isDemo: boolean }) {
   const goBack = () => {
     if (typeof window !== "undefined") window.history.back();
   };
+  // Templates opens on its list, or on one template when a link names it.
+  const [openModelId, setOpenModelId] = useState<string | null>(null);
+  const openModels = (id: string | null = null) => {
+    setOpenModelId(id);
+    navigate("models");
+  };
   // The broker-connect wizard is a drill-in; navigate() captures the screen it
   // was opened from so Back returns there.
   const openConnect = () => {
@@ -628,7 +634,12 @@ export function App({ isDemo }: { isDemo: boolean }) {
       <button onClick={() => gotoScreen("settings")}>
         <Icon name="settings" size={14} /> Settings
       </button>
-      <button onClick={() => gotoScreen("models")}>
+      <button
+        onClick={() => {
+          setAccountMenuOpen(false);
+          openModels();
+        }}
+      >
         <Icon name="insight" size={14} /> Templates
       </button>
       <button onClick={() => gotoScreen("account")}>
@@ -660,7 +671,8 @@ export function App({ isDemo }: { isDemo: boolean }) {
         <PortfolioScreen
           onOpenSettings={openMobileMenu}
           showMenu={!isWide}
-          onOpenModels={() => navigate("models")}
+          onOpenModels={() => openModels()}
+          onOpenTarget={openModels}
           onOpenImport={() => {
             setAddEntryMode("investment");
             setAddMode("snapshot");
@@ -687,7 +699,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
     if (s === "journal") {
       return (
         <JournalScreen
-          onOpenModels={() => navigate("models")}
+          onOpenModels={() => openModels()}
           onOpenConnectedApps={() => navigate("connected-apps")}
           onOpenSettings={openMobileMenu}
           showMenu={!isWide}
@@ -756,6 +768,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
       return (
         <ModelPortfoliosScreen
           selectedId={selectedModelId}
+          initialId={openModelId}
           onSelect={async (id) => {
             setSelectedModelOverride(id);
             try {

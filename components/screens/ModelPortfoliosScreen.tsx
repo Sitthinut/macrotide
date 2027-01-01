@@ -5,7 +5,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ModelDonut } from "@/components/charts";
 import { Icon } from "@/components/Icon";
 import { Modal } from "@/components/Modal";
-import { RulesSummary } from "@/components/portfolio/RulesSummary";
+import { RulesGlance, RulesOutline } from "@/components/portfolio/RulesOutline";
 import { RulesSheet } from "@/components/RulesSheet";
 import { TemplateSheet } from "@/components/TemplateSheet";
 import { SkeletonRows } from "@/components/ui/Skeleton";
@@ -23,17 +23,20 @@ const terText = (m: ModelPortfolio) =>
 
 export interface ModelPortfoliosScreenProps {
   selectedId: string;
+  /** The template to open on, from a link that names it; null opens the list. */
+  initialId?: string | null;
   onSelect: (id: string) => void;
   onBack: () => void;
 }
 
 export function ModelPortfoliosScreen({
   selectedId,
+  initialId = null,
   onSelect,
   onBack,
 }: ModelPortfoliosScreenProps) {
   const { models, isLoading, error } = useModelPortfoliosView();
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(initialId);
   const [buildOpen, setBuildOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
@@ -62,12 +65,17 @@ export function ModelPortfoliosScreen({
     </>
   );
 
-  const filtered =
+  const chosen =
     filter === "custom"
       ? list.filter((m) => m.isCustom)
       : filter === "curated"
         ? list.filter((m) => !m.isCustom)
         : list;
+  // The target in use leads, so it isn't below every built-in one.
+  const filtered = [
+    ...chosen.filter((m) => m.id === selectedId),
+    ...chosen.filter((m) => m.id !== selectedId),
+  ];
 
   // Duplicate-to-customize: fork a (built-in or any) model into a user-owned,
   // editable copy. The POST path stamps the current user via ownerId(), so the
@@ -125,7 +133,9 @@ export function ModelPortfoliosScreen({
         selected={selectedId === open.id}
         onBack={() => {
           setDuplicateError(null);
-          setOpenId(null);
+          // Opened by a link to it, so Back returns to where the link was.
+          if (open.id === initialId) onBack();
+          else setOpenId(null);
         }}
         onSelect={onSelect}
         onDuplicate={() => duplicateModel(open)}
@@ -320,7 +330,7 @@ export function ModelPortfoliosScreen({
                   {m.tagline}
                 </div>
                 {m.rules ? (
-                  <RulesSummary rules={m.rules} max={3} />
+                  <RulesGlance rules={m.rules} />
                 ) : m.unreadable ? (
                   <div className="rule-summary">{UNREADABLE_TARGET}</div>
                 ) : (
@@ -519,7 +529,7 @@ function ModelDetail({
         <div className="section" style={{ marginTop: 14 }}>
           <div className="card">
             {model.rules ? (
-              <RulesSummary rules={model.rules} />
+              <RulesOutline rules={model.rules} />
             ) : (
               <div className="rule-summary">{UNREADABLE_TARGET}</div>
             )}

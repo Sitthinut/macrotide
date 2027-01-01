@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import type { Holding } from "@/lib/static/types";
 import { evaluateRules } from "./evaluate-rules";
-import { countedLines, ruleSections } from "./rules-view";
+import { countedLines, ruleSections, rulesGlance, rulesOutline } from "./rules-view";
 import { completeRules } from "./target-rules";
 
 const held = (ticker: string, over: Partial<Holding> = {}) =>
@@ -83,4 +83,58 @@ it("puts each rule under its part, and the parts past a limit first when several
     ["World", "US!", "Rest!"],
     ["Themes", "Largest holding!", "Total"],
   ]);
+});
+
+it("writes the rules out by part, with what each takes and what the user decided", () => {
+  let n = 0;
+  const target = completeRules(
+    {
+      mix: { stocks: 80, max: 85 },
+      parts: [
+        {
+          name: "World",
+          band: 5,
+          groups: [
+            { name: "US", pct: 97, funds: [{ code: "US.BK" }], indexes: ["S&P 500"] },
+            { name: "Rest", pct: 3 },
+          ],
+        },
+        {
+          name: "Themes",
+          max: 10,
+          maxHolding: 2.5,
+          groups: [{ name: "Themes", funds: [{ code: "USD", bucketId: "b" }] }],
+        },
+      ],
+      reserve: { min: 1000 },
+      countAs: [{ portfolioId: "b", stocks: 60 }],
+      outside: [{ code: "A" }, { code: "B" }],
+    },
+    () => `id${n++}`,
+  );
+  const label = (c: string) => c.replace(".BK", "");
+  const out = rulesOutline(target, { label, portfolioName: names.portfolioName });
+  expect(
+    out.map((s) => [
+      s.heading,
+      ...(s.lines ?? []),
+      ...s.rows.map((r) => [r.name, r.value, ...r.lines]),
+    ]),
+  ).toEqual([
+    ["Overall", ["Stocks", "80%, up to 85%"], ["Reserved cash", "At least ฿1,000"]],
+    [
+      "World",
+      ["US", "97%, from 92% to 100%", "US", "Any fund tracking S&P 500"],
+      ["Rest", "3%, from 0% to 8%"],
+    ],
+    [
+      "Themes",
+      ["Total", "Up to 10%"],
+      ["Largest holding", "Up to 2.5%"],
+      ["Holds", "USD in Portfolio b"],
+    ],
+    ["Your estimates", ["Portfolio b", "60% stocks"]],
+    ["Not in a group", "A, B"],
+  ]);
+  expect(rulesGlance(target)).toBe("Stocks 80% · World · Themes · Reserved cash");
 });

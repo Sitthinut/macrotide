@@ -2788,6 +2788,40 @@ button.rule-line {
   color: var(--ink-soft);
   overflow-wrap: anywhere;
 }
+/* A target's own page: the Target card's headings, with each rule as a name and its terms. */
+.rule-outline {
+  display: grid;
+  gap: 18px;
+}
+.rule-outline .rule-head {
+  margin: 0 0 6px;
+}
+.rule-outline dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.rule-outline dl > div {
+  display: grid;
+  grid-template-columns: minmax(104px, 30%) minmax(0, 1fr);
+  gap: 16px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.rule-outline dt {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.rule-outline dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.rule-outline__line {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 .rule-group + .rule-group {
   margin-top: 10px;
   padding-top: 10px;

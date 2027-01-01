@@ -6,7 +6,7 @@ import { ModelDonut } from "@/components/charts";
 import { Icon } from "@/components/Icon";
 import { Modal } from "@/components/Modal";
 import { NoteLink } from "@/components/NoteLink";
-import { RulesSummary } from "@/components/portfolio/RulesSummary";
+import { RulesGlance } from "@/components/portfolio/RulesOutline";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { authClient } from "@/lib/auth/client";
 import { useJournalView, useModelPortfoliosView, useSelectedModelId } from "@/lib/fetchers/legacy";
@@ -420,7 +420,7 @@ function PlanSpineCard({
               {model.name}
             </div>
             {model.rules ? (
-              <RulesSummary rules={model.rules} />
+              <RulesGlance rules={model.rules} />
             ) : (
               <div style={{ fontSize: 11.5, color: "var(--muted)", lineHeight: 1.35 }}>
                 {model.mix.map((m) => `${m.pct}% ${m.label}`).join(" · ")}
@@ -431,7 +431,7 @@ function PlanSpineCard({
         <div style={{ fontSize: 12.5, color: "var(--ink-soft)", lineHeight: 1.5 }}>{body}</div>
         {onBrowse && (
           <button className="btn ghost sm" style={{ marginTop: 10 }} onClick={onBrowse}>
-            Browse other models →
+            Browse other templates →
           </button>
         )}
       </SpineCardShell>

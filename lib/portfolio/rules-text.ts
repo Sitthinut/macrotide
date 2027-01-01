@@ -48,6 +48,9 @@ function bahtText(value: number, min: number): string {
   return fmtTHBClean(short ? Math.floor(value * 100 + 1e-6) / 100 : value, 2);
 }
 
+/** An amount set in the rules, in baht. */
+export const amountText = (value: number) => bahtText(value, value);
+
 /** A rule's limits in one line: "Target 80%, from 75% to 85%". */
 export function limitsText(r: RuleResult): string {
   if (r.kind === "reserve") return `At least ${bahtText(r.min ?? 0, r.min ?? 0)}`;
@@ -76,7 +79,7 @@ function bandText(groups: readonly GroupResult[]): string {
 }
 
 /** A least and a most, in words: "from 70% to 90%". Empty when there is neither. */
-function rangeText(min?: number | null, max?: number | null): string {
+export function rangeText(min?: number | null, max?: number | null): string {
   if (min != null && max != null) return `from ${pct(min)} to ${pct(max)}`;
   if (min != null) return `at least ${pct(min)}`;
   return max != null ? `at most ${pct(max)}` : "";

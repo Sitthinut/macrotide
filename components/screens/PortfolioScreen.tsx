@@ -763,6 +763,8 @@ function TermTip({ label, def }: { label: string; def: string }) {
 export interface PortfolioScreenProps {
   onOpenSettings: () => void;
   onOpenModels: () => void;
+  /** Open one target's own page. */
+  onOpenTarget: (id: string) => void;
   onOpenImport: () => void;
   /** Open the Add modal straight into the Cash family (#149 split button). */
   onOpenCash?: () => void;
@@ -791,6 +793,7 @@ export function PortfolioScreen(props: PortfolioScreenProps) {
 function PortfolioScreenInner({
   onOpenSettings,
   onOpenModels,
+  onOpenTarget,
   onOpenImport,
   onOpenCash,
   onOpenActivity,
@@ -1820,7 +1823,11 @@ function PortfolioScreenInner({
             {portfolioNoTarget ? (
               <span style={{ fontSize: 12, color: "var(--muted)" }}>No target</span>
             ) : (
-              <button type="button" className="link" onClick={onOpenModels}>
+              <button
+                type="button"
+                className="link"
+                onClick={() => (targetModel ? onOpenTarget(targetModel.id) : onOpenModels())}
+              >
                 {targetModel ? `Target: ${targetModel.name} →` : "Set a target →"}
               </button>
             )}
@@ -1892,7 +1899,7 @@ function PortfolioScreenInner({
         <div className="section" style={{ marginTop: 8 }}>
           <div className="section-header" style={{ padding: "0 4px" }}>
             <h3>Target</h3>
-            <button type="button" className="link" onClick={onOpenModels}>
+            <button type="button" className="link" onClick={() => onOpenTarget(targetModel.id)}>
               {targetModel.name} →
             </button>
           </div>
@@ -2055,7 +2062,7 @@ function PortfolioScreenInner({
         <div className="section" style={{ marginTop: 8 }}>
           <div className="section-header" style={{ padding: "0 4px" }}>
             <h3>Suggested rebalance</h3>
-            <button type="button" className="link" onClick={onOpenModels}>
+            <button type="button" className="link" onClick={() => onOpenTarget(targetModel.id)}>
               Target: {targetModel.name} →
             </button>
           </div>

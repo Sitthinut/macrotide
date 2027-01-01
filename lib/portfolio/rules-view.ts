@@ -2,10 +2,11 @@
 // and the money that counts toward the stocks share by the user's own estimate. Pure.
 
 import type { GroupResult, RuleResult, RulesResult } from "@/lib/portfolio/evaluate-rules";
-import { ruleName } from "@/lib/portfolio/rules-text";
+import { amountText, rangeText, ruleName } from "@/lib/portfolio/rules-text";
 import {
   type CountAs,
   type FundRef,
+  type RuleGroup,
   refFor,
   refMatches,
   type TargetRules,
@@ -151,4 +152,100 @@ export function ruleSections(rules: TargetRules, result: RulesResult): RuleSecti
     sections.map((s) => ({ ...s, lines: first(s.lines, (l) => l.off) })),
     (s) => s.lines.some((l) => l.off),
   );
+}
+
+/** One rule as written: its name, what it asks for, and what it takes. */
+export interface OutlineRow {
+  key: string;
+  name: string;
+  value: string;
+  lines: string[];
+}
+
+export interface OutlineSection {
+  key: string;
+  heading: string;
+  /** Lines with no name of their own. */
+  lines?: string[];
+  rows: OutlineRow[];
+}
+
+/** Limits in the Target card's words: "up to 85%". */
+const limits = (min?: number | null, max?: number | null) =>
+  rangeText(min, max).replace("at most", "up to");
+const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** The rules themselves by part, for the page that shows a target without the holdings. */
+export function rulesOutline(
+  rules: TargetRules,
+  names: { label: (code: string) => string; portfolioName: (id: string) => string | undefined },
+): OutlineSection[] {
+  const portfolio = (id: string) => names.portfolioName(id) ?? "a deleted portfolio";
+  const fund = (f: FundRef) =>
+    f.bucketId ? `${f.code} in ${portfolio(f.bucketId)}` : names.label(f.code);
+  const takes = (g: RuleGroup) => [
+    ...(g.funds.length > 0 ? [g.funds.map(fund).join(", ")] : []),
+    ...g.indexes.map((i) => `Any fund tracking ${i}`),
+  ];
+  const sections: OutlineSection[] = [];
+  const add = (key: string, heading: string, rows: OutlineRow[], lines?: string[]) => {
+    if (rows.length > 0 || lines?.length) sections.push({ key, heading, rows, lines });
+  };
+  const row = (key: string, name: string, value: string, lines: string[] = []) => ({
+    key,
+    name,
+    value,
+    lines,
+  });
+
+  const { mix, reserve } = rules;
+  add("overall", "Overall", [
+    ...(mix ? [row("mix", "Stocks", `${pct(mix.stocks)}, ${limits(mix.min, mix.max)}`)] : []),
+    ...(reserve ? [row("reserve", "Reserved cash", `At least ${amountText(reserve.min)}`)] : []),
+  ]);
+  for (const p of rules.parts) {
+    const split = p.groups.length > 1;
+    const band = p.band ?? 0;
+    const share = limits(p.min, p.max);
+    add(`part:${p.id}`, p.name, [
+      ...(split
+        ? p.groups.map((g) => {
+            const around = limits(Math.max(0, g.pct - band), Math.min(100, g.pct + band));
+            return row(g.id, g.name, `${pct(g.pct)}, ${around}`, takes(g));
+          })
+        : []),
+      ...(share ? [row("total", "Total", sentence(share))] : []),
+      ...(p.maxHolding != null
+        ? [row("largest", "Largest holding", sentence(limits(null, p.maxHolding)))]
+        : []),
+      ...(split
+        ? []
+        : takes(p.groups[0]).map((l, i) => row(`holds:${l}`, i === 0 ? "Holds" : "", l))),
+    ]);
+  }
+  add(
+    "estimates",
+    "Your estimates",
+    rules.countAs.map((c) => {
+      const where = c.portfolioId ? portfolio(c.portfolioId) : "";
+      const name = c.fund ? `${fund(c.fund)}${where && ` in ${where}`}` : where;
+      return row(JSON.stringify([c.portfolioId, c.fund]), name, `${pct(c.stocks)} stocks`);
+    }),
+  );
+  add(
+    "outside",
+    "Not in a group",
+    [],
+    rules.outside.length ? [rules.outside.map(fund).join(", ")] : [],
+  );
+  return sections;
+}
+
+/** What the rules cover in one line: "Stocks 80% · World · Themes". */
+export function rulesGlance(rules: TargetRules): string {
+  return [
+    ...(rules.mix ? [`Stocks ${pct(rules.mix.stocks)}`] : []),
+    ...rules.parts.map((p) => p.name),
+    ...(rules.reserve ? ["Reserved cash"] : []),
+  ].join(" · ");
 }
