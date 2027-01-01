@@ -147,7 +147,7 @@ function Hero({ onSignIn, onDemo, demoBusy }: HeroProps) {
         </div>
 
         <div className="mt-micro-trust">
-          <span>MIT-licensed</span>
+          <span>Never trades</span>
           <span>Self-hostable</span>
           <span>Your data is never sold</span>
         </div>
