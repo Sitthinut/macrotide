@@ -28,6 +28,8 @@ type JournalTab = "plan" | "notes" | "models";
 
 export interface JournalScreenProps {
   onOpenModels: () => void;
+  /** Open one template's own page. */
+  onOpenTarget: (id: string) => void;
   /** Open Account → Connected apps, to connect an agent. */
   onOpenConnectedApps: () => void;
   onOpenSettings: () => void;
@@ -37,6 +39,7 @@ export interface JournalScreenProps {
 
 export function JournalScreen({
   onOpenModels,
+  onOpenTarget,
   onOpenConnectedApps,
   onOpenSettings,
   showMenu = true,
@@ -78,12 +81,17 @@ export function JournalScreen({
       {tab === "plan" && (
         <JournalPlan
           onOpenModels={onOpenModels}
+          onOpenTarget={onOpenTarget}
           onConnectAgent={isDemo ? undefined : onOpenConnectedApps}
         />
       )}
       {tab === "notes" && <JournalNotes notes={journal?.notes ?? []} />}
       {tab === "models" && (
-        <JournalModels saved={journal?.savedModels ?? []} onOpenModels={onOpenModels} />
+        <JournalModels
+          saved={journal?.savedModels ?? []}
+          onOpenModels={onOpenModels}
+          onOpenTarget={onOpenTarget}
+        />
       )}
     </div>
   );
@@ -91,9 +99,11 @@ export function JournalScreen({
 
 function JournalPlan({
   onOpenModels,
+  onOpenTarget,
   onConnectAgent,
 }: {
   onOpenModels: () => void;
+  onOpenTarget: (id: string) => void;
   /** Absent without an account, which connecting an agent needs. */
   onConnectAgent?: () => void;
 }) {
@@ -218,6 +228,7 @@ function JournalPlan({
           model={targetModel}
           onAdd={() => setEditorOpen(true)}
           onBrowse={onOpenModels}
+          onOpen={targetModel ? () => onOpenTarget(targetModel.id) : undefined}
         />
         <PlanSpineCard
           label="PRINCIPLES"
@@ -261,6 +272,7 @@ function PlanSpineCard({
   model,
   onAdd,
   onBrowse,
+  onOpen,
 }: {
   label: string;
   body: string | null;
@@ -268,6 +280,8 @@ function PlanSpineCard({
   model?: ModelPortfolio;
   onAdd: () => void;
   onBrowse?: () => void;
+  /** Open the target's own page. */
+  onOpen?: () => void;
 }) {
   if (!body?.trim()) {
     return (
@@ -429,11 +443,18 @@ function PlanSpineCard({
           </div>
         </div>
         <div style={{ fontSize: 12.5, color: "var(--ink-soft)", lineHeight: 1.5 }}>{body}</div>
-        {onBrowse && (
-          <button className="btn ghost sm" style={{ marginTop: 10 }} onClick={onBrowse}>
-            Browse other templates →
-          </button>
-        )}
+        <div className="row" style={{ marginTop: 10, gap: 8, flexWrap: "wrap" }}>
+          {onOpen && (
+            <button className="btn ghost sm" onClick={onOpen}>
+              Open target →
+            </button>
+          )}
+          {onBrowse && (
+            <button className="btn ghost sm" onClick={onBrowse}>
+              Browse templates →
+            </button>
+          )}
+        </div>
       </SpineCardShell>
     );
   }
@@ -832,7 +853,15 @@ function JournalNotes({ notes }: { notes: Note[] }) {
   );
 }
 
-function JournalModels({ saved, onOpenModels }: { saved: string[]; onOpenModels: () => void }) {
+function JournalModels({
+  saved,
+  onOpenModels,
+  onOpenTarget,
+}: {
+  saved: string[];
+  onOpenModels: () => void;
+  onOpenTarget: (id: string) => void;
+}) {
   const { models } = useModelPortfoliosView();
   const target = useSelectedModelId();
   const all = models ?? [];
@@ -874,7 +903,7 @@ function JournalModels({ saved, onOpenModels }: { saved: string[]; onOpenModels:
             key={m.id}
             className="card"
             style={{ marginBottom: 8, cursor: "pointer", padding: 14 }}
-            {...onActivate(onOpenModels)}
+            {...onActivate(() => onOpenTarget(m.id))}
           >
             <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
               {!m.rules && !m.unreadable && <ModelDonut mix={m.mix} size={48} thickness={7} />}

@@ -700,6 +700,7 @@ export function App({ isDemo }: { isDemo: boolean }) {
       return (
         <JournalScreen
           onOpenModels={() => openModels()}
+          onOpenTarget={openModels}
           onOpenConnectedApps={() => navigate("connected-apps")}
           onOpenSettings={openMobileMenu}
           showMenu={!isWide}

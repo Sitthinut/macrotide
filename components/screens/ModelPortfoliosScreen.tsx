@@ -53,8 +53,8 @@ export function ModelPortfoliosScreen({
   const addCards = (
     <>
       <AddCard
-        title="Add custom template"
-        line="Pick funds or stocks and set each one's weight"
+        title="Pick funds and weights"
+        line="Such as 60% in one fund and 40% in another"
         onOpen={startNew(setBuildOpen)}
       />
       <AddCard
