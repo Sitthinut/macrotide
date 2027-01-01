@@ -62,6 +62,8 @@ import {
   describeAnchorProblems,
   newAnchorProblems,
 } from "@/lib/portfolio/anchor-integrity";
+import { describeRules } from "@/lib/portfolio/rules-text";
+import { readStoredRules } from "@/lib/portfolio/target-rules";
 import { TXN_KIND_LABEL } from "@/lib/portfolio/txn-display";
 import { logSecurityEvent } from "@/lib/security-log";
 import { MCP_LIMITS } from "./limits";
@@ -767,10 +769,19 @@ export function mixLabel(
     .join(", ");
 }
 
+/** A template's rules in one line; null for a list of funds. */
+export function rulesLabel(m: Pick<ModelPortfolioRow, "rules" | "allocation">): string | null {
+  const stored = readStoredRules(m);
+  if (stored.kind !== "rules") return null;
+  const names = new Map(listBuckets().map((b) => [b.id, b.name]));
+  return describeRules(stored.rules, (id) => names.get(id)).join(". ");
+}
+
 const MODEL_FIELDS: { name: string; get: (m: ModelPortfolioRow) => string | null }[] = [
   { name: "Name", get: (m) => m.name },
   { name: "Tagline", get: (m) => m.tagline },
   { name: "Mix", get: (m) => mixLabel(m.allocation) },
+  { name: "Rules", get: rulesLabel },
 ];
 
 function modelValues(m: ModelPortfolioRow): ChangeField[] {

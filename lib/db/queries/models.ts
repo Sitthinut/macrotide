@@ -15,7 +15,11 @@ import {
 } from "@/lib/portfolio/model-figures";
 import {
   completeRules,
+  countHolding,
   type FundRef,
+  fundRef,
+  identityOf,
+  placeHolding,
   RulesError,
   readStoredRules,
   refFor,
@@ -134,7 +138,22 @@ export const modelCreateBody = modelFields.refine((m) => !m.allocation !== !m.ru
  * Request body for updating a model portfolio: any subset of the create fields.
  * `name`, `allocation` and `rules` can be changed but not cleared.
  */
-export const modelUpdateBody = modelFields.partial();
+export const modelUpdateBody = modelFields.partial().extend({
+  /** Sort one holding in a target made of rules, leaving the rest of it as it is. */
+  sort: z
+    .object({
+      place: z.object({ fund: fundRef, groupId: z.string().max(64).nullable() }).optional(),
+      count: z
+        .object({
+          portfolioId: z.string().min(1).max(64).optional(),
+          fund: fundRef.optional(),
+          stocks: z.number().finite().min(0).max(100).nullable(),
+        })
+        .refine((c) => c.portfolioId || c.fund, { message: "Say which fund or portfolio." })
+        .optional(),
+    })
+    .optional(),
+});
 
 export type ModelSleeveInput = z.infer<typeof allocationSlice>;
 
@@ -193,6 +212,19 @@ export function prepareRules(input: TargetRulesInput, previous?: TargetRules | n
     throw e;
   }
   const holdings = listHoldings();
+  const before = previous
+    ? [
+        ...previous.parts.flatMap((p) => p.groups.flatMap((g) => g.funds)),
+        ...previous.outside,
+        ...previous.countAs.flatMap((c) => c.fund ?? []),
+      ]
+    : [];
+  /** What a bare code already meant in this target, when it meant one thing. */
+  const meant = (f: FundRef) => {
+    const named = before.filter((b) => tickerKey(b.code) === tickerKey(f.code));
+    const one = named[0];
+    return named.every((b) => b.projId === one.projId && b.bucketId === one.bucketId) ? one : null;
+  };
   const portfolios = new Set(listBuckets().map((b) => b.id));
   const had = new Set(previous?.countAs.map((c) => c.portfolioId));
   const loose = [
@@ -203,6 +235,8 @@ export function prepareRules(input: TargetRulesInput, previous?: TargetRules | n
   const spelling = catalogSpellings(loose.map((f) => f.code));
   const pin = (f: FundRef): FundRef => {
     if (f.bucketId || f.projId) return f;
+    const was = meant(f);
+    if (was) return was;
     const mine = holdings.find((h) => refMatches(f, h));
     if (mine) return refFor(mine);
     const accounts = holdings.filter(
@@ -233,6 +267,48 @@ export function prepareRules(input: TargetRulesInput, previous?: TargetRules | n
   // Two spellings of one fund are only seen to be the same once both are settled.
   if (!pinned.success) throw new TargetError(pinned.error.issues[0].message);
   return pinned.data;
+}
+
+/** A change to where one holding belongs, or to how one counts as stocks. */
+export interface SortChange {
+  place?: { fund: FundRef; groupId: string | null };
+  count?: { portfolioId?: string; fund?: FundRef; stocks: number | null };
+}
+
+/**
+ * Sort one holding in one of the caller's own targets made of rules. Worked out on the rules
+ * as they are now, so it never writes back an older copy of the rest. Undefined when there is
+ * no such target of theirs; throws {@link TargetError} when it can't be done.
+ */
+export function sortInTarget(id: string, change: SortChange): ModelPortfolioRow | undefined {
+  const row = getOwnModelRow(id);
+  if (!row) return undefined;
+  const stored = readStoredRules(row);
+  if (stored.kind !== "rules")
+    throw new TargetError(
+      stored.kind === "unreadable"
+        ? UNREADABLE_TARGET
+        : "This target is a list of funds, so there is nothing to sort.",
+    );
+  const holdings = listHoldings();
+  const identity = (f: FundRef) => holdings.find((h) => refMatches(f, h)) ?? identityOf(f);
+  let { rules } = stored;
+  try {
+    if (change.place)
+      rules = placeHolding(rules, identity(change.place.fund), change.place.groupId);
+    if (change.count) {
+      const { portfolioId, fund, stocks } = change.count;
+      rules = countHolding(
+        rules,
+        { portfolioId, ...(fund ? { holding: identity(fund) } : {}) },
+        stocks,
+      );
+    }
+  } catch (e) {
+    if (e instanceof RulesError) throw new TargetError(e.message);
+    throw e;
+  }
+  return updateModelPortfolio(id, { rules: prepareRules(rules, stored.rules) });
 }
 
 // ── Figures ─────────────────────────────────────────────────────────────

@@ -37,6 +37,7 @@ const EDIT_TOOLS = [
   "edit_plan",
   "remove_from_plan",
   "edit_target_model",
+  "sort_target_holding",
   "set_target",
   "set_no_target",
   "set_cash_purpose",

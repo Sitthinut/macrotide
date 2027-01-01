@@ -362,6 +362,193 @@ describe("set_target", () => {
   });
 });
 
+const RULES = {
+  mix: { stocks: 80, min: 70, max: 90 },
+  parts: [
+    {
+      name: "World",
+      band: 5,
+      groups: [
+        { name: "US", pct: 60, funds: ["EXAMPLE-US"], indexes: ["S&P 500"] },
+        { name: "Rest", pct: 40, funds: ["EXAMPLE-REST"] },
+      ],
+    },
+  ],
+  reserve: { min: 1000 },
+};
+
+describe("a target made of rules", () => {
+  const hold = (ticker: string, units = 10, quoteSource = "market") =>
+    createHoldingViaLedger({
+      bucketId: bucketOf(alice),
+      ticker,
+      englishName: ticker,
+      quoteSource,
+      units,
+      avgCost: 10,
+      assetClass: quoteSource === "cash" ? "cash" : "equity",
+    });
+  const rulesOf = (id: string) => asUser(alice, () => getModelPortfolio(id))?.rules;
+  const undo = () => asUser(alice, () => undoChange(alice, latestChange(alice).id));
+  async function create(): Promise<string> {
+    const res = await call(alice, "create_target_model", { name: "My rules", rules: RULES });
+    expect(text(res)).toContain('Created the template "My rules": rules: Stocks 80%, from 70%');
+    expect(isError(res)).toBe(false);
+    return data(res).id as string;
+  }
+  /** As read, so it can be changed and sent back. */
+  async function readRules(id: string) {
+    const res = await call(alice, "read_target_models", { detail: "full" });
+    const models = data(res).models as { id: string; kind?: string; rules?: typeof RULES }[];
+    return models.find((m) => m.id === id);
+  }
+
+  it("is created, read without figures, and sent back unchanged", async () => {
+    const id = await create();
+    const stored = rulesOf(id);
+    const read = await readRules(id);
+    expect(read).toMatchObject({ kind: "rules", mix: [], figures: null });
+    expect(read?.rules?.parts[0].groups[0].funds).toEqual(["EXAMPLE-US"]);
+    const summary = text(await call(alice, "read_target_models", {}));
+    expect(summary).toContain("any fund tracking S&P 500");
+    expect(summary).not.toContain("vol ?%");
+    const res = await call(alice, "edit_target_model", { model: id, rules: read?.rules });
+    expect(isError(res)).toBe(false);
+    expect(rulesOf(id)).toEqual(stored);
+  });
+
+  it("is copied with its rules", async () => {
+    const id = await create();
+    const res = await call(alice, "create_target_model", { name: "Copy", basedOn: id });
+    expect(rulesOf(data(res).id as string)).toEqual(rulesOf(id));
+  });
+
+  it("keeps its kind, and refuses what it can't check or doesn't know", async () => {
+    const id = await create();
+    const list = ownModel(alice);
+    const before = [rulesOf(id), asUser(alice, () => getOwnModelRow(list))];
+    for (const args of [
+      { model: id, mix: MIX },
+      { model: list, rules: RULES },
+      { model: id, rules: { mix: { stocks: 80 } } },
+      { model: id, rules: { mix: { stocks: 80, maximum: 90 } } },
+      { model: id, rules: { ...RULES, countAs: [{ portfolio: "nowhere", stocks: 50 }] } },
+    ])
+      expect(isError(await call(alice, "edit_target_model", args))).toBe(true);
+    expect([rulesOf(id), asUser(alice, () => getOwnModelRow(list))]).toEqual(before);
+    const both = { name: "Both", mix: MIX, rules: RULES };
+    expect(isError(await call(alice, "create_target_model", both))).toBe(true);
+  });
+
+  it("puts the earlier rules back whole, and only when nothing changed since", async () => {
+    const id = await create();
+    const before = rulesOf(id);
+    const edit = (min: number) =>
+      call(alice, "edit_target_model", { model: id, rules: { ...RULES, reserve: { min } } });
+    await edit(2000);
+    expect(latestChange(alice).detail?.items[0].fields).toMatchObject([
+      { name: "Rules", after: expect.stringContaining("Reserved cash: at least ฿2,000") },
+    ]);
+    expect(undo()).toEqual({ ok: true });
+    expect(rulesOf(id)).toEqual(before);
+    await edit(3000);
+    asUser(alice, () => updateModelPortfolio(id, { name: "Renamed since" }));
+    expect(undo()).toMatchObject({ ok: false });
+    expect(rulesOf(id)?.reserve).toEqual({ min: 3000 });
+  });
+
+  it("undoes an edit logged before targets could have rules", async () => {
+    const id = ownModel(alice);
+    await call(alice, "edit_target_model", { model: id, name: "New name" });
+    const change = latestChange(alice).id;
+    appSqlite
+      .prepare(
+        "UPDATE mcp_change SET undo = json_remove(undo, '$.before.rules', '$.after.rules') WHERE id = ?",
+      )
+      .run(change);
+    expect(asUser(alice, () => undoChange(alice, change))).toEqual({ ok: true });
+    expect(asUser(alice, () => getOwnModelRow(id))).toMatchObject({ name: "Alice mix" });
+  });
+
+  it("sorts a holding in one step, leaving every other rule, and undoes it", async () => {
+    const id = await create();
+    asUser(alice, () => {
+      upsertPlan({ markdown: "", selectedModelId: id });
+      hold("EXAMPLE-NEW");
+      hold("Savings", 100, "cash");
+    });
+    const before = rulesOf(id);
+    const res = await call(alice, "sort_target_holding", {
+      holding: "example-new",
+      group: "World / Rest",
+      stocks: 60,
+    });
+    expect(text(res)).toContain(
+      'Sorted EXAMPLE-NEW in the target "My rules": in World / Rest, as 60% stocks',
+    );
+    const after = rulesOf(id);
+    expect(after?.parts[0].groups[1].funds.map((f) => f.code)).toEqual([
+      "EXAMPLE-REST",
+      "EXAMPLE-NEW",
+    ]);
+    expect(after?.countAs).toEqual([{ fund: { code: "EXAMPLE-NEW" }, stocks: 60 }]);
+    expect({ ...after, parts: null, countAs: null }).toEqual({
+      ...before,
+      parts: null,
+      countAs: null,
+    });
+    expect(undo()).toEqual({ ok: true });
+    expect(rulesOf(id)).toEqual(before);
+
+    await call(alice, "sort_target_holding", { holding: "Savings", group: null });
+    expect(rulesOf(id)?.outside).toEqual([{ code: "Savings", bucketId: bucketOf(alice) }]);
+    await call(alice, "sort_target_holding", { holding: "Savings", group: "US" });
+    expect(rulesOf(id)?.outside).toEqual([]);
+  });
+
+  it("counts a no-target portfolio as the share given, and puts nothing of it in a group", async () => {
+    const id = await create();
+    asUser(alice, () => {
+      upsertPlan({ markdown: "", selectedModelId: id });
+      hold("EXAMPLE-KEPT");
+    });
+    const count = { portfolio: "Alice-Portfolio", stocks: 60 };
+    expect(isError(await call(alice, "sort_target_holding", count))).toBe(true);
+    await call(alice, "set_no_target", { portfolio: "Alice-Portfolio", noTarget: true });
+    const marked = rulesOf(id);
+    const grouped = { holding: "EXAMPLE-KEPT", group: "US" };
+    expect(isError(await call(alice, "sort_target_holding", grouped))).toBe(true);
+    expect(rulesOf(id)).toEqual(marked);
+    expect(isError(await call(alice, "sort_target_holding", count))).toBe(false);
+    expect(rulesOf(id)?.countAs).toEqual([{ portfolioId: bucketOf(alice), stocks: 60 }]);
+    await call(alice, "sort_target_holding", { ...count, stocks: null });
+    expect(rulesOf(id)?.countAs).toEqual([]);
+  });
+
+  it("never reaches another user's target or holdings", async () => {
+    const id = await create();
+    const sort = { model: id, holding: "EXAMPLE-NEW", group: "US" };
+    expect(isError(await call(bob, "sort_target_holding", sort))).toBe(true);
+    expect(isError(await call(bob, "edit_target_model", { model: id, rules: RULES }))).toBe(true);
+    asUser(bob, () =>
+      createHoldingViaLedger({
+        bucketId: bucketOf(bob),
+        ticker: "EXAMPLE-BOB",
+        englishName: "Bob fund",
+        quoteSource: "market",
+        units: 1,
+        avgCost: 1,
+      }),
+    );
+    const theirs = { model: id, holding: "EXAMPLE-BOB", group: "US" };
+    expect(isError(await call(alice, "sort_target_holding", theirs))).toBe(true);
+    const counted = { ...RULES, countAs: [{ portfolio: bucketOf(bob), stocks: 50 }] };
+    expect(isError(await call(alice, "edit_target_model", { model: id, rules: counted }))).toBe(
+      true,
+    );
+  });
+});
+
 describe("set_no_target", () => {
   const hold = (ticker: string, quoteSource: string) =>
     asUser(alice, () =>

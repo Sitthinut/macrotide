@@ -3,6 +3,7 @@
 
 import { fmtTHBClean } from "@/lib/format";
 import type { GroupResult, RuleResult, RulesResult, ToSort } from "./evaluate-rules";
+import type { FundRef, RuleGroup, TargetRules } from "./target-rules";
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -53,12 +54,7 @@ export function limitsText(r: RuleResult): string {
   if (r.kind === "holding") return `At most ${pct(r.max ?? 0)} in any one`;
   if (r.kind === "split")
     return r.groups.map((g) => `${g.name} ${pct(g.target)}`).join(", ") + bandText(r.groups);
-  const range =
-    r.min != null && r.max != null
-      ? `from ${pct(r.min)} to ${pct(r.max)}`
-      : r.min != null
-        ? `at least ${pct(r.min)}`
-        : `at most ${pct(r.max ?? 0)}`;
+  const range = rangeText(r.min, r.max);
   return r.kind === "mix"
     ? `Target ${pct(r.target)}, ${range}`
     : range.charAt(0).toUpperCase() + range.slice(1);
@@ -67,6 +63,57 @@ export function limitsText(r: RuleResult): string {
 function bandText(groups: readonly GroupResult[]): string {
   const band = Math.max(...groups.map((g) => Math.max(g.max - g.target, g.target - g.min)));
   return `, give or take ${pct(band)}`;
+}
+
+/** A least and a most, in words: "from 70% to 90%". Empty when there is neither. */
+function rangeText(min?: number | null, max?: number | null): string {
+  if (min != null && max != null) return `from ${pct(min)} to ${pct(max)}`;
+  if (min != null) return `at least ${pct(min)}`;
+  return max != null ? `at most ${pct(max)}` : "";
+}
+
+/**
+ * The rules themselves, one line each, for the change log and connected apps: what the target
+ * says, not how the holdings stand. `portfolioName` turns an id into the user's name for it.
+ */
+export function describeRules(
+  r: TargetRules,
+  portfolioName: (id: string) => string | undefined = () => undefined,
+): string[] {
+  const where = (id?: string) => (id ? `"${portfolioName(id) ?? "a deleted portfolio"}"` : "");
+  const fund = (f: FundRef) => (f.bucketId ? `${f.code} in ${where(f.bucketId)}` : f.code);
+  const members = (g: RuleGroup) => {
+    const list = [...g.funds.map(fund), ...g.indexes.map((i) => `any fund tracking ${i}`)];
+    return list.length > 0 ? ` (${list.join(", ")})` : " (nothing in it yet)";
+  };
+  const lines: string[] = [];
+  if (r.mix) lines.push(`Stocks ${pct(r.mix.stocks)}, ${rangeText(r.mix.min, r.mix.max)}`);
+  for (const p of r.parts) {
+    const groups =
+      p.groups.length === 1
+        ? members(p.groups[0]).trim()
+        : `${p.groups.map((g) => `${g.name} ${pct(g.pct)}${members(g)}`).join(", ")}, give or take ${pct(p.band ?? 0)}`;
+    const share = rangeText(p.min, p.max);
+    lines.push(
+      [
+        `${p.name}: ${groups}`,
+        ...(share ? [`${share} of the total`] : []),
+        ...(p.maxHolding != null ? [`at most ${pct(p.maxHolding)} in any one`] : []),
+      ].join("; "),
+    );
+  }
+  if (r.reserve) lines.push(`Reserved cash: at least ${bahtText(r.reserve.min, r.reserve.min)}`);
+  if (r.countAs.length > 0) {
+    const items = r.countAs.map((c) => {
+      const what = c.fund
+        ? `${fund(c.fund)}${c.portfolioId ? ` in ${where(c.portfolioId)}` : ""}`
+        : `the ${where(c.portfolioId)} portfolio`;
+      return `${what} as ${pct(c.stocks)} stocks`;
+    });
+    lines.push(`Counted: ${items.join(", ")}`);
+  }
+  if (r.outside.length > 0) lines.push(`In no part: ${r.outside.map(fund).join(", ")}`);
+  return lines;
 }
 
 /** What a rule is called where it stands alone, as in a list of rules. */

@@ -210,3 +210,27 @@ describe("putting a target back", () => {
     });
   });
 });
+
+describe("sorting one holding", () => {
+  it("writes to the rules as they are now, and only to what it names", async () => {
+    const made = await (await send("POST", { name: "Plan", rules: RULES })).json();
+    const [us, rest] = made.rules.parts[0].groups.map((g: { id: string }) => g.id);
+    const place = (groupId: string | null) =>
+      send("PATCH", { sort: { place: { fund: { code: "EXAMPLE-US" }, groupId } } }, made.id);
+    const groups = async (res: Promise<Response>) => {
+      const { rules } = await (await res).json();
+      return [
+        ...rules.parts[0].groups.map((g: { funds: unknown[] }) => g.funds.length),
+        rules.outside.length,
+      ];
+    };
+    expect(await groups(place(rest))).toEqual([0, 1, 0]);
+    expect(await groups(place(null))).toEqual([0, 0, 1]);
+    expect(await groups(place(us))).toEqual([1, 0, 0]);
+    expect((await place("gone")).status).toBe(400);
+    const list = await (await send("POST", { name: "List", allocation: MIX })).json();
+    const sort = { place: { fund: { code: "X" }, groupId: null } };
+    expect((await send("PATCH", { sort }, list.id)).status).toBe(400);
+    expect((await send("PATCH", { sort }, "someone-elses")).status).toBe(404);
+  });
+});

@@ -21,7 +21,7 @@ const id = z.string().regex(/^[\w-]{1,64}$/);
  * which can be renamed or taken by another fund. `bucketId` is set for a cash account only:
  * two portfolios can each have a "Savings".
  */
-const fundRef = z.object({
+export const fundRef = z.object({
   code: z.string().trim().min(1).max(200),
   projId: z.string().trim().min(1).max(64).optional(),
   bucketId: z.string().trim().min(1).max(64).optional(),
@@ -84,8 +84,8 @@ export type TargetRules = z.infer<typeof shape>;
 /** How far a split may be from 100 and still read as complete. */
 const SUM_TOLERANCE = 0.01;
 
-/** Two refs to the same fund, by what the user wrote. */
-const refKey = (f: FundRef) => `${f.bucketId ?? ""}\n${tickerKey(f.code)}`;
+/** Two refs to the same fund. One code can be two funds, when a new fund took it. */
+const refKey = (f: FundRef) => `${f.bucketId ?? ""}\n${f.projId ?? ""}\n${tickerKey(f.code)}`;
 
 /** What is wrong with the rules, in words to show; empty when they can be checked. */
 export function rulesProblems(r: TargetRules): string[] {
@@ -285,4 +285,61 @@ export function refFor(h: HeldIdentity): FundRef {
 /** Whether a group takes trackers of this exact index. */
 export function groupTracks(g: RuleGroup, index: string | null | undefined): boolean {
   return g.indexes.some((i) => sameIndex(i, index));
+}
+
+/** A ref read as the holding it names, for one that isn't held now. */
+export const identityOf = (f: FundRef): HeldIdentity => ({
+  ticker: f.code,
+  ...(f.bucketId ? { bucketId: f.bucketId, quoteSource: "cash" } : {}),
+  ...(f.projId ? { catalogProjId: f.projId } : {}),
+});
+
+// ── Sorting a holding ───────────────────────────────────────────────────
+
+/**
+ * The rules with one holding put in a group, or in no part when `groupId` is null. It leaves
+ * wherever it was named before. Throws {@link RulesError} for a group the target doesn't have.
+ */
+export function placeHolding(
+  rules: TargetRules,
+  h: HeldIdentity,
+  groupId: string | null,
+): TargetRules {
+  if (groupId !== null && !rules.parts.some((p) => p.groups.some((g) => g.id === groupId)))
+    throw new RulesError("That group isn't in this target any more.");
+  const without = (list: FundRef[]) => list.filter((f) => !refMatches(f, h));
+  return {
+    ...rules,
+    parts: rules.parts.map((p) => ({
+      ...p,
+      groups: p.groups.map((g) => ({
+        ...g,
+        funds: [...without(g.funds), ...(g.id === groupId ? [refFor(h)] : [])],
+      })),
+    })),
+    outside: [...without(rules.outside), ...(groupId === null ? [refFor(h)] : [])],
+  };
+}
+
+/**
+ * The rules with how one holding or "no target" portfolio counts as stocks, or without it when
+ * `stocks` is null. Give a holding alone for one that counts toward the target, the portfolio
+ * alone for a whole "no target" one, and both for a holding marked "no target" in it.
+ */
+export function countHolding(
+  rules: TargetRules,
+  what: { portfolioId?: string; holding?: HeldIdentity },
+  stocks: number | null,
+): TargetRules {
+  const { portfolioId, holding } = what;
+  const others = rules.countAs.filter(
+    (c) =>
+      c.portfolioId !== portfolioId ||
+      (holding ? !c.fund || !refMatches(c.fund, holding) : c.fund != null),
+  );
+  const entry = {
+    ...(portfolioId ? { portfolioId } : {}),
+    ...(holding ? { fund: refFor(holding) } : {}),
+  };
+  return { ...rules, countAs: stocks === null ? others : [...others, { ...entry, stocks }] };
 }

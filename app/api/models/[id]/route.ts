@@ -6,6 +6,7 @@ import {
   modelUpdateBody,
   normalizeMix,
   prepareRules,
+  sortInTarget,
   TargetError,
   updateModelPortfolio,
 } from "@/lib/db/queries/models";
@@ -34,7 +35,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       { status: 400 },
     );
   }
-  const { allocation, rules, ...rest } = parsed.data;
+  const { allocation, rules, sort, ...rest } = parsed.data;
   return withDb(() => {
     try {
       const patch = {
@@ -43,7 +44,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         ...(rules ? { rules: prepareRules(rules, getModelPortfolio(id)?.rules) } : {}),
       };
       // Only the caller's own templates change; a built-in answers 404 (duplicate it).
-      const row = updateModelPortfolio(id, patch);
+      const row = sort ? sortInTarget(id, sort) : updateModelPortfolio(id, patch);
       if (!row) return NextResponse.json({ error: "not_found" }, { status: 404 });
       return NextResponse.json(getModelPortfolio(id) ?? row);
     } catch (e) {

@@ -65,6 +65,7 @@ export const MCP_INSTRUCTIONS = [
   "Amounts are in Thai baht unless a field names another currency. Dates are ISO (YYYY-MM-DD).",
   "Start with read_portfolio and no arguments: it returns the whole book plus a per-portfolio breakdown. Pass `portfolio` (a name such as 'Tax') to focus one.",
   "A target is the template (model portfolio) drift is measured against: the plan's target for the whole book, or a portfolio's own. read_target_models lists them.",
+  "Some targets are made of rules instead of a list of funds: shares, limits and a cash reserve any fitting fund can meet. read_portfolio then says how each rule stands instead of drift. Never call such a target met unless it says 'On plan'.",
   'Money the user marked "no target" and cash they reserved are outside the target: drift is measured on the rest. Never suggest buying or selling what is marked "no target", or investing reserved cash.',
   "Figures are computed from the user's own ledger. Quote them; never estimate a number a tool did not return.",
   `The ledger is only right if nothing is missing from it, so accounts are checked against the broker or bank with check_account. ${WHEN_TO_CHECK}`,
@@ -81,7 +82,7 @@ const WRITE_NOTE = [
 ].join("\n");
 
 const EDIT_NOTE = [
-  "It can also edit and delete existing data by id: edit_transactions and delete_transactions (ids from read_transactions), edit_journal_entry and delete_journal_entries (ids from read_journal), edit_plan and remove_from_plan (text as read_plan shows it), and set targets: edit_target_model and set_target (ids from read_target_models).",
+  "It can also edit and delete existing data by id: edit_transactions and delete_transactions (ids from read_transactions), edit_journal_entry and delete_journal_entries (ids from read_journal), edit_plan and remove_from_plan (text as read_plan shows it), and set targets: edit_target_model and set_target (ids from read_target_models), and sort_target_holding for where one holding belongs in a target made of rules.",
   'It can also change what counts toward the target and the return, only when the user says so: mark a portfolio or holding "no target", or clear that (set_no_target), and set whether a cash account is investable or reserved (set_cash_purpose).',
   `Edit or delete only what the user asked to change. Deletes name specific rows, at most ${MCP_LIMITS.maxDeleteRowsPerCall} per call; there is no delete-all.`,
   `Each app may make ${MCP_LIMITS.changesPerHour} changes an hour and ${MCP_LIMITS.changesPerDay} a day, and delete ${MCP_LIMITS.deletedRowsPerDay} rows and edit ${MCP_LIMITS.editedRowsPerDay} rows a day; a refusal says when the limit frees up.`,

@@ -42,7 +42,7 @@ light/dark/system themes.
 - **Fund & stock finder** — fuzzy, feeder-aware search across priceable Thai **share classes** and the full US **stock & ETF** universe; screen by tracked index (S&P 500, SET50…) for the cheapest trackers, ranked by fee, with ticker-aware autofill when you add a holding
 - **Fund & stock detail** — price and fund-size (AUM) history, holdings, and feeder look-through; US names add a daily chart and honest ETF holdings (a leveraged fund shown by its underlying, not its swap counterparty), and link to the cheapest funds with the same exposure — all derived from real holdings, so it stays comprehensive and self-updating
 - **Market data** — Thai fund NAVs and history (Thai SEC), US prices, benchmark indices and FX, over a resilient stale-on-error cache
-- **Benchmarks & models** — match-or-beat the market on a total-return basis (global, US, regional, and Thai indices); browse, fork, and edit model portfolios with estimated return, risk, and fees, and set one as the target that drives drift and health checks, for the whole plan or each portfolio, leaving out money you keep outside any target
+- **Benchmarks & models** — match-or-beat the market on a total-return basis (global, US, regional, and Thai indices); browse, fork, and edit model portfolios with estimated return, risk, and fees, and set one as the target that drives drift and health checks, or write the target as shares and limits any fitting fund can meet, for the whole plan or each portfolio, leaving out money you keep outside any target
 
 **Platform**
 

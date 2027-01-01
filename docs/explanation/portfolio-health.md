@@ -81,12 +81,12 @@ short reason string. Two correctness invariants hold across all of them:
 
 | Check | Value shown | Good / watch / act on… |
 | --- | --- | --- |
-| **Drift** | pp off your target mix | tracking gap vs the target model: under 5pp good, 5 to under 10pp watch (a small rebalance), 10pp and up act (a significant gap to review before trading); no target → a "set a target" prompt, not a grade |
+| **Drift** | pp off your target mix | tracking gap vs the target model: under 5pp good, 5 to under 10pp watch (a small rebalance), 10pp and up act (a significant gap to review before trading); no target → a "set a target" prompt, not a grade; a [target made of rules](#targets-made-of-rules) → which rules are past their limits, and no gap |
 | **Fees** | blended TER % | weighted expense ratio vs index-grade bands, over the holdings with a published fee; the others are counted in a note, and with none published it reads "Not published", not 0% |
 | **Diversification** | top fund % · top 3 % | single-fund size + underlying look-through (below) |
 | **Cash** | cash % | investable cash as a drag on long-term returns, over everything that isn't reserved |
 
-Drift matches exact fund codes, so a near-identical fund under another code counts
+Against a list of funds, drift matches exact codes, so a near-identical fund under another code counts
 as off target and can overstate the gap. That is why a large gap asks for a review
 instead of presenting trades to place. The headline and the drift check read the
 same bands (`driftTone` in `lib/portfolio/health.ts`), so they can't disagree.
@@ -138,6 +138,48 @@ money once the marked holding is gone. While part of it is still held, the mark 
 there and the holding the rest went to isn't marked. Two holdings that become one are
 marked if either was: a mark too many shows on the holding and clears in one tap, while
 one lost unseen would have the app suggest trading money the user said to leave alone.
+
+### Targets made of rules
+
+A list of exact funds is one kind of target. The other is a set of named rules that any
+fitting fund can fill, for a plan written as shares and limits ("80% stocks, never under
+70%") rather than as codes. A target is one kind or the other and keeps it: a list isn't
+converted, and the two are never mixed.
+
+| Rule | Measured on |
+| --- | --- |
+| **Overall mix** — a stocks share with a least, a most or both. Bonds and cash to invest are the rest | the base money |
+| **Split inside a part** — each group's share, with one allowed distance either way | the money in that part's groups |
+| **A part's least and most** | the base money |
+| **Most for one holding** in a part, one fund added up over every portfolio | the base money |
+| **Reserve** — a least amount of cash marked Reserved, in baht | that cash, wherever it is |
+
+The **base money** is what counts toward the target, plus any no-target money the user gave
+a stocks share ("counts as 60% stocks"). Reserved cash is never in it. Such a portfolio
+moves the overall mix but is in no part, and nothing suggests changing it.
+
+- **A holding is in one group, or waits to be sorted.** A fund the user named comes first,
+  then a fund that tracks an index the group takes, from the fund's own published index
+  rather than a guess from its name. Anything else, or anything two groups claim, is listed
+  to sort, sometimes with the group that seems to fit. Bonds and cash wait only once some
+  part holds their kind. A fund whose asset class doesn't say how much of it is stocks
+  (mixed, gold) asks for a share only when there is an overall mix.
+- **Unknown is a span, not a guess.** An unsorted holding could be in any group, and one
+  with no price could be worth anything, so each share is worked out as the lowest and
+  highest it could be. A rule is inside or outside only when the whole span is. A holding
+  too small to change an answer doesn't hold it up.
+- **"On plan" needs every rule** worked out and inside its limits. Otherwise the headline
+  counts the rules to look at and the holdings to sort.
+- **Limits are inclusive and tested before rounding.** A share just past one is shown with
+  enough decimals to differ from it.
+- **No score and no gap.** A rule is kept or it isn't, so there is no drift figure, and the
+  composite leaves the component out as it does with no target.
+
+What the user decides (which fund is in which group, how a fund counts) is stored inside
+the rules, so copying, undoing or deleting the target carries it. The rules have a version;
+one this app doesn't know is refused, never partly read. Code:
+`lib/portfolio/target-rules.ts` (the shape), `evaluate-rules.ts` (the working out) and
+`rules-text.ts` (the words every surface shares).
 
 Drift, fees, and cash are direct reads of signals macrotide already computed.
 Diversification is the one that needed a rethink.

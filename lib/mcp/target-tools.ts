@@ -21,6 +21,7 @@ import {
   type ModelPortfolio,
   type ModelPortfolioUpdate,
   normalizeMix,
+  prepareRules,
   SLEEVE_ASSET_CLASSES,
   TargetError,
   type TargetScope,
@@ -29,7 +30,9 @@ import {
 import { getPlan } from "@/lib/db/queries/plan";
 import { tickerKey } from "@/lib/market/sources";
 import { isMixComplete, MIX_TOTAL_TOLERANCE, mixTotal } from "@/lib/portfolio/model-figures";
-import { holdingMarkKey, mixLabel } from "./changes";
+import { UNREADABLE_TARGET } from "@/lib/portfolio/target-rules";
+import { holdingMarkKey, mixLabel, rulesLabel } from "./changes";
+import { agentRules, refusable, registerSortTool, rulesForAgent, toRules } from "./rules-tools";
 import { makeWriter, ok, resolvePortfolio, ToolInputError, type WriteContext } from "./write-tools";
 
 /** The description fields a template copied from another one carries over. */
@@ -97,7 +100,7 @@ function toMix(given: z.infer<typeof sleeve>[]) {
 }
 
 /** Resolve a template the caller can see, by id then by exact name (case ignored). */
-function resolveModel(ref: string): ModelPortfolio {
+export function resolveModel(ref: string): ModelPortfolio {
   const q = ref.trim().toLowerCase();
   const all = listModelPortfolios();
   const byId = all.find((m) => m.id.toLowerCase() === q);
@@ -111,14 +114,22 @@ function resolveModel(ref: string): ModelPortfolio {
   );
 }
 
+/** What a template is made of, in one line: its sleeves, or its rules. */
+function contentLabel(m: ModelPortfolio): string {
+  if (m.kind === "unreadable") return UNREADABLE_TARGET;
+  return m.kind === "rules" ? `rules: ${rulesLabel(m)}` : mixLabel(m.allocation);
+}
+
 function figuresText(m: ModelPortfolio | undefined): string {
   if (!m) return "";
+  // Many funds can meet the same rules, so there is no one return or fee to estimate.
+  if (m.kind !== "allocation") return "";
   const ter = m.ter == null ? "fee unknown" : `fee ${m.ter.toFixed(2)}%`;
   return `Estimated return ${m.expectedReturn ?? 0}% a year, volatility ${m.expectedVolatility ?? 0}%, ${ter}.`;
 }
 
 function figuresData(m: ModelPortfolio | undefined) {
-  if (!m) return null;
+  if (m?.kind !== "allocation") return null;
   return {
     expectedReturn: m.expectedReturn,
     expectedVolatility: m.expectedVolatility,
@@ -162,7 +173,9 @@ export function registerTargetReadTool(
         "List the templates (model portfolios) a target can point at: the built-in library and " +
         "the user's own. Each has an id, its sleeves (ticker, label, %), and its expected return, " +
         "volatility and blended fee. The user's own templates have figures estimated from the mix " +
-        "with long-run per-asset-class assumptions; built-ins carry curated figures. Also says " +
+        "with long-run per-asset-class assumptions; built-ins carry curated figures. A template " +
+        "of the kind 'rules' has `rules` instead of a mix, and no figures: an overall stocks share, " +
+        "parts with groups any fitting fund can fill, limits, and a cash reserve. Also says " +
         "which targets use each template: the plan's (the whole book) and each portfolio's own. " +
         '`withoutTarget` lists what the user marked "no target"; such a portfolio\'s own target is kept ' +
         "but ignored.",
@@ -183,11 +196,15 @@ export function registerTargetReadTool(
                 portfolio: buckets.find((b) => b.id === h.bucketId)?.name ?? null,
               })),
           };
-          const models = listModelPortfolios().map((m) => ({
+          const stored = listModelPortfolios();
+          const labels = new Map(stored.map((m) => [m.id, contentLabel(m)]));
+          const models = stored.map((m) => ({
             id: m.id,
             name: m.name,
             builtIn: m.builtIn,
             tagline: m.tagline,
+            ...(m.kind === "allocation" ? {} : { kind: m.kind }),
+            ...(m.rules ? { rules: rulesForAgent(m.rules) } : {}),
             mix: (m.allocation ?? []).map((s) => ({
               label: s.label,
               pct: s.pct,
@@ -213,7 +230,7 @@ export function registerTargetReadTool(
             const fig = f
               ? `return ${f.expectedReturn ?? "?"}%, vol ${f.expectedVolatility ?? "?"}%, fee ${f.ter == null ? "unknown" : `${f.ter}%`}${f.estimated ? " (estimated)" : ""}`
               : "";
-            return `- ${m.name} [${m.id}] (${tags.join(", ")}): ${mixLabel(m.mix)}. ${fig}`;
+            return `- ${m.name} [${m.id}] (${tags.join(", ")}): ${m.kind ? labels.get(m.id) : mixLabel(m.mix)}. ${fig}`.trimEnd();
           });
           const markedNames = [
             ...withoutTarget.portfolios.map((n) => `the "${n}" portfolio`),
@@ -247,9 +264,11 @@ export function registerTargetWriteTools(server: McpServer, w: WriteContext): vo
     {
       title: "Create a target template",
       description:
-        "Create one of the user's own templates (model portfolios) from a mix of sleeves, or as a " +
-        "copy of an existing template (`basedOn`, a built-in or theirs) with an optional new mix. " +
-        "Its expected return, volatility and fee are estimated from the mix. It doesn't become a " +
+        "Create one of the user's own templates (model portfolios) from a mix of sleeves, from " +
+        "`rules`, or as a copy of an existing template (`basedOn`, a built-in or theirs) with an " +
+        "optional new mix or rules. Use a mix when the target is exact funds, and rules when any " +
+        "fitting fund will do or the user gave ranges and limits. Expected return, volatility and " +
+        "fee are estimated from a mix; rules have none. It doesn't become a " +
         "target until set_target points one at it. Read the templates first (read_target_models). " +
         "Applies immediately; the user can undo it.",
       inputSchema: z.object({
@@ -261,27 +280,42 @@ export function registerTargetWriteTools(server: McpServer, w: WriteContext): vo
           .min(1)
           .optional()
           .describe(
-            "Id or exact name of a template to copy (its description, and its mix when `mix` is omitted).",
+            "Id or exact name of a template to copy (its description, and its mix or rules when neither is given).",
           ),
         mix: mixSchema.optional(),
+        rules: agentRules.optional(),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
-    ({ name, tagline, basedOn, mix }) =>
-      write("create_target_model", { name, tagline, basedOn, mix }, (step) => {
+    ({ name, tagline, basedOn, mix, rules }) =>
+      write("create_target_model", { name, tagline, basedOn, mix, rules }, (step) => {
+        if (mix && rules) throw new ToolInputError("Give `mix` or `rules`, not both.");
         const base = basedOn ? resolveModel(basedOn) : null;
-        if (!base && !mix) throw new ToolInputError("Give `mix`, or `basedOn` to copy a template.");
-        const allocation = mix ? toMix(mix) : (base?.allocation ?? []);
-        const row = createCustomModel({
+        if (!base && !mix && !rules)
+          throw new ToolInputError("Give `mix` or `rules`, or `basedOn` to copy a template.");
+        if (base?.kind === "unreadable" && !mix && !rules)
+          throw new ToolInputError(UNREADABLE_TARGET);
+        const fields = {
           ...describedLike(base),
           ...(tagline !== undefined ? { tagline } : {}),
           name,
-          allocation,
-        });
-        const summary = `Created the template "${row.name}": ${mixLabel(row.allocation)}`;
-        const changeId = step.log(summary, { kind: "model", model: row });
+        };
+        const copied = mix ? null : base?.rules;
+        const row = refusable(() =>
+          rules || copied
+            ? createCustomModel({
+                ...fields,
+                rules: rules ? toRules(rules) : prepareRules(copied ?? {}, copied),
+              })
+            : createCustomModel({
+                ...fields,
+                allocation: mix ? toMix(mix) : (base?.allocation ?? []),
+              }),
+        );
         const read = getModelPortfolio(row.id);
-        return ok(`${summary}. ${figuresText(read)}`, {
+        const summary = `Created the template "${row.name}": ${read ? contentLabel(read) : ""}`;
+        const changeId = step.log(summary, { kind: "model", model: row });
+        return ok(`${summary}. ${figuresText(read)}`.trimEnd(), {
           id: row.id,
           changeId,
           figures: figuresData(read),
@@ -311,10 +345,11 @@ function requireHolding(bucket: Bucket, ref: string) {
   return matches[0];
 }
 
-/** edit_target_model, set_no_target and set_target: they change what exists, so they need
+/** edit_target_model, sort_target_holding, set_no_target and set_target: they change what exists, so they need
  * `macrotide:edit`. */
 export function registerTargetEditTools(server: McpServer, w: WriteContext): void {
   const write = makeWriter(w);
+  registerSortTool(server, w);
 
   server.registerTool(
     "edit_target_model",
@@ -323,7 +358,10 @@ export function registerTargetEditTools(server: McpServer, w: WriteContext): voi
       description:
         "Change one of the user's own templates: its name, tagline or mix (the whole list of " +
         "sleeves, adding up to 100%). Its figures are re-estimated from the new mix, and every " +
-        "target using it measures drift against the new mix. Built-in templates are read-only: " +
+        "target using it measures drift against the new mix. A template made of `rules` takes the " +
+        "whole of its rules instead: read them (read_target_models, detail='full'), change only " +
+        "what the user asked and send all of them back. To only say where a holding belongs, use " +
+        "sort_target_holding. A template keeps its kind. Built-in templates are read-only: " +
         "copy one with create_target_model (basedOn) instead. Applies immediately; the user can " +
         "undo it.",
       inputSchema: z.object({
@@ -335,13 +373,14 @@ export function registerTargetEditTools(server: McpServer, w: WriteContext): voi
         name: z.string().trim().min(1).max(200).optional(),
         tagline: z.string().trim().max(500).nullable().optional(),
         mix: mixSchema.optional(),
+        rules: agentRules.optional(),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
-    ({ model, name, tagline, mix }) =>
+    ({ model, name, tagline, mix, rules }) =>
       write(
         "edit_target_model",
-        { model, name, tagline, mix },
+        { model, name, tagline, mix, rules },
         (step) => {
           const found = resolveModel(model);
           const before = getOwnModelRow(found.id);
@@ -354,16 +393,19 @@ export function registerTargetEditTools(server: McpServer, w: WriteContext): voi
           if (name !== undefined) patch.name = name;
           if (tagline !== undefined) patch.tagline = tagline || null;
           if (mix !== undefined) patch.allocation = toMix(mix);
+          if (rules !== undefined) patch.rules = refusable(() => toRules(rules, found.rules));
           if (Object.keys(patch).length === 0) {
-            throw new ToolInputError("This edit changes nothing; give a name, tagline or mix.");
+            throw new ToolInputError(
+              "This edit changes nothing; give a name, tagline, mix or rules.",
+            );
           }
           step.editing(1);
-          const after = updateModelPortfolio(before.id, patch);
+          const after = refusable(() => updateModelPortfolio(before.id, patch));
           if (!after) throw new ToolInputError(`No template of yours matches "${model}".`);
-          const summary = `Edited the template "${before.name}"${mix ? `: ${mixLabel(after.allocation)}` : ""}`;
-          const changeId = step.log(summary, { kind: "model_edit", before, after });
           const read = getModelPortfolio(after.id);
-          return ok(`${summary}. ${figuresText(read)}`, {
+          const summary = `Edited the template "${before.name}"${(mix || rules) && read ? `: ${contentLabel(read)}` : ""}`;
+          const changeId = step.log(summary, { kind: "model_edit", before, after });
+          return ok(`${summary}. ${figuresText(read)}`.trimEnd(), {
             id: after.id,
             changeId,
             figures: figuresData(read),
