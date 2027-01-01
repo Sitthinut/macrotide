@@ -60,6 +60,16 @@ export function limitsText(r: RuleResult): string {
     : range.charAt(0).toUpperCase() + range.slice(1);
 }
 
+/** The same limits at a glance, for a row: "70–90%", "Up to 12%". */
+export function limitsShort(r: RuleResult | GroupResult): string {
+  if ("kind" in r && r.kind === "reserve") return limitsText(r);
+  const min = r.min || null;
+  const max = r.max != null && r.max < 100 ? r.max : null;
+  if (min != null && max != null) return `${Number(min.toFixed(4))}–${pct(max)}`;
+  if (min != null) return `At least ${pct(min)}`;
+  return max != null ? `Up to ${pct(max)}` : "";
+}
+
 function bandText(groups: readonly GroupResult[]): string {
   const band = Math.max(...groups.map((g) => Math.max(g.max - g.target, g.target - g.min)));
   return `, give or take ${pct(band)}`;
@@ -212,6 +222,22 @@ function pastText(r: RuleResult): string {
   if (r.kind === "holding") return `${ruleName(r)} is over its limit`;
   if (r.kind === "mix") return `${ruleName(r)} are ${side(r)} their limit`;
   return `${ruleName(r)} is ${side(r)} its limit`;
+}
+
+/**
+ * The card's own headline: a full sentence on the one rule past its limits, since no text
+ * follows it there. Otherwise {@link rulesHeadline}.
+ */
+export function rulesTitle(r: RulesResult, label: (code: string) => string): string {
+  const off = r.rules.filter((x) => x.state === "outside");
+  if (off.length !== 1) return rulesHeadline(r);
+  const [x] = off;
+  const one = x.kind === "holding" && x.over.length === 1 ? x.over[0] : null;
+  const said = one
+    ? `${label(one.code)} is ${shareText(one.pct, [x.max])}, over its ${pct(x.max ?? 0)} limit.`
+    : breachText(x, label);
+  const sort = r.rules.some((y) => y.state === "unknown" && y.why.includes("sort"));
+  return sort ? `${said} ${count(r.toSort.length, "holding")} to sort.` : (said ?? "");
 }
 
 /** The one line that sums a target up. */

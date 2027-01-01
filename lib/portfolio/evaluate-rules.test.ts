@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { evaluateRules, type RuleHolding, type RuleResult } from "./evaluate-rules";
-import { breachText, limitsText, nowText, openText, rulesHeadline, shareText } from "./rules-text";
+import {
+  breachText,
+  limitsShort,
+  limitsText,
+  nowText,
+  openText,
+  rulesHeadline,
+  rulesTitle,
+  shareText,
+} from "./rules-text";
 import {
   completeRules,
   placeHolding,
@@ -549,6 +558,13 @@ it("names the one rule past its limits, and counts them when there are more", ()
         held("B", 100 - theme - other, { class: "bond" }),
       ]),
     );
+  const past = evaluateRules(limits, [
+    held("T", 11),
+    held("W", 69),
+    held("B", 20, { class: "bond" }),
+  ]);
+  expect(rulesTitle(past, (c) => c)).toBe("T is 11%, over its 10% limit.");
+  expect(past.rules.map(limitsShort)).toEqual(["70–90%", "Up to 12%", "Up to 10%"]);
   expect(at(11, 69)).toBe("Largest in Themes is over its limit");
   expect(at(5, 45)).toBe("Stocks are under their limit");
   expect(at(13, 67)).toBe("2 rules to look at");

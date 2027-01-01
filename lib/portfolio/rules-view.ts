@@ -1,6 +1,8 @@
-// What the "How it counts" list shows: money a target made of rules counts as a stocks share
-// the user gave, or leaves out. Pure.
+// How the Target card lays out a target made of rules: its rules under the part they belong to,
+// and the "How it counts" list of money that counts as a stocks share the user gave. Pure.
 
+import type { GroupResult, RuleResult, RulesResult } from "@/lib/portfolio/evaluate-rules";
+import { ruleName } from "@/lib/portfolio/rules-text";
 import {
   type CountAs,
   type FundRef,
@@ -62,4 +64,90 @@ export function countedLines(
     }
   }
   return [...lines.values()];
+}
+
+/** One row: a rule, or one group of a split. */
+export interface RuleLine {
+  key: string;
+  name: string;
+  r: RuleResult | GroupResult;
+  off: boolean;
+  /** The groups whose holdings it measures; null where naming them says nothing new. */
+  groupIds: string[] | null;
+  /** The exact target, in words, where there is one. */
+  target: string | null;
+}
+
+export interface RuleSection {
+  key: string;
+  /** The part's name; null for a rule that stands alone. */
+  heading: string | null;
+  /** The split whose missing facts the heading explains. */
+  split: RuleResult | null;
+  lines: RuleLine[];
+}
+
+const pct = (n: number) => `${Number(n.toFixed(4))}%`;
+
+/**
+ * The rules by part, in the target's order. With several past their limits the headline only
+ * counts them, so the parts they are in come first, and so do they within their part.
+ */
+export function ruleSections(rules: TargetRules, result: RulesResult): RuleSection[] {
+  const sections: RuleSection[] = [];
+  for (const r of result.rules) {
+    const off = r.state === "outside";
+    if (r.kind === "mix" || r.kind === "reserve") {
+      const target = r.kind === "mix" ? `Target ${pct(r.target)}` : null;
+      const line = { key: r.id, name: r.name, r, off, groupIds: null, target };
+      sections.push({ key: r.id, heading: null, split: null, lines: [line] });
+      continue;
+    }
+    const key = `part:${r.partId}`;
+    let s = sections.find((x) => x.key === key);
+    if (!s) {
+      s = { key, heading: r.name, split: null, lines: [] };
+      sections.push(s);
+    }
+    if (r.kind === "split") {
+      s.split = r;
+      for (const g of r.groups)
+        s.lines.push({
+          key: g.id,
+          name: g.name,
+          r: g,
+          off: g.low > g.max + 1e-9 || g.high < g.min - 1e-9,
+          groupIds: [g.id],
+          target: `Target ${pct(g.target)} of ${r.name}`,
+        });
+    } else {
+      const share = r.kind === "share";
+      const ids = rules.parts.find((p) => p.id === r.partId)?.groups.map((g) => g.id) ?? [];
+      s.lines.push({
+        key: r.id,
+        name: share ? "Total" : "Largest holding",
+        r,
+        off,
+        groupIds: share ? ids : null,
+        target: null,
+      });
+    }
+  }
+  for (const s of sections) {
+    const [only] = s.lines;
+    // A heading over one row would say the same thing twice.
+    if (s.heading && s.lines.length === 1 && "kind" in only.r) {
+      only.name = ruleName(only.r);
+      s.heading = null;
+    }
+  }
+  if (result.rules.filter((r) => r.state === "outside").length < 2) return sections;
+  const first = <T>(list: T[], is: (x: T) => boolean) => [
+    ...list.filter(is),
+    ...list.filter((x) => !is(x)),
+  ];
+  return first(
+    sections.map((s) => ({ ...s, lines: first(s.lines, (l) => l.off) })),
+    (s) => s.lines.some((l) => l.off),
+  );
 }

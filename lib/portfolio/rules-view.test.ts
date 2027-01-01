@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import type { Holding } from "@/lib/static/types";
-import { countedLines } from "./rules-view";
+import { evaluateRules } from "./evaluate-rules";
+import { countedLines, ruleSections } from "./rules-view";
 import { completeRules } from "./target-rules";
 
 const held = (ticker: string, over: Partial<Holding> = {}) =>
@@ -35,4 +36,54 @@ it("lists no-target money and given shares once each, and nothing without an ove
     ["Portfolio b", 60, true],
   ]);
   expect(countedLines(rules(false), holdings, names)).toEqual([]);
+});
+
+it("puts each rule under its part, and the parts past a limit first when several are", () => {
+  let n = 0;
+  const target = completeRules(
+    {
+      mix: { stocks: 80, min: 70, max: 90 },
+      parts: [
+        {
+          name: "World",
+          band: 5,
+          groups: [
+            { name: "US", pct: 60, funds: [{ code: "US" }] },
+            { name: "Rest", pct: 40, funds: [{ code: "REST" }] },
+          ],
+        },
+        {
+          name: "Themes",
+          max: 12,
+          maxHolding: 10,
+          groups: [{ name: "Themes", funds: [{ code: "T" }] }],
+        },
+        { name: "Gold", max: 50, groups: [{ name: "Gold", funds: [{ code: "GOLD" }] }] },
+      ],
+    },
+    () => `id${n++}`,
+  );
+  const shown = (us: number, rest: number, theme: number) => {
+    const book = [
+      held("US", { value: us }),
+      held("REST", { value: rest }),
+      held("T", { value: theme }),
+    ];
+    const bonds = held("BOND", { class: "bond", value: 200 });
+    return ruleSections(target, evaluateRules(target, [...book, bonds])).map((s) => [
+      s.heading,
+      ...s.lines.map((l) => `${l.name}${l.off ? "!" : ""}`),
+    ]);
+  };
+  expect(shown(420, 280, 90)).toEqual([
+    [null, "Stocks"],
+    ["World", "US", "Rest"],
+    ["Themes", "Total", "Largest holding"],
+    [null, "Gold"],
+  ]);
+  expect(shown(414, 276, 110)[2]).toEqual(["Themes", "Total", "Largest holding!"]);
+  expect(shown(500, 190, 110).slice(0, 2)).toEqual([
+    ["World", "US!", "Rest!"],
+    ["Themes", "Largest holding!", "Total"],
+  ]);
 });

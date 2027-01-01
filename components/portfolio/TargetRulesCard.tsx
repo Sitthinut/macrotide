@@ -11,15 +11,13 @@ import { CountSheet } from "@/components/portfolio/CountSheet";
 import { saveSort } from "@/lib/fetchers/sort-target";
 import { fmtTHBClean } from "@/lib/format";
 import type { GroupResult, RuleResult, RulesResult, ToSort } from "@/lib/portfolio/evaluate-rules";
+import { limitsShort, nowText, openText, rulesTitle, toSortText } from "@/lib/portfolio/rules-text";
 import {
-  limitsText,
-  nowText,
-  openText,
-  ruleName,
-  rulesHeadline,
-  toSortText,
-} from "@/lib/portfolio/rules-text";
-import { type Counted, countedLines } from "@/lib/portfolio/rules-view";
+  type Counted,
+  countedLines,
+  type RuleLine,
+  ruleSections,
+} from "@/lib/portfolio/rules-view";
 import type { Holding, ModelPortfolio } from "@/lib/static/types";
 
 /** Where a share is inside its allowed range. The text beside it says the same in words. */
@@ -30,7 +28,7 @@ function Bar({ r, scale }: { r: RuleResult | GroupResult; scale: number }) {
   const from = r.min ?? 0;
   const to = r.max ?? scale;
   return (
-    <div className="rule-bar" aria-hidden="true">
+    <span className="rule-bar" aria-hidden="true">
       <span
         className="rule-bar__range"
         style={{ left: at(from), width: `calc(${at(to)} - ${at(from)})` }}
@@ -43,7 +41,7 @@ function Bar({ r, scale }: { r: RuleResult | GroupResult; scale: number }) {
           style={{ left: at(low), width: `calc(${at(high)} - ${at(low)})` }}
         />
       ) : null}
-    </div>
+    </span>
   );
 }
 
@@ -57,52 +55,10 @@ function scaleOf(r: RuleResult): number {
   return 100;
 }
 
-function Row({
-  name,
-  r,
-  line,
-  open,
-  detail,
-  off,
-  scale = 100,
-}: {
-  name: string;
-  r: RuleResult | GroupResult;
-  line: string;
-  /** Why the figure is a range. */
-  open?: string | null;
-  detail?: string | null;
-  off: boolean;
-  scale?: number;
-}) {
-  const now = nowText(r);
-  return (
-    <div className="rule-row">
-      <div className="row between" style={{ gap: 10, alignItems: "baseline" }}>
-        <span className="rule-row__name">
-          {off && <span className="status-dot" role="img" aria-label="Past its limits" />}
-          {name}
-        </span>
-        <span className="num rule-row__now">
-          {"kind" in r && r.kind === "reserve" ? <PrivateAmount>{now}</PrivateAmount> : now}
-        </span>
-      </div>
-      <div className="rule-row__line">
-        <PrivateText>{line}</PrivateText>
-      </div>
-      <Bar r={r} scale={scale} />
-      {open && <div className="rule-row__line">{open}</div>}
-      {detail && <div className="rule-row__line">{detail}</div>}
-    </div>
-  );
-}
-
-const pct = (n: number) => `${Number(n.toFixed(4))}%`;
-
-/** The holdings in a group, largest first, so what was counted there can be seen. */
-function heldIn(result: RulesResult, groupId: string, label: (code: string) => string) {
+/** The holdings in some groups, largest first, so what was counted there can be seen. */
+function heldIn(result: RulesResult, groupIds: string[], label: (code: string) => string) {
   const held = result.assigned
-    .filter((a) => a.groupId === groupId)
+    .filter((a) => groupIds.includes(a.groupId))
     .sort((a, b) => b.value - a.value)
     .map((a) => label(a.code));
   if (held.length === 0) return null;
@@ -111,54 +67,71 @@ function heldIn(result: RulesResult, groupId: string, label: (code: string) => s
     : held.join(", ");
 }
 
-function RuleRows({
-  r,
-  result,
-  label,
-}: {
-  r: RuleResult;
-  result: RulesResult;
-  label: (code: string) => string;
-}) {
-  const open = openText(r);
-  if (r.kind === "split") {
-    return (
-      <>
-        <div className="rule-head">
-          {ruleName(r)}
-          {open && <div className="rule-row__line">{open}</div>}
-        </div>
-        {r.groups.map((g) => (
-          <Row
-            key={g.id}
-            name={g.name}
-            r={g}
-            line={`Target ${pct(g.target)}, from ${pct(g.min)} to ${pct(g.max)}`}
-            detail={heldIn(result, g.id, label)}
-            off={g.low > g.max + 1e-9 || g.high < g.min - 1e-9}
-          />
-        ))}
-      </>
-    );
-  }
+/** What a row adds when opened: its exact target, and the holdings it is about. */
+function detailOf(line: RuleLine, result: RulesResult, label: (code: string) => string) {
+  const { r } = line;
   const named =
-    r.kind === "holding"
-      ? r.over.length > 1
-        ? `Over it: ${r.over.map((h) => label(h.code)).join(", ")}`
-        : (r.over[0] ?? r.largest) && label((r.over[0] ?? r.largest)?.code ?? "")
-      : null;
+    "kind" in r && r.kind === "holding"
+      ? (r.over.length > 0 ? r.over : r.largest ? [r.largest] : [])
+          .map((h) => label(h.code))
+          .join(", ")
+      : line.groupIds && heldIn(result, line.groupIds, label);
+  return [line.target, named].filter((x): x is string => !!x);
+}
+
+function Row({ line, detail }: { line: RuleLine; detail: string[] }) {
+  // A rule past its limits says which holdings are behind it without a tap.
+  const [toggled, setToggled] = useState<boolean | null>(null);
+  const open = toggled ?? line.off;
+  const { r } = line;
+  const isRule = "kind" in r;
+  const now = nowText(r);
+  const waiting = isRule ? openText(r) : null;
+  const face = (
+    <>
+      <span className="rule-line__what">
+        <span className="rule-row__name">
+          {line.off && <span className="status-dot" role="img" aria-label="Past its limits" />}
+          {line.name}
+        </span>
+        <span className="rule-row__line">
+          <PrivateText>{limitsShort(r)}</PrivateText>
+          {detail.length > 0 && <Icon name="chevron-right" size={12} />}
+        </span>
+      </span>
+      <Bar r={r} scale={isRule ? scaleOf(r) : 100} />
+      <span className="num rule-row__now">
+        {isRule && r.kind === "reserve" ? <PrivateAmount>{now}</PrivateAmount> : now}
+      </span>
+    </>
+  );
   return (
-    <Row
-      name={ruleName(r)}
-      r={r}
-      line={limitsText(r)}
-      open={open}
-      detail={named}
-      off={r.state === "outside"}
-      scale={scaleOf(r)}
-    />
+    <div>
+      {detail.length > 0 ? (
+        <button
+          type="button"
+          className="rule-line"
+          aria-expanded={open}
+          onClick={() => setToggled(!open)}
+        >
+          {face}
+        </button>
+      ) : (
+        <div className="rule-line">{face}</div>
+      )}
+      {waiting && <div className="rule-row__line rule-line__more">{waiting}</div>}
+      {open && detail.length > 0 && (
+        <div className="rule-row__line rule-line__more">
+          {detail.map((d) => (
+            <div key={d}>{d}</div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
+
+const pct = (n: number) => `${Number(n.toFixed(4))}%`;
 
 export function TargetRulesCard({
   model,
@@ -203,17 +176,25 @@ export function TargetRulesCard({
     }
   };
 
-  // With several past their limits the headline only counts them, so they come first.
-  const off = result.rules.filter((r) => r.state === "outside");
-  const ordered =
-    off.length > 1 ? [...off, ...result.rules.filter((r) => !off.includes(r))] : result.rules;
-
   return (
     <div className="card">
-      <div className="rule-title">{rulesHeadline(result)}</div>
-      {ordered.map((r) => (
-        <RuleRows key={r.id} r={r} result={result} label={label} />
-      ))}
+      <div className="rule-title">
+        <PrivateText>{rulesTitle(result, label)}</PrivateText>
+      </div>
+      <div className="rule-list">
+        {ruleSections(rules, result).map((s) => {
+          const waiting = s.split && openText(s.split);
+          return (
+            <div key={s.key}>
+              {s.heading && <div className="rule-head">{s.heading}</div>}
+              {waiting && <div className="rule-row__line">{waiting}</div>}
+              {s.lines.map((l) => (
+                <Row key={l.key} line={l} detail={detailOf(l, result, label)} />
+              ))}
+            </div>
+          );
+        })}
+      </div>
 
       {result.toSort.length > 0 && (
         <>
