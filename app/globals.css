@@ -418,12 +418,11 @@ body[data-topbar-hidden="true"] .portfolio-switch {
   -webkit-backdrop-filter: blur(28px) saturate(180%);
   z-index: 40;
   border: 1px solid rgba(10, 10, 11, 0.06);
-  /* Deterministic width: span the viewport minus gutters, capped at a tidy pill
-     on larger phones. Equal-flex buttons (below) then divide this evenly — no
-     shrink-to-fit collapse, no overflow on narrow phones. */
+  /* As wide as its tabs, like the iOS floating tab bar. The tabs set their own
+     width (below) and shrink together if a narrow phone can't fit them. */
   box-sizing: border-box;
-  width: calc(100vw - 28px);
-  max-width: 440px;
+  width: max-content;
+  max-width: calc(100vw - 28px);
 }
 
 [data-theme="dark"] .bottom-nav {
@@ -463,11 +462,10 @@ body[data-topbar-hidden="true"] .portfolio-switch {
   white-space: nowrap;
   transition: all 0.22s cubic-bezier(0.2, 0.7, 0.2, 1);
   position: relative;
-  /* Equal-flex items that divide the bar evenly — the platform standard (iOS
-     UITabBar, Material 3 Navigation Bar). flex-basis:0 so every tab is the same
-     width regardless of label length; the bar itself is width-capped above. */
-  width: auto;
-  flex: 1 1 0;
+  /* Every tab is the same width whatever its label, so the bar grows or shrinks
+     with the number of tabs. */
+  width: 96px;
+  flex: 0 1 auto;
   min-width: 0;
 }
 

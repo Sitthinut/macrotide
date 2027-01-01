@@ -230,7 +230,7 @@ interface HeroProps {
 function TrustStrip() {
   const items = [
     "Open source (MIT)",
-    "Works with Claude and Codex",
+    "Connects to any agent via MCP",
     "Never trades or moves money",
     "Fund data from the Thai SEC",
   ];
