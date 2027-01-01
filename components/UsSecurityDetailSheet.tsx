@@ -28,6 +28,7 @@ import {
   useUsSecurityDetail,
   useUsSecuritySeries,
 } from "@/lib/fetchers/portfolio";
+import { fmtTHBClean } from "@/lib/format";
 import { fmtPct } from "@/lib/fund-detail-format";
 import { isSetTicker } from "@/lib/market/set-symbols";
 import { cleanUsSecurityName } from "@/lib/market/us-security-name";
@@ -47,7 +48,7 @@ const fmtUsd = (n: number) =>
   `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** A price in the security's own currency: baht for a SET stock, else dollars. */
 const fmtPrice = (n: number, currency: string) =>
-  currency === "THB" ? fmtUsd(n).replace("$", "฿") : fmtUsd(n);
+  currency === "THB" ? fmtTHBClean(n, 2) : fmtUsd(n);
 
 /** Compact USD for market cap: $3.28T, $1.2B, $740M. */
 function fmtCompactUsd(n: number | null): string | null {
