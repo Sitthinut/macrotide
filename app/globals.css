@@ -2555,11 +2555,11 @@ button.chip {
 /* A target made of rules: one row per rule, with a thin bar for where it is now. Narrow, the
    bar sits under the name and figure; with room, the three stand side by side. Text sizes
    are those of the Health cards above it. */
-.rule-title {
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  margin-bottom: 4px;
+.rule-status {
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
 }
 .rule-head {
   margin-top: 20px;

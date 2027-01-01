@@ -178,7 +178,7 @@ export function TargetRulesCard({
 
   return (
     <div className="card">
-      <div className="rule-title">
+      <div className="rule-status">
         <PrivateText>{rulesTitle(result, label)}</PrivateText>
       </div>
       <div className="rule-list">
