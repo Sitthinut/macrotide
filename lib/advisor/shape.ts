@@ -15,6 +15,8 @@
 // These are PURE (no server-only, no DB).
 
 import { accountChecksLine, type PortfolioCheck } from "../portfolio/account-check";
+import type { RuleState } from "../portfolio/evaluate-rules";
+import { UNREADABLE_TARGET } from "../portfolio/target-rules";
 
 const num = (
   n: number | null | undefined,
@@ -40,6 +42,10 @@ export interface BucketSummary {
   totalValue: number;
   pctOfTotal: number;
   targetModel: string | null;
+  /** Absent for a target that is a list of funds. */
+  targetKind?: "rules" | "unreadable";
+  /** How a target made of rules stands, in one line. */
+  rules?: string;
   topClass: { label: string; pct: number } | null;
   trackingGapPp: number | null;
   blendedTer: number | null;
@@ -103,6 +109,41 @@ export function sharedCodesLine(list: readonly SharedCodeFund[] | undefined): st
   return `Codes more than one fund has used, each fund its own holding: ${items.join("; ")}.`;
 }
 
+/** A target made of rules, each with where it is now and its limits. */
+export interface RulesCheck {
+  headline: string;
+  /** inside only when every rule could be worked out and is inside its limits. */
+  state: RuleState;
+  /** What the overall mix and a part's limits are a share of, in baht. */
+  base: number;
+  rules: {
+    id: string;
+    name: string;
+    state: RuleState;
+    now: string;
+    limits: string;
+    why: string | null;
+    groups?: {
+      id: string;
+      name: string;
+      now: number | null;
+      target: number;
+      holdings: { code: string; value: number; foundByIndex: boolean }[];
+    }[];
+  }[];
+  /** Holdings the user has to say something about before every rule can be checked. */
+  toSort: {
+    code: string;
+    bucketId?: string;
+    name: string;
+    value: number;
+    needs: string;
+    suggestedGroup?: { id: string; part: string; group: string };
+  }[];
+  /** Holdings with no price or exchange rate. */
+  unpriced: string[];
+}
+
 export interface PortfolioOutput {
   /** Holdings under a code more than one fund has carried, named by fund. */
   sharedCodes?: SharedCodeFund[];
@@ -110,6 +151,10 @@ export interface PortfolioOutput {
   totalValue: number;
   baseCurrency: string;
   targetModel: string | null;
+  /** Absent for a target that is a list of funds, which `drift` measures. */
+  targetKind?: "rules" | "unreadable";
+  /** Present for a target made of rules. `drift` is then empty, which says nothing. */
+  rulesCheck?: RulesCheck;
   byClass: { label: string; pct: number }[];
   byRegion: { label: string; pct: number }[];
   drift: {
@@ -234,6 +279,8 @@ function feeText(o: { blendedTer: number | null; unknownFees?: UnknownFees }): s
  * against that portfolio's own.
  */
 function driftLine(o: PortfolioOutput): string {
+  if (o.rulesCheck) return rulesLines(o, o.rulesCheck);
+  if (o.targetKind === "unreadable") return `Target: not measured. ${UNREADABLE_TARGET}`;
   if (o.nothingToScore) {
     return 'Drift: not measured, everything here is marked "no target" or is reserved cash.';
   }
@@ -258,6 +305,32 @@ function driftLine(o: PortfolioOutput): string {
   const base =
     o.withoutTarget || o.reservedCash ? " (measured without the no-target and reserved money)" : "";
   return `Drift vs ${against}${base}: ${sleeves}${gap}.`;
+}
+
+const STATE_TEXT: Record<RuleState, string> = {
+  inside: "inside",
+  outside: "OUTSIDE",
+  unknown: "not known yet",
+};
+
+/** A target made of rules, one line a rule. It has no drift, so it is never "on target". */
+function rulesLines(o: PortfolioOutput, c: RulesCheck): string {
+  const lines = [
+    `${o.scope ? "This portfolio's" : "The plan's"} target (${o.targetModel}) is made of rules, not a list of funds, so there is no drift figure. ${c.headline}.`,
+    ...c.rules.map(
+      (r) =>
+        `- ${r.name}: ${r.now} now. ${r.limits}. ${STATE_TEXT[r.state]}${r.why ? ` (${r.why.replace(/\.$/, "")})` : ""}.`,
+    ),
+  ];
+  if (c.toSort.length > 0) {
+    const items = c.toSort.map(
+      (t) =>
+        `${t.code} ${baht(t.value)} (${t.needs}${t.suggestedGroup ? `, maybe ${t.suggestedGroup.part} / ${t.suggestedGroup.group}` : ""})`,
+    );
+    lines.push(`Holdings to sort, for the user to decide: ${items.join("; ")}.`);
+  }
+  if (c.unpriced.length > 0) lines.push(`No price yet: ${c.unpriced.join(", ")}.`);
+  return lines.join("\n");
 }
 
 /** What is marked "No target" and what is reserved, as two figures, with what not to suggest. */
@@ -314,9 +387,11 @@ function byBucketLines(rows: BucketSummary[] | undefined): string | null {
       ? ', marked "no target"'
       : !b.targetModel
         ? ", no target set"
-        : b.trackingGapPp != null
-          ? `, gap ${b.trackingGapPp}pp vs its ${b.targetModel} target`
-          : "";
+        : b.targetKind
+          ? `, ${b.targetModel} target: ${b.rules ?? "can't be read by this version"}`
+          : b.trackingGapPp != null
+            ? `, gap ${b.trackingGapPp}pp vs its ${b.targetModel} target`
+            : "";
     const aside = [
       b.withoutTarget && !b.noTarget ? `, marked "no target" ${b.withoutTarget.pct}%` : "",
       b.reservedCash ? `, reserved cash ${b.reservedCash.pct}%` : "",

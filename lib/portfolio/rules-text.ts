@@ -26,18 +26,30 @@ export function shareText(value: number, limits: readonly (number | null)[] = []
 export function nowText(r: RuleResult | GroupResult): string {
   const limits = [r.min, r.max];
   if ("kind" in r && r.kind === "reserve")
-    return r.now == null ? `At least ${fmtTHBClean(r.low)}` : fmtTHBClean(r.now);
+    return r.now == null ? `At least ${bahtText(r.low, r.min ?? 0)}` : bahtText(r.now, r.min ?? 0);
   if (r.now != null) return shareText(r.now, limits);
   if ("kind" in r && r.why.includes("empty")) return "Nothing yet";
   if (r.low <= 0 && r.high >= 100) return "Not known yet";
   return `${shareText(r.low, limits)} to ${shareText(r.high, limits)}`;
 }
 
-const pct = (n: number) => `${Number(n.toFixed(2))}%`;
+// As many decimals as shareText goes to, so a limit never looks rounder than the share past it.
+const pct = (n: number) => `${Number(n.toFixed(4))}%`;
+
+/** Nearer to a limit than this, in baht, and whole baht could read as having reached it. */
+const CLOSE = 10;
+
+/** Baht next to the least it should be: whole, unless that would hide how far short it is. */
+function bahtText(value: number, min: number): string {
+  const short = value < min;
+  if (Number.isInteger(min) && (!short || min - value >= CLOSE)) return fmtTHBClean(value);
+  // Rounded down when short, so it never reads as having reached the limit.
+  return fmtTHBClean(short ? Math.floor(value * 100 + 1e-6) / 100 : value, 2);
+}
 
 /** A rule's limits in one line: "Target 80%, from 75% to 85%". */
 export function limitsText(r: RuleResult): string {
-  if (r.kind === "reserve") return `At least ${fmtTHBClean(r.min ?? 0)}`;
+  if (r.kind === "reserve") return `At least ${bahtText(r.min ?? 0, r.min ?? 0)}`;
   if (r.kind === "holding") return `At most ${pct(r.max ?? 0)} in any one`;
   if (r.kind === "split")
     return r.groups.map((g) => `${g.name} ${pct(g.target)}`).join(", ") + bandText(r.groups);
@@ -64,12 +76,15 @@ export function ruleName(r: RuleResult): string {
 }
 
 /** One sentence on a rule outside its limits; null for any other rule. */
-export function breachText(r: RuleResult): string | null {
+export function breachText(
+  r: RuleResult,
+  label: (code: string) => string = (c) => c,
+): string | null {
   if (r.state !== "outside") return null;
   if (r.kind === "reserve") {
-    const short = (r.min ?? 0) - r.value;
-    const dp = short < 1 ? 2 : 0;
-    return `Reserved cash is ${fmtTHBClean(r.value, dp)}, ${fmtTHBClean(short, dp)} short of ${fmtTHBClean(r.min ?? 0)}.`;
+    const min = r.min ?? 0;
+    const short = Math.max(0.01, min - r.value);
+    return `Reserved cash is ${bahtText(r.value, min)}, ${fmtTHBClean(short, short < CLOSE || !Number.isInteger(min) ? 2 : 0)} short of ${bahtText(min, min)}.`;
   }
   if (r.kind === "split") {
     const off = r.groups.filter((g) => g.low > g.max + 1e-9 || g.high < g.min - 1e-9);
@@ -83,7 +98,7 @@ export function breachText(r: RuleResult): string | null {
       .join(" ");
   }
   if (r.kind === "holding") {
-    const names = r.over.map((h) => `${h.code} (${shareText(h.pct, [r.max])})`).join(", ");
+    const names = r.over.map((h) => `${label(h.code)} (${shareText(h.pct, [r.max])})`).join(", ");
     return `Over the ${pct(r.max ?? 0)} limit for one holding in ${r.name}: ${names || "one holding"}.`;
   }
   const over = r.max != null && r.low > r.max;
@@ -108,6 +123,23 @@ export function toSortText(t: ToSort): string {
     ...(t.needsStocks ? ["needs a stocks %"] : []),
   ];
   return needs.join(", ");
+}
+
+/**
+ * What is behind {@link rulesHeadline} when a target isn't on plan: each rule past its limits,
+ * else what is missing to check the rest.
+ */
+export function rulesDetail(r: RulesResult, label?: (code: string) => string): string {
+  const off = r.rules.flatMap((x) => breachText(x, label) ?? []);
+  if (off.length > 0) return off.join(" ");
+  const open = r.rules.filter((x) => x.state === "unknown").map(ruleName);
+  if (open.length === 0) return "Every rule is inside its limits.";
+  const names = open.length < 3 ? open.join(" and ") : `${open.length} rules`;
+  if (r.rules.some((x) => x.why.includes("sort")))
+    return `Say which group they belong to, or how they count, so ${names} can be checked.`;
+  if (r.rules.some((x) => x.why.includes("price")))
+    return `${names} can be checked once every holding has a price.`;
+  return `Nothing is held yet that ${names} could measure.`;
 }
 
 /** The one line that sums a target up. */

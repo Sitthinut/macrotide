@@ -15,7 +15,7 @@ import {
 } from "@/lib/fetchers/legacy";
 import { useSymbolLabels } from "@/lib/fetchers/portfolio";
 import { invalidate } from "@/lib/fetchers/swr";
-import { computeHealth, summarizeHealth } from "@/lib/portfolio/health";
+import { healthAgainst, summarizeHealth } from "@/lib/portfolio/health";
 import type { Portfolio } from "@/lib/static/types";
 import { usePortfolioUi } from "@/lib/stores/portfolio-ui";
 import { useOverlayScrollbar } from "@/lib/useOverlayScrollbar";
@@ -275,12 +275,7 @@ export function PlanPanel({
   const labels = useSymbolLabels();
 
   const health = aggregate
-    ? computeHealth(
-        aggregate.holdings,
-        aggregate.totalValue,
-        targetModel?.mix ?? null,
-        targetModel?.ter ?? null,
-      )
+    ? healthAgainst(targetModel, aggregate.holdings, aggregate.totalValue)
     : null;
 
   if (!health) {
@@ -301,7 +296,7 @@ export function PlanPanel({
 
   const headline = summarizeHealth(health, targetModel?.name ?? null, labels.label);
   const metrics: { label: string; value: string }[] = [
-    ...(targetModel
+    ...(targetModel && !health.rules && !health.unreadableTarget
       ? [
           {
             label: "Off target",

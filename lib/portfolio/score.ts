@@ -16,7 +16,7 @@
 // Without a target: drift is undefined, so it is EXCLUDED rather than awarded
 // full marks (which would inflate the headline by rewarding the absence of a
 // plan). The same applies when everything is no-target money or reserved cash, so nothing counts
-// toward the target. The remaining 70 points (fees 25 + concentration 25 + cash 20) are
+// toward the target, and to a target made of rules, which is kept or not rather than scored. The remaining 70 points (fees 25 + concentration 25 + cash 20) are
 // renormalised onto a 0–100 scale so the headline stays comparable. Fees are left out the
 // same way when no holding publishes one: unknown is not free.
 //
@@ -25,6 +25,8 @@
 // /api/analysis. See portfolio-health.md.
 
 import { assessConcentration, driftTone, type HealthSignals } from "./health";
+import { rulesHeadline } from "./rules-text";
+import { UNREADABLE_TARGET } from "./target-rules";
 
 export interface ScoreComponent {
   key: "drift" | "fees" | "concentration" | "cash";
@@ -44,7 +46,8 @@ export interface PortfolioScore {
   /** Individual component breakdown — ordered drift, fees, concentration, cash. */
   components: ScoreComponent[];
   /**
-   * Whether drift was scored: a target was present and something counts toward it.
+   * Whether drift was scored: a target that is a list of funds was present and something
+   * counts toward it.
    * When false, the drift component is
    * excluded from `total` and the remaining components are renormalised onto
    * 0–100 (the drift component is still listed, scored 0, as a CTA).
@@ -72,7 +75,19 @@ const CASH_MAX = 20;
  *   trackingGapPp = 10  → 10 pts
  *   trackingGapPp ≥ 15  →  0 pts
  */
-function driftScore(trackingGapPp: number | null, hasTarget: boolean): ScoreComponent {
+function driftScore(health: HealthSignals, hasTarget: boolean): ScoreComponent {
+  const { trackingGapPp, rules } = health;
+  if (rules || health.unreadableTarget) {
+    return {
+      key: "drift",
+      label: "Target",
+      score: 0,
+      max: DRIFT_MAX,
+      detail: rules
+        ? `Not scored — your target is made of rules. ${rulesHeadline(rules)}.`
+        : `Not scored — ${UNREADABLE_TARGET}`,
+    };
+  }
   if (trackingGapPp == null) {
     return {
       key: "drift",
@@ -217,7 +232,7 @@ function cashScore(cashPct: number): ScoreComponent {
 export function scorePortfolio(health: HealthSignals, targetSet: boolean): PortfolioScore {
   const hasTarget = targetSet && health.trackingGapPp != null;
   const components: ScoreComponent[] = [
-    driftScore(health.trackingGapPp, hasTarget),
+    driftScore(health, hasTarget),
     feeScore(health.blendedTer, health.unknownTerCount),
     concentrationScore(health),
     cashScore(health.cashPct),

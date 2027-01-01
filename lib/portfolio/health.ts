@@ -11,7 +11,10 @@
 // NOT computed here — those need AI tool-calls.
 
 import { positionRef, tickerKey } from "@/lib/market/sources";
-import type { AssetClass, Holding, MixSlice } from "@/lib/static/types";
+import type { AssetClass, Holding, MixSlice, ModelPortfolio } from "@/lib/static/types";
+import { evaluateRules, type RulesResult } from "./evaluate-rules";
+import { rulesDetail, rulesHeadline } from "./rules-text";
+import { UNREADABLE_TARGET } from "./target-rules";
 import { DUST, holdingParts, type TargetScope, targetScope } from "./target-scope";
 
 export interface SleeveDrift {
@@ -100,7 +103,8 @@ export interface HealthSignals {
   drift: SleeveDrift[];
   /**
    * Sum of overweights = half the total absolute deviation. "How far off target."
-   * Null when everything in scope is no-target money or reserved cash, so nothing can be scored.
+   * Null when everything in scope is no-target money or reserved cash, so nothing can be
+   * scored, and for a target that isn't a list of funds (`rules`, `unreadableTarget`).
    */
   trackingGapPp: number | null;
   /** How the scope splits into counted, no-target and reserved money. */
@@ -122,6 +126,10 @@ export interface HealthSignals {
   cashSetAside: boolean;
   /** Investable cash as a % of everything not reserved (see {@link cashWeight}). */
   cashPct: number;
+  /** How a target made of rules works out. There is then no drift and no tracking gap. */
+  rules?: RulesResult;
+  /** The target's rules can't be read by this version of the app, so nothing is measured. */
+  unreadableTarget?: true;
 }
 
 // Distinct, high-contrast donut/legend colors (the same readable palette family as
@@ -567,8 +575,25 @@ export function summarizeHealth(
   targetName: string | null,
   label: (ticker: string) => string = (t) => t,
 ): HealthHeadline {
-  const { trackingGapPp, topCounted: top, concentration: c, cashPct, drift } = health;
+  const { trackingGapPp, topCounted: top, concentration: c, cashPct, drift, rules } = health;
   const ter = health.blendedTer;
+
+  if (targetName && health.unreadableTarget) {
+    return {
+      tone: "watch",
+      title: `Your ${targetName} target can't be checked`,
+      body: UNREADABLE_TARGET,
+    };
+  }
+  // The user's own limits come first. A rule that can't be worked out yet is said too, so
+  // silence never reads as being on plan.
+  if (targetName && rules && rules.state !== "inside") {
+    return {
+      tone: "watch",
+      title: `${targetName}: ${rulesHeadline(rules)}`,
+      body: rulesDetail(rules, label),
+    };
+  }
 
   const driftLevel = trackingGapPp == null ? "good" : driftTone(trackingGapPp);
   if (targetName && trackingGapPp != null && driftLevel !== "good") {
@@ -597,8 +622,10 @@ export function summarizeHealth(
     };
   }
 
-  // Only money that counts toward the target: this headline asks about trimming it.
-  if (top && top.pct >= 35) {
+  // Only money that counts toward the target: this headline asks about trimming it. Not when
+  // the target has its own limit for one holding, which is kept.
+  const ownLimit = targetName && rules?.rules.some((r) => r.kind === "holding");
+  if (top && top.pct >= 35 && !ownLimit) {
     return {
       tone: "action",
       title: `${label(top.ticker)} is ${top.pct.toFixed(0)}% of your book`,
@@ -640,9 +667,11 @@ export function summarizeHealth(
   return {
     tone: "good",
     title:
-      targetName && trackingGapPp != null
-        ? `Closely tracking your ${targetName} target`
-        : "Your allocation looks balanced",
+      targetName && rules
+        ? `On plan with your ${targetName} target`
+        : targetName && trackingGapPp != null
+          ? `Closely tracking your ${targetName} target`
+          : "Your allocation looks balanced",
     body: "Nothing needs attention right now. Keep contributing and revisit on your rebalance cadence.",
   };
 }
@@ -673,5 +702,29 @@ export function computeHealth(
     topCounted: topCounted(holdings, totalValue),
     cashSetAside: holdings.some((h) => h.class === "cash" && holdingParts(h).counted < h.value),
     cashPct: cashWeight(holdings, totalValue),
+  };
+}
+
+/**
+ * {@link computeHealth} against a target of any kind, or none. Use this wherever the target is
+ * the user's: a target made of rules has an empty mix, which the other would read as every
+ * holding being off target.
+ */
+export function healthAgainst(
+  target: Pick<ModelPortfolio, "mix" | "ter" | "rules" | "unreadable"> | null,
+  holdings: Holding[],
+  totalValue: number,
+  lookThrough: LookThrough | null = null,
+): HealthSignals {
+  if (!target?.rules && !target?.unreadable) {
+    const { mix = null, ter = null } = target ?? {};
+    return computeHealth(holdings, totalValue, mix, ter, lookThrough);
+  }
+  return {
+    ...computeHealth(holdings, totalValue, null, null, lookThrough),
+    trackingGapPp: null,
+    ...(target.rules
+      ? { rules: evaluateRules(target.rules, holdings) }
+      : { unreadableTarget: true }),
   };
 }

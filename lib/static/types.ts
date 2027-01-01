@@ -2,6 +2,7 @@
 
 import type { EstimatedPrice } from "@/lib/portfolio/estimated-price";
 import type { FundClosure } from "@/lib/portfolio/fund-closure";
+import type { TargetRules } from "@/lib/portfolio/target-rules";
 
 export type AssetClass = "equity" | "bond" | "mixed" | "alternative" | "cash" | "unknown";
 
@@ -25,6 +26,8 @@ export interface Holding {
   noTargetBy?: "portfolio" | "holding" | null;
   /** The reserved part of a cash account's value, in baht (set aside by an earmark). */
   reservedValue?: number;
+  /** How much of it is reserved, 0 to 1. Only with `valueMissing`, when `reservedValue` can't say. */
+  reservedShare?: number;
   cost: number;
   /**
    * Whether the cost basis is known. False when the position is held but its
@@ -245,6 +248,10 @@ export interface ModelPortfolio {
   isCustom?: boolean;
   /** Set on a user's own template: its figures are estimated from the mix. */
   estimate?: { terCoverage: number; unclassifiedPct: number };
+  /** Set on a target made of rules. `mix` is then empty and the figures mean nothing. */
+  rules?: TargetRules;
+  /** Its rules came from a newer version of the app, so nothing may measure against it. */
+  unreadable?: true;
 }
 
 export interface Breakdown {

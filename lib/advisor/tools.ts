@@ -55,13 +55,22 @@ import { applyCashMode } from "../portfolio/cash-mode";
 import { cashAccountKey, reservedAccountKeys } from "../portfolio/earmarks";
 import {
   assessConcentration,
-  computeHealth,
   type HealthSignals,
+  healthAgainst,
   oncePerFund,
   summarizeHealth,
 } from "../portfolio/health";
 import { computeLookThrough } from "../portfolio/look-through";
 import { parsePlan } from "../portfolio/plan-parser";
+import {
+  breachText,
+  limitsText,
+  nowText,
+  ruleName,
+  rulesHeadline,
+  toSortText,
+  unknownText,
+} from "../portfolio/rules-text";
 import type { TargetScope } from "../portfolio/target-scope";
 import { computeTransactionAnalytics } from "../portfolio/transaction-analytics";
 import { periodTwr } from "../portfolio/twr";
@@ -320,6 +329,67 @@ function feeFigures(health: HealthSignals) {
   };
 }
 
+/** How a target made of rules works out. Nothing for a list of funds, which has `drift`. */
+function targetRulesOutput(
+  health: HealthSignals,
+): Pick<PortfolioOutput, "targetKind" | "rulesCheck"> {
+  if (health.unreadableTarget) return { targetKind: "unreadable" };
+  const r = health.rules;
+  if (!r) return {};
+  const share = (n: number) => round(n, 2);
+  return {
+    targetKind: "rules",
+    rulesCheck: {
+      headline: rulesHeadline(r),
+      state: r.state,
+      base: round(r.base),
+      rules: r.rules.map((x) => ({
+        id: x.id,
+        name: ruleName(x),
+        state: x.state,
+        now:
+          x.kind === "split"
+            ? x.groups.map((g) => `${g.name} ${nowText(g)}`).join(", ")
+            : nowText(x),
+        limits: limitsText(x),
+        why: breachText(x) ?? unknownText(x),
+        ...(x.kind === "split"
+          ? {
+              groups: x.groups.map((g) => ({
+                id: g.id,
+                name: g.name,
+                now: g.now == null ? null : share(g.now),
+                target: g.target,
+                holdings: r.assigned.flatMap((a) =>
+                  a.groupId === g.id
+                    ? [{ code: a.code, value: round(a.value), foundByIndex: a.by === "index" }]
+                    : [],
+                ),
+              })),
+            }
+          : {}),
+      })),
+      toSort: r.toSort.map((t) => ({
+        code: t.code,
+        ...(t.ref.bucketId ? { bucketId: t.ref.bucketId } : {}),
+        name: t.name,
+        value: round(t.value),
+        needs: toSortText(t),
+        ...(t.suggestion
+          ? {
+              suggestedGroup: {
+                id: t.suggestion.groupId,
+                part: t.suggestion.partName,
+                group: t.suggestion.groupName,
+              },
+            }
+          : {}),
+      })),
+      unpriced: r.unpriced.map((u) => u.code),
+    },
+  };
+}
+
 interface ReadoutArgs {
   holdings: AdapterHolding[];
   /** What is marked "No target" in this scope, for the readout's `withoutTarget.items`. */
@@ -359,13 +429,7 @@ async function buildReadout(
   const totalValue = allHoldings.reduce((s, h) => s + h.value, 0);
 
   const lookThrough = computeLookThrough(allHoldings);
-  const health = computeHealth(
-    allHoldings,
-    totalValue,
-    target?.mix ?? null,
-    target?.ter ?? null,
-    lookThrough,
-  );
+  const health = healthAgainst(target, allHoldings, totalValue, lookThrough);
   const headline = summarizeHealth(health, target?.name ?? null);
   const concAssessment = assessConcentration(health.concentration);
 
@@ -427,6 +491,7 @@ async function buildReadout(
     totalValue: round(totalValue),
     baseCurrency: "THB",
     targetModel: target?.name ?? null,
+    ...targetRulesOutput(health),
     byClass: health.byClass.map((s) => ({ label: s.label, pct: round(s.pct, 1) })),
     byRegion: health.byRegion.map((s) => ({ label: s.label, pct: round(s.pct, 1) })),
     drift: health.drift.map((d) => ({
@@ -500,13 +565,7 @@ async function buildBucketSummary(
 ): Promise<BucketSummary> {
   const totalValue = holdings.reduce((s, h) => s + h.value, 0);
   const target = bucketTarget(bucket);
-  const health = computeHealth(
-    holdings,
-    totalValue,
-    target?.mix ?? null,
-    target?.ter ?? null,
-    null,
-  );
+  const health = healthAgainst(target, holdings, totalValue);
   const a =
     holdings.length > 0
       ? await computeTransactionAnalytics(txns, { method: "average", asOf, reservedAccounts })
@@ -518,6 +577,11 @@ async function buildBucketSummary(
     totalValue: round(totalValue),
     pctOfTotal: grandTotal > 0 ? round((totalValue / grandTotal) * 100, 1) : 0,
     targetModel: target?.name ?? null,
+    ...(health.rules
+      ? { targetKind: "rules" as const, rules: rulesHeadline(health.rules) }
+      : health.unreadableTarget
+        ? { targetKind: "unreadable" as const }
+        : {}),
     topClass: health.byClass[0]
       ? { label: health.byClass[0].label, pct: round(health.byClass[0].pct, 1) }
       : null,

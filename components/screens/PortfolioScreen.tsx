@@ -68,7 +68,7 @@ import {
   presentFeeChecks,
 } from "@/lib/portfolio/fee-creep-presentation";
 import { holdingReviewNote } from "@/lib/portfolio/fund-closure";
-import { computeHealth, driftTone, rebalanceHint, summarizeHealth } from "@/lib/portfolio/health";
+import { driftTone, healthAgainst, rebalanceHint, summarizeHealth } from "@/lib/portfolio/health";
 import {
   holdingCategoryLabel,
   holdingGeography,
@@ -1112,11 +1112,10 @@ function PortfolioScreenInner({
   const health = useMemo(
     () =>
       view
-        ? computeHealth(
+        ? healthAgainst(
+            targetModel,
             view.holdings,
             view.totalValue,
-            targetModel?.mix ?? null,
-            targetModel?.ter ?? null,
             lookThroughData?.lookThrough ?? null,
           )
         : null,

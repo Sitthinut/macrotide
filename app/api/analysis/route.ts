@@ -15,7 +15,7 @@ import { getPlan } from "@/lib/db/queries/plan";
 import { listFundQuotes } from "@/lib/db/queries/quotes";
 import { fxRatesForHoldings } from "@/lib/market/fx";
 import { adaptAggregate, adaptModelPortfolios, adaptPortfolios } from "@/lib/portfolio/adapter";
-import { computeHealth, oncePerFund } from "@/lib/portfolio/health";
+import { healthAgainst, oncePerFund } from "@/lib/portfolio/health";
 import { computeLookThrough } from "@/lib/portfolio/look-through";
 import { scorePortfolio } from "@/lib/portfolio/score";
 
@@ -45,11 +45,10 @@ export async function GET() {
 
     // ── 4. Compute health signals (with underlying-exposure look-through) ──
     const lookThrough = computeLookThrough(aggregate.holdings);
-    const health = computeHealth(
+    const health = healthAgainst(
+      targetModel,
       aggregate.holdings,
       aggregate.totalValue,
-      targetModel?.mix ?? null,
-      targetModel?.ter ?? null,
       lookThrough,
     );
 

@@ -152,6 +152,9 @@ function holdingFromDb(
     fundClosure: h.fundClosure ?? null,
     priceEstimate,
     ...(valueMissing ? { valueMissing } : {}),
+    ...(valueMissing && h.reservedUnits && h.units > 0
+      ? { reservedShare: Math.min(1, h.reservedUnits / h.units) }
+      : {}),
     ...(h.indexFacts ? { indexFacts: h.indexFacts } : {}),
   };
 }
@@ -444,6 +447,8 @@ export function adaptModelPortfolio(m: DbModelPortfolio): ModelPortfolio {
     cons: m.cons ?? [],
     isCustom: !m.builtIn,
     ...(m.estimate ? { estimate: m.estimate } : {}),
+    ...(m.kind === "rules" && m.rules ? { rules: m.rules } : {}),
+    ...(m.kind === "unreadable" ? { unreadable: true as const } : {}),
   };
 }
 

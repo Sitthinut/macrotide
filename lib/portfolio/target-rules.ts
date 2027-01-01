@@ -226,6 +226,9 @@ function firstIssue(e: z.ZodError): string {
     : `${i.path.join(".")}: ${i.message}`;
 }
 
+export const UNREADABLE_TARGET =
+  "This target was made by a newer version of Macrotide, which this one can't read.";
+
 /** What a stored target is: rules, rules this version can't read, or an older list of funds. */
 export type StoredRules =
   { kind: "rules"; rules: TargetRules } | { kind: "unreadable" } | { kind: "allocation" };

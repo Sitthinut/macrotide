@@ -9,6 +9,8 @@
 // pill matches the look-through story exactly.
 
 import { assessConcentration, driftTone, type HealthSignals, type HealthTone } from "./health";
+import { rulesDetail, rulesHeadline } from "./rules-text";
+import { UNREADABLE_TARGET } from "./target-rules";
 
 /** "none" = not applicable yet (e.g. drift with no target) → rendered as a CTA. */
 export type CheckStatus = HealthTone | "none";
@@ -24,8 +26,29 @@ export interface NamedCheck {
   unrated?: true;
 }
 
-function driftCheck(health: HealthSignals, targetName: string | null): NamedCheck {
+function driftCheck(
+  health: HealthSignals,
+  targetName: string | null,
+  label?: (ticker: string) => string,
+): NamedCheck {
   const gap = health.trackingGapPp;
+  const { rules } = health;
+  if (targetName && (rules || health.unreadableTarget)) {
+    const state = rules?.state ?? "unknown";
+    return {
+      key: "drift",
+      label: "Target",
+      value: rules ? rulesHeadline(rules) : "Can't be checked",
+      status: state === "inside" ? "good" : state === "outside" ? "watch" : "none",
+      reason: rules
+        ? state === "inside"
+          ? `Every rule in your ${targetName} target is inside its limits.`
+          : rulesDetail(rules, label)
+        : UNREADABLE_TARGET,
+      // Nothing to grade, but a target is set, so the "set one" prompt doesn't apply.
+      ...(state === "unknown" ? { unrated: true as const } : {}),
+    };
+  }
   if (gap == null) {
     return {
       key: "drift",
@@ -144,7 +167,7 @@ export function buildNamedChecks(
   label?: (ticker: string) => string,
 ): NamedCheck[] {
   return [
-    driftCheck(health, targetName),
+    driftCheck(health, targetName, label),
     feesCheck(health),
     diversificationCheck(health, label),
     cashCheck(health),

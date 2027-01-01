@@ -24,6 +24,7 @@ import {
   type TargetRulesInput,
   targetRules,
   targetRulesInput,
+  UNREADABLE_TARGET,
 } from "@/lib/portfolio/target-rules";
 import { getDb, getMarketDb } from "../context";
 import { buckets, fundShareClasses, type ModelMixSlice, modelPortfolios } from "../schema";
@@ -467,9 +468,6 @@ export function currentTarget(target: TargetScope): string | null | undefined {
 /** Thrown when a target can't be saved or set; the message is safe to show. */
 export class TargetError extends Error {}
 
-export const UNREADABLE_TARGET =
-  "This target was made by a newer version of Macrotide, which this one can't read.";
-
 /**
  * Point a target at a template the caller can see (a built-in or their own), or
  * clear it with null. Returns the template it pointed at before.
@@ -478,9 +476,9 @@ export function assignTarget(
   target: TargetScope,
   modelId: string | null,
 ): { before: string | null } {
-  if (modelId !== null && !getModelPortfolio(modelId)) {
-    throw new TargetError(`No template with id "${modelId}".`);
-  }
+  const model = modelId === null ? null : getModelPortfolio(modelId);
+  if (model === undefined) throw new TargetError(`No template with id "${modelId}".`);
+  if (model?.kind === "unreadable") throw new TargetError(UNREADABLE_TARGET);
   const before = currentTarget(target);
   if (before === undefined) throw new TargetError("That portfolio isn't one of yours.");
   if (target.scope === "plan") {

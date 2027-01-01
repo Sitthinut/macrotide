@@ -300,11 +300,30 @@ describe("what isn't known", () => {
 
   it("can't tell a reserve is short while an account has no exchange rate", () => {
     const reserve = rules({ reserve: { min: 100 } });
-    const missing = cash("USD", 0, { valueMissing: "fx" });
+    const missing = cash("USD", 0, { valueMissing: "fx", reservedShare: 0.5 });
     expect(evaluateRules(reserve, [missing]).state).toBe("unknown");
     expect(evaluateRules(reserve, [missing, cash("THB", 100, { reservedValue: 100 })]).state).toBe(
       "inside",
     );
+  });
+});
+
+describe("an account with no exchange rate", () => {
+  const usd = (reservedShare?: number) => cash("USD", 0, { valueMissing: "fx", reservedShare });
+  const of = (target: TargetRulesInput, ...holdings: RuleHolding[]) =>
+    evaluateRules(rules(target), holdings).state;
+
+  it("is out of the mix when all of it is reserved", () => {
+    const mix = { mix: { stocks: 95, min: 90 } };
+    expect(of(mix, held("STOCKS", 100), usd(1))).toBe("inside");
+    expect(of(mix, held("STOCKS", 100), usd())).toBe("unknown");
+  });
+
+  it("can't make up a reserve when none of it is reserved", () => {
+    const reserve = { reserve: { min: 100 } };
+    const some = cash("THB", 20, { reservedValue: 20 });
+    expect(of(reserve, some, usd())).toBe("outside");
+    expect(of(reserve, some, usd(0.5))).toBe("unknown");
   });
 });
 
@@ -335,6 +354,39 @@ describe("limits", () => {
     expect(shareText(4.000001, [4])).toBe("just over 4%");
     expect(shareText(4, [4])).toBe("4%");
     expect(shareText(72.04, [75])).toBe("72%");
+  });
+
+  it("gives a limit as many decimals as the share past it", () => {
+    const r = evaluateRules(
+      rules({
+        parts: [{ name: "Bets", max: 4.048, groups: [{ name: "B", funds: [{ code: "B" }] }] }],
+      }),
+      [held("B", 4_049), held("BOND", 95_951, { class: "bond" })],
+    );
+    expect(breachText(r.rules[0])).toBe("Bets is 4.049%, over the 4.048% limit.");
+  });
+
+  it("says what a holding is at the least when nothing has a price", () => {
+    const r = evaluateRules(
+      rules({
+        parts: [{ name: "Bets", maxHolding: 40, groups: [{ name: "B", funds: [{ code: "B" }] }] }],
+      }),
+      [held("B", 0, { valueMissing: "price" })],
+    );
+    expect(breachText(r.rules[0])).toBe("Over the 40% limit for one holding in Bets: B (100%).");
+  });
+
+  it("never prints a reserve as reaching what it is short of", () => {
+    const text = (value: number, min = 100) => {
+      const r = evaluateRules(rules({ reserve: { min } }), [
+        cash("THB", value, { reservedValue: value }),
+      ]).rules[0];
+      return breachText(r) ?? nowText(r);
+    };
+    expect(text(99.8)).toBe("Reserved cash is ฿99.80, ฿0.20 short of ฿100.");
+    expect(text(99.996)).toBe("Reserved cash is ฿99.99, ฿0.01 short of ฿100.");
+    expect(text(60_000, 100_000)).toBe("Reserved cash is ฿60,000, ฿40,000 short of ฿100,000.");
+    expect(text(100)).toBe("฿100");
   });
 
   it("counts both sides of one imbalance as one rule", () => {

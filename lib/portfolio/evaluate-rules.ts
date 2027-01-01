@@ -4,7 +4,8 @@
 // What is not known is never filled in. A holding with no price could be worth anything, and
 // one that isn't sorted could belong to any part, so each share is worked out as the span it
 // could be in. A rule is inside or outside only when the whole span is; otherwise it is
-// unknown. That makes "unknown" mean exactly "this could change the answer".
+// unknown. Each share is worked out on its own, so a rule can read as unknown where every
+// possible outcome happens to break it; it never reads as inside or outside wrongly.
 
 import { classifyBenchmarkString } from "@/lib/market/fund-facets";
 import { positionRef, tickerKey } from "@/lib/market/sources";
@@ -31,6 +32,7 @@ export type RuleHolding = Pick<Holding, "ticker" | "name" | "class" | "value"> &
       | "catalogProjId"
       | "noTargetBy"
       | "reservedValue"
+      | "reservedShare"
       | "valueMissing"
       | "indexFacts"
     >
@@ -222,7 +224,7 @@ export function evaluateRules(target: TargetRules, holdings: readonly RuleHoldin
     const { reserved } = holdingParts({ ...h, noTargetBy: null });
     const rest = h.value - reserved;
     // All of it reserved, or worth nothing: there is no share of it to count.
-    if (Math.abs(rest) < DUST && (reserved > 0 || !h.valueMissing)) continue;
+    if (h.valueMissing ? (h.reservedShare ?? 0) >= 1 : Math.abs(rest) < DUST) continue;
     const value = h.valueMissing ? null : rest;
     const base = { h, value, groups: [], by: null, needsGroup: false, candidates: null };
     if (h.noTargetBy) {
@@ -417,7 +419,8 @@ export function evaluateRules(target: TargetRules, holdings: readonly RuleHoldin
             code: largest.h.ticker,
             name: largest.h.name || largest.h.ticker,
             value: total,
-            pct: base > 0 ? (total / base) * 100 : 0,
+            // What it is at the least: with a price missing somewhere, that is all there is to say.
+            pct: span?.low ?? 0,
           },
         };
       });
@@ -450,14 +453,12 @@ export function evaluateRules(target: TargetRules, holdings: readonly RuleHoldin
     let value = 0;
     let missing = false;
     for (const h of holdings) {
-      if (h.quoteSource !== "cash" && !h.reservedValue) continue;
-      if (h.valueMissing) missing = true;
+      if (h.valueMissing) missing ||= (h.reservedShare ?? 0) > 0;
       // Cash marked reserved is reserved wherever it sits, a no-target portfolio included.
       else value += holdingParts({ ...h, noTargetBy: null }).reserved;
     }
     const { min } = target.reserve;
-    // Under half a satang short is float noise, not a shortfall.
-    const met = value >= min - 0.005;
+    const met = value >= min - min * EPS;
     const state = met ? "inside" : missing ? "unknown" : "outside";
     rules.push({
       id: "reserve",
