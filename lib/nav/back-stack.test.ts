@@ -17,6 +17,9 @@ class FakeHistory {
   get state() {
     return this.entries[this.index];
   }
+  get busy() {
+    return this.pending !== null;
+  }
   pushState(state: unknown) {
     this.entries = this.entries.slice(0, this.index + 1);
     this.entries.push(state);
@@ -53,7 +56,12 @@ type BackStack = typeof import("./back-stack");
 
 let history: FakeHistory;
 let nav: BackStack;
-const settle = () => new Promise((r) => setTimeout(r, 5));
+/** Wait until no traversal is pending: one that lands can start another (the app reclaiming
+ * a released entry), which a fixed wait would cut short on a busy machine. */
+const settle = async () => {
+  do await new Promise((r) => setTimeout(r, 5));
+  while (history.busy);
+};
 
 let listeners: ((e: { state: unknown }) => void)[] = [];
 
