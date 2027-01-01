@@ -507,14 +507,64 @@ export function applyGicsSectors(
   return n;
 }
 
-/** Set an ETF's expense ratio (decimal fraction). No `last_enriched_at` stamp —
- *  TER comes from the ETF-data refresh, not the profile/fundamentals pass. */
-export function setUsSecurityTer(symbol: string, ter: number): number {
+export interface EtfFeeRead {
+  /**
+   * Decimal fraction; null when SEC's filings give no fee. That clears a stored fee only
+   * if no filing is on record for it: one from a dated prospectus keeps its value and date.
+   */
+  ter: number | null;
+  /** The filing date of the prospectus it comes from. */
+  filedOn: string | null;
+  checkedAt: string;
+}
+
+/** Store what SEC's filings say an ETF charges. No `last_enriched_at` stamp: that one
+ *  belongs to the profile/fundamentals pass. */
+export function setUsSecurityTer(symbol: string, fee: EtfFeeRead): number {
   return getMarketDb()
     .update(usSecurities)
-    .set({ ter })
+    .set(
+      fee.ter == null
+        ? {
+            ter: sql`CASE WHEN ${usSecurities.terFiledOn} IS NULL THEN NULL ELSE ${usSecurities.ter} END`,
+            terCheckedAt: fee.checkedAt,
+          }
+        : { ter: fee.ter, terFiledOn: fee.filedOn, terCheckedAt: fee.checkedAt },
+    )
     .where(sql`UPPER(${usSecurities.symbol}) = ${tickerKey(symbol)}`)
     .run().changes;
+}
+
+/**
+ * Active ETFs whose fee to read next: those in `first`, then the popular and viewed, and
+ * within each the never read, then the longest unread. Only ones not read since
+ * `staleBefore`, so every ETF gets its turn.
+ */
+export function listEtfsToRefreshFees(
+  limit: number,
+  opts: { staleBefore: string; first: readonly string[] },
+): string[] {
+  const inFirst = sql`${usSecurities.symbol} IN (SELECT value FROM json_each(${JSON.stringify(opts.first)}))`;
+  return getMarketDb()
+    .select({ symbol: usSecurities.symbol })
+    .from(usSecurities)
+    .where(
+      and(
+        eq(usSecurities.status, "active"),
+        eq(usSecurities.securityType, "etf"),
+        sql`(${usSecurities.terCheckedAt} IS NULL OR ${usSecurities.terCheckedAt} < ${opts.staleBefore})`,
+      ),
+    )
+    .orderBy(
+      sql`${inFirst} DESC`,
+      sql`${usSecurities.popularityScore} DESC`,
+      sql`${usSecurities.viewCount} DESC`,
+      // NULL sorts first.
+      asc(usSecurities.terCheckedAt),
+    )
+    .limit(limit)
+    .all()
+    .map((r) => r.symbol);
 }
 
 /**

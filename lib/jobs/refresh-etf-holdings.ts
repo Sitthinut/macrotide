@@ -13,17 +13,14 @@ import {
   listEtfsToRefreshHoldings,
   setEtfHoldings,
 } from "../db/queries/us-etf-holdings";
-import { setUsEtfDerived, setUsSecurityTer } from "../db/queries/us-securities";
+import { setUsEtfDerived } from "../db/queries/us-securities";
 import { classifyEtf } from "../market/etf-classify";
-import { fetchEtfExpenseRatio } from "../market/etf-expense";
 import { type EtfHoldingsResult, fetchEtfHoldings } from "../market/providers/edgar-nport";
 import { mapPool } from "./map-pool";
 
 export interface RefreshEtfHoldingsResult {
   selected: number;
   withHoldings: number;
-  /** ETFs given an expense ratio (TER) this run. */
-  withTer: number;
   /** Resolved ETFs whose holdings fetch failed transiently — left stale to retry. */
   errored: number;
   /** ETFs that resolved to a tracked index after this run's derivation pass. */
@@ -47,8 +44,6 @@ export interface RefreshEtfHoldingsOptions {
   fetchedAt?: string;
   /** Test seam; defaults to the live N-PORT fetch. */
   getHoldings?: (symbol: string, opts: { topN?: number }) => Promise<EtfHoldingsResult>;
-  /** Test seam for the expense ratio; defaults to the live 485BPOS parse. */
-  getTer?: (symbol: string) => Promise<number | null>;
 }
 
 export async function refreshEtfHoldings(
@@ -60,12 +55,10 @@ export async function refreshEtfHoldings(
   const symbols =
     opts.symbols ?? listEtfsToRefreshHoldings(limit, { staleBefore: opts.staleBefore });
   if (symbols.length === 0)
-    return { selected: 0, withHoldings: 0, withTer: 0, errored: 0, tracked: 0, classified: 0 };
+    return { selected: 0, withHoldings: 0, errored: 0, tracked: 0, classified: 0 };
 
   const getHoldings = opts.getHoldings ?? fetchEtfHoldings;
-  const getTer = opts.getTer ?? ((s: string) => fetchEtfExpenseRatio(s));
   let withHoldings = 0;
-  let withTer = 0;
   let errored = 0;
   let classified = 0;
   await mapPool(symbols, opts.concurrency ?? 3, async (symbol) => {
@@ -92,14 +85,6 @@ export async function refreshEtfHoldings(
       );
       if (setUsEtfDerived(symbol, derived) > 0) classified++;
     }
-
-    // TER is independent + best-effort (485BPOS parse is fragile): only write a
-    // value when found, never overwrite a good TER with null, never block holdings.
-    const ter = await getTer(symbol);
-    if (ter != null) {
-      setUsSecurityTer(symbol, ter);
-      withTer++;
-    }
   });
   // Replacing an ETF's rows wiped their resolved_symbol; re-stamp from the crosswalk
   // cache (cheap, no network). New constituents are resolved by resolveEtfTickers.
@@ -108,7 +93,7 @@ export async function refreshEtfHoldings(
   // (whole hot set — pure set math, no network). Keeps the "own the index"
   // cross-link comprehensive as holdings and membership shift.
   const { tracked } = deriveEtfTracking();
-  return { selected: symbols.length, withHoldings, withTer, errored, tracked, classified };
+  return { selected: symbols.length, withHoldings, errored, tracked, classified };
 }
 
 /**
@@ -122,7 +107,6 @@ export async function ensureEtfHoldings(
     maxAgeDays?: number;
     fetchedAt?: string;
     getHoldings?: RefreshEtfHoldingsOptions["getHoldings"];
-    getTer?: RefreshEtfHoldingsOptions["getTer"];
   } = {},
 ): Promise<void> {
   const cur = getEtfHoldings(symbol);
@@ -134,6 +118,5 @@ export async function ensureEtfHoldings(
     symbols: [symbol],
     fetchedAt: opts.fetchedAt,
     getHoldings: opts.getHoldings,
-    getTer: opts.getTer,
   });
 }

@@ -8,6 +8,7 @@ import { setFactsByTicker } from "../db/queries/set-securities";
 import { getUsSecurity } from "../db/queries/us-securities";
 import { enrichUsSecurities } from "./enrich-us-securities";
 import { ensureDividends } from "./refresh-dividends";
+import { ensureEtfFee } from "./refresh-etf-fees";
 import { ensureEtfHoldings } from "./refresh-etf-holdings";
 
 const ENRICH_STALE_DAYS = 7;
@@ -15,11 +16,12 @@ const ENRICH_STALE_DAYS = 7;
 export interface WarmUsDeps {
   enrich: typeof enrichUsSecurities;
   ensureHoldings: typeof ensureEtfHoldings;
+  ensureFee: (symbol: string) => Promise<void>;
   ensureDivs: typeof ensureDividends;
 }
 
 /**
- * Warm profile/fundamentals (enrich), dividends, and — for ETFs — holdings + TER.
+ * Warm profile/fundamentals (enrich), dividends, and — for ETFs — holdings + fee.
  * Each piece is independently stale-gated; runs them concurrently and never throws
  * (failures are swallowed by the underlying fetchers + allSettled).
  */
@@ -36,6 +38,7 @@ export async function warmUsSecurity(
   if (!security) return;
   const enrich = deps.enrich ?? enrichUsSecurities;
   const ensureHoldings = deps.ensureHoldings ?? ensureEtfHoldings;
+  const ensureFee = deps.ensureFee ?? ensureEtfFee;
   const ensureDivs = deps.ensureDivs ?? ensureDividends;
 
   const staleBefore = new Date(Date.now() - ENRICH_STALE_DAYS * 86_400_000).toISOString();
@@ -47,8 +50,8 @@ export async function warmUsSecurity(
   }
   // Dividends apply to stocks + ETFs; ensure* self-gates on its own freshness.
   tasks.push(ensureDivs(symbol));
-  // Holdings + TER only for ETFs.
-  if (security.securityType === "etf") tasks.push(ensureHoldings(symbol));
+  // Holdings and the fee only for ETFs.
+  if (security.securityType === "etf") tasks.push(ensureHoldings(symbol), ensureFee(symbol));
 
   await Promise.allSettled(tasks);
 }

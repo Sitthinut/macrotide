@@ -52,12 +52,10 @@ describe("refreshEtfHoldings", () => {
         symbols: ["VOO"],
         fetchedAt: "2026-06-26T01:00:00Z",
         getHoldings: async () => result("Apple Inc.", "Microsoft"),
-        getTer: async () => null,
       });
       expect(res).toEqual({
         selected: 1,
         withHoldings: 1,
-        withTer: 0,
         errored: 0,
         tracked: 0,
         classified: 1,
@@ -69,20 +67,6 @@ describe("refreshEtfHoldings", () => {
       // Derived from the all-equity, all-US look-through (#268).
       expect(getUsSecurity("VOO")?.assetClass).toBe("equity");
       expect(getUsSecurity("VOO")?.exposureRegion).toBe("US");
-    });
-  });
-
-  it("writes the expense ratio (TER) when the 485BPOS parse returns one", async () => {
-    await run(async () => {
-      await seedEtf("VOO");
-      const res = await refreshEtfHoldings({
-        symbols: ["VOO"],
-        fetchedAt: "2026-06-26T01:00:00Z",
-        getHoldings: async () => result("Apple Inc."),
-        getTer: async () => 0.0003,
-      });
-      expect(res.withTer).toBe(1);
-      expect(getUsSecurity("VOO")?.ter).toBe(0.0003);
     });
   });
 
@@ -98,12 +82,10 @@ describe("refreshEtfHoldings", () => {
           totalCount: 0,
           status: "unresolved",
         }),
-        getTer: async () => null,
       });
       expect(res).toEqual({
         selected: 1,
         withHoldings: 0,
-        withTer: 0,
         errored: 0,
         tracked: 0,
         classified: 0,
@@ -119,12 +101,10 @@ describe("refreshEtfHoldings", () => {
         symbols: ["VOO"],
         fetchedAt: "2026-06-26T01:00:00Z",
         getHoldings: async () => ({ asOfDate: null, holdings: [], totalCount: 0, status: "error" }),
-        getTer: async () => null,
       });
       expect(res).toEqual({
         selected: 1,
         withHoldings: 0,
-        withTer: 0,
         errored: 1,
         tracked: 0,
         classified: 0,
@@ -145,12 +125,12 @@ describe("ensureEtfHoldings (JIT warm-on-open)", () => {
         return result("Apple Inc.");
       };
 
-      await ensureEtfHoldings("VOO", { getHoldings, getTer: async () => null });
+      await ensureEtfHoldings("VOO", { getHoldings });
       expect(calls).toBe(1);
       expect(getEtfHoldings("VOO").holdings).toHaveLength(1);
 
       // Fresh now → second call is a no-op.
-      await ensureEtfHoldings("VOO", { getHoldings, getTer: async () => null });
+      await ensureEtfHoldings("VOO", { getHoldings });
       expect(calls).toBe(1);
     });
   });
@@ -166,11 +146,10 @@ describe("ensureEtfHoldings (JIT warm-on-open)", () => {
       // Seed a stale fetched_at far in the past.
       await ensureEtfHoldings("VOO", {
         getHoldings,
-        getTer: async () => null,
         fetchedAt: "2000-01-01T00:00:00Z",
       });
       expect(calls).toBe(1);
-      await ensureEtfHoldings("VOO", { getHoldings, getTer: async () => null, maxAgeDays: 30 });
+      await ensureEtfHoldings("VOO", { getHoldings, maxAgeDays: 30 });
       expect(calls).toBe(2); // stale → refetched
     });
   });

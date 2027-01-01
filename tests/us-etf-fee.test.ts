@@ -51,8 +51,9 @@ describe("US ETF fee on a holding", () => {
         mapFigis: async () => new Map(),
         seenAt: "2026-12-17T00:00:00Z",
       });
-      expect(setUsSecurityTer("EXAMPLE-ETF", 0.0003)).toBe(1);
-      expect(setUsSecurityTer("EXAMPLE-ETF2", 0.0003)).toBe(1);
+      const fee = { ter: 0.0003, filedOn: "2026-04-28", checkedAt: "2026-12-17T01:00:00Z" };
+      expect(setUsSecurityTer("EXAMPLE-ETF", fee)).toBe(1);
+      expect(setUsSecurityTer("EXAMPLE-ETF2", fee)).toBe(1);
 
       createHoldingViaLedger({
         bucketId: "b1",

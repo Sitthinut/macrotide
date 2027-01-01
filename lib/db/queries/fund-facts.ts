@@ -21,7 +21,7 @@ import {
   transactionFee,
   yearsBetween,
 } from "../../market/fund-figures";
-import { fundNameKey, isUsCountry } from "../../market/fund-names";
+import { ETF_BY_OTHER_NAME, fundNameKey, isUsCountry } from "../../market/fund-names";
 import { quoteCacheKey } from "../../market/sources";
 import { sameIndex, type TrackedIndex, trackedIndexOf } from "../../market/tracked-index";
 import { getMarketDb } from "../context";
@@ -107,37 +107,52 @@ export interface MasterFee {
   symbol: string;
   /** Expense ratio, % a year. */
   feePct: number;
-  /** When Macrotide last read this ETF's filings; the prospectus date isn't stored. */
+  /** The filing date of the prospectus the fee comes from. */
+  filedOn: string | null;
+  /** When Macrotide last read this ETF's prospectus filings. */
   checkedOn: string | null;
 }
 
+type MasterEtf = Omit<MasterFee, "feePct"> & { feePct: number | null };
+
 /**
- * The master fund's fee for each active feeder it is known for, by proj_id. Known means
- * the master is registered in the United States and its name is that of exactly one listed
- * US ETF whose expense ratio is on file. A fund of the same name registered elsewhere is
- * another fund with another fee.
+ * The US ETF each active feeder invests in, by proj_id, where it is certain: the master is
+ * registered in the United States and its name is that of exactly one listed US ETF, or one
+ * SEC's filings gave that ETF. A fund of the same name registered elsewhere is another fund
+ * with another fee.
  */
-export function masterFees(): Readonly<Record<string, MasterFee>> {
-  return marketMemo("master fees", () => {
+function masterEtfs(): Readonly<Record<string, MasterEtf>> {
+  return marketMemo("master ETFs", () => {
     const db = getMarketDb();
-    const etfs = new Map<string, MasterFee | null>();
+    const byName = new Map<string, MasterEtf | null>();
+    const bySymbol = new Map<string, MasterEtf>();
     for (const e of db
       .select({
         symbol: usSecurities.symbol,
         name: usSecurities.name,
         ter: usSecurities.ter,
-        checked: usSecurities.holdingsFetchedAt,
+        filed: usSecurities.terFiledOn,
+        checked: usSecurities.terCheckedAt,
       })
       .from(usSecurities)
       .where(and(eq(usSecurities.securityType, "etf"), eq(usSecurities.status, "active")))
       .all()) {
+      const etf = {
+        symbol: e.symbol,
+        feePct: etfFeePct(e.ter),
+        filedOn: dateOnly(e.filed),
+        checkedOn: dateOnly(e.checked),
+      };
       const key = fundNameKey(e.name);
-      const feePct = etfFeePct(e.ter);
       // Two securities under one name: neither can be told from the other.
-      const known = feePct != null && !etfs.has(key);
-      etfs.set(key, known ? { symbol: e.symbol, feePct, checkedOn: dateOnly(e.checked) } : null);
+      byName.set(key, byName.has(key) ? null : etf);
+      bySymbol.set(e.symbol, etf);
     }
-    const out: Record<string, MasterFee> = {};
+    const named = (name: string | null) => {
+      const key = fundNameKey(name);
+      return byName.has(key) ? byName.get(key) : bySymbol.get(ETF_BY_OTHER_NAME[key]);
+    };
+    const out: Record<string, MasterEtf> = {};
     for (const f of db
       .select({
         projId: fundCatalog.projId,
@@ -150,9 +165,24 @@ export function masterFees(): Readonly<Record<string, MasterFee>> {
       .where(and(eq(fundCatalog.status, "active"), eq(fundCatalog.isFeederFund, true)))
       .all()) {
       if (!isUsCountry(f.country)) continue;
-      const fee = etfs.get(fundNameKey(f.master)) ?? etfs.get(fundNameKey(f.mapped));
-      if (fee) out[f.projId] = fee;
+      const etf = named(f.master) ?? named(f.mapped);
+      if (etf) out[f.projId] = etf;
     }
+    return out;
+  });
+}
+
+/** The US ETFs active feeder funds invest in, whether or not their fee is on file. */
+export const feederMasterSymbols = (): string[] => [
+  ...new Set(Object.values(masterEtfs()).map((e) => e.symbol)),
+];
+
+/** The master fund's fee for each active feeder it is known for, by proj_id. */
+export function masterFees(): Readonly<Record<string, MasterFee>> {
+  return marketMemo("master fees", () => {
+    const out: Record<string, MasterFee> = {};
+    for (const [projId, etf] of Object.entries(masterEtfs()))
+      if (etf.feePct != null) out[projId] = { ...etf, feePct: etf.feePct };
     return out;
   });
 }

@@ -172,6 +172,8 @@ function setListing(symbol: string): UsSecurity | undefined {
     pbRatio: null,
     netMargin: null,
     ter: null,
+    terFiledOn: null,
+    terCheckedAt: null,
     fundamentalsAsOf: null,
     lastEnrichedAt: null,
     holdingsAsOf: null,

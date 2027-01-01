@@ -164,7 +164,14 @@ const direct = (
 function etf(symbol: string, name: string, ter: number | null) {
   getMarketDb()
     .insert(schema.usSecurities)
-    .values({ symbol, name, securityType: "etf", ter, holdingsFetchedAt: `${RECENT}T05:00:00Z` })
+    .values({
+      symbol,
+      name,
+      securityType: "etf",
+      ter,
+      terFiledOn: OLD,
+      terCheckedAt: `${RECENT}T05:00:00Z`,
+    })
     .run();
 }
 
@@ -252,7 +259,7 @@ describe("all-in cost", () => {
         status: "complete",
         ownFeePct: 0.6,
         ownFeeAsOf: RECENT,
-        masterFee: { symbol: "XMPL", feePct: 0.03, checkedOn: RECENT },
+        masterFee: { symbol: "XMPL", feePct: 0.03, filedOn: OLD, checkedOn: RECENT },
         stale: false,
       });
       // Each class adds the one master fee to its own.
@@ -275,6 +282,16 @@ describe("all-in cost", () => {
           status: "master-fee-unknown",
           masterFee: null,
         });
+    }));
+
+  it("finds a renamed master by the name SEC's filings gave it, in the United States only", () =>
+    inDb(() => {
+      etf("PEJ", "Invesco Leisure and Entertainment ETF", 0.0057);
+      const former = "Invesco Dynamic Leisure and Entertainment ETF";
+      feeder("F", { F: { ter: 0.5 } }, former);
+      feeder("G", { G: { ter: 0.5 } }, former, { feederFundCountry: "ไอร์แลนด์" });
+      expect(costOf("F")).toMatchObject({ totalPct: 1.07, masterFee: { symbol: "PEJ" } });
+      expect(costOf("G").status).toBe("master-fee-unknown");
     }));
 
   it("takes no fee from a name two ETFs share", () =>

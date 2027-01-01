@@ -172,8 +172,10 @@ fund, its master fund's. `totalPct` is set only when every part is known; otherw
 | `own-fee-unknown` | The class's own fee isn't published |
 
 `ownFeeAsOf` is the factsheet date of the own fee, and `stale` marks one over half a year
-old. `masterFee` names the ETF, its fee and when Macrotide last read its filings
-(`checkedOn`). Sorted by all-in cost, funds with a known, current total come first; the
+old. `masterFee` names the ETF, its fee before any waiver, the filing date of the
+prospectus it comes from (`filedOn`) and when Macrotide last read that ETF's filings
+(`checkedOn`). Only US-registered ETFs have one: how it is found, and which are left out,
+is in [market-data-pipeline.md](../explanation/market-data-pipeline.md#coverage-limits--what-is-and-isnt-deep). Sorted by all-in cost, funds with a known, current total come first; the
 rest follow by own fee and `ordering` says how many of each there are. They are never
 ranked against each other, since a low own fee says nothing about the total.
 

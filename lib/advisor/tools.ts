@@ -1424,7 +1424,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         expenseRatioPct: s.securityType === "etf" ? etfFeePct(s.ter) : null,
         expenseRatioCheckedOn:
           s.securityType === "etf" && etfFeePct(s.ter) != null
-            ? (s.holdingsFetchedAt?.slice(0, 10) ?? null)
+            ? (s.terCheckedAt?.slice(0, 10) ?? null)
             : null,
       }));
       const etfCount = securities.filter((s) => s.type === "etf").length;

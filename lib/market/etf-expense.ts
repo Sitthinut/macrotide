@@ -1,111 +1,186 @@
-// US ETF expense ratio (TER) from the SEC 485BPOS prospectus inline-XBRL — the one
-// detail field with no clean free API, but public-domain in EDGAR. A fund files a
-// 485BPOS whose iXBRL carries `oef:ExpensesOverAssets` (the total annual operating
-// expense, a decimal like 0.0003 = 0.03%) per share class, keyed by a contextRef
-// that embeds the EDGAR seriesId + classId.
+// A US ETF's yearly fee (expense ratio) from the prospectus its company files with the SEC.
 //
-// Flow: resolve ticker → cik/seriesId/classId (company_tickers_mf.json) → newest
-// 485BPOS accession (submissions) → its extracted XBRL instance (the *_htm.xml in
-// the filing dir) → the ExpensesOverAssets whose context matches the class.
+// The filing tags the fee table in XBRL: `ExpensesOverAssets` is the total annual fund
+// operating expense BEFORE any fee waiver, as a fraction (0.0003 = 0.03%), one fact per
+// share class. `NetExpensesOverAssets`, the fee after a waiver, is left alone.
 //
-// Best-effort: returns null on any miss (filename varies, older filings predate
-// iXBRL). TER then stays null and the UI falls back to the broker-fee / manual
-// field — never blocks the page.
+// Flow: ticker → registrant CIK, series and class id (company_tickers_mf.json) → the
+// series' filings, newest first → the XBRL instance in the filing's folder (*_htm.xml) →
+// the fact whose context names the class.
+//
+// A fund whose filings carry no such fact has no fee here. Commodity pools, and trusts
+// that hold metal or coins, file no fund prospectus; unit trusts (SPY, DIA) file one
+// without tags.
 
-import { secEdgarUserAgent } from "./user-agent";
+import { loadMfTickerMap, resolveEtfClass } from "./providers/edgar-nport";
+import { secEdgarGet } from "./sec-fetch";
 
 const ARCHIVES = "https://www.sec.gov/Archives/edgar/data";
 const BROWSE_EDGAR = "https://www.sec.gov/cgi-bin/browse-edgar";
 
-const userAgent = secEdgarUserAgent;
+/** The yearly prospectus (485BPOS) and the supplements (497) that can change its fee. */
+const PROSPECTUS_FORMS = new Set(["485BPOS", "497"]);
+/** How many tagged prospectus filings back to look for the class. */
+const MAX_FILINGS = 4;
+
+const FACT =
+  /<(?:[\w-]+:)?(ExpensesOverAssets|NetExpensesOverAssets|ExpenseExampleYear01)\b([^>]*)>([^<]*)</g;
+const CONTEXT = /<(?:[\w-]+:)?context\b([^>]*)>([\s\S]*?)<\/(?:[\w-]+:)?context>/g;
+const MEMBER = /<[\w-]+:explicitMember\b[^>]*>([^<]*)</g;
+const SERIES_ID = /(?<![A-Za-z0-9])S\d{9}(?!\d)/g;
+const CLASS_ID = /(?<![A-Za-z0-9])C\d{9}(?!\d)/g;
+
+/** The one fund a context is about: its class id, or its series id where no class is named. */
+function fundOf(contextBody: string): string | null {
+  const members = [...contextBody.matchAll(MEMBER)].map((m) => m[1]).join(" ");
+  const ids = new Set(members.match(CLASS_ID) ?? members.match(SERIES_ID) ?? []);
+  return ids.size === 1 ? [...ids][0] : null;
+}
 
 /**
- * Parse a 485BPOS XBRL instance for a class's expense ratio. Pure. Picks the
- * `oef:ExpensesOverAssets` whose contextRef references BOTH the seriesId and
- * classId (the share class); falls back to a series-only match. Returns the
- * decimal fraction (0.0003 = 0.03%) or null. A value > 1 is treated as a percent.
+ * The gross expense ratio of every share class in a prospectus's XBRL instance, by class
+ * id, or by series id where the fee table names no class. The fund is read from the
+ * context a fact points at, since what the context is called is up to the filer ("c-3").
+ * Null where one fund has two different fees: neither can be told to be the current one.
  */
-export function parseExpenseRatio(xml: string, seriesId: string, classId: string): number | null {
-  const re = /<oef:ExpensesOverAssets\b([^>]*)>([^<]*)<\/oef:ExpensesOverAssets>/g;
-  let classMatch: number | null = null;
-  let seriesMatch: number | null = null;
-  for (const m of xml.matchAll(re)) {
-    const attrs = m[1];
-    const raw = m[2].trim();
-    if (!raw) continue;
-    const ctx = (attrs.match(/contextRef="([^"]*)"/) || [])[1] ?? "";
-    if (!ctx.includes(seriesId)) continue;
-    let val = Number.parseFloat(raw.replace(/[%,\s]/g, ""));
-    if (!Number.isFinite(val)) continue;
-    if (val > 1) val = val / 100; // a percent slipped through → normalise to a fraction
-    if (ctx.includes(classId)) {
-      classMatch ??= val;
-    } else {
-      seriesMatch ??= val;
+export function parseExpenseRatios(xml: string): Map<string, number | null> {
+  const facts: { tag: string; context: string; value: number }[] = [];
+  for (const [, tag, attrs, text] of xml.matchAll(FACT)) {
+    const context = attrs.match(/\bcontextRef="([^"]*)"/)?.[1];
+    const value = Number.parseFloat(text.replace(/,/g, ""));
+    if (context && Number.isFinite(value)) facts.push({ tag, context, value });
+  }
+  const wanted = new Set(facts.map((f) => f.context));
+  const funds = new Map<string, string | null>();
+  if (wanted.size > 0)
+    for (const [, attrs, body] of xml.matchAll(CONTEXT)) {
+      const id = attrs.match(/\bid="([^"]*)"/)?.[1];
+      if (id && wanted.has(id)) funds.set(id, fundOf(body));
     }
+  const valuesOf = (tag: string) => {
+    const out = new Map<string, Set<number>>();
+    for (const f of facts) {
+      const fund = f.tag === tag ? funds.get(f.context) : null;
+      if (fund) out.set(fund, (out.get(fund) ?? new Set()).add(f.value));
+    }
+    return out;
+  };
+  const waived = valuesOf("NetExpensesOverAssets");
+  const examples = valuesOf("ExpenseExampleYear01");
+  const out = new Map<string, number | null>();
+  for (const [fund, ratios] of valuesOf("ExpensesOverAssets")) {
+    const [ratio] = ratios;
+    out.set(
+      fund,
+      ratios.size > 1 ? null : asFraction(ratio, [...(examples.get(fund) ?? [])], waived.has(fund)),
+    );
   }
-  return classMatch ?? seriesMatch;
-}
-
-async function fetchText(url: string, accept: string): Promise<string | null> {
-  try {
-    const res = await fetch(url, {
-      headers: { "User-Agent": userAgent(), Accept: accept },
-      cache: "no-store",
-    });
-    return res.ok ? await res.text() : null;
-  } catch {
-    return null;
-  }
-}
-
-interface FetchEtfExpenseDeps {
-  resolve: (symbol: string) => Promise<{ cik: string; seriesId: string; classId: string } | null>;
+  return out;
 }
 
 /**
- * Fetch a US ETF's expense ratio (decimal fraction) or null. `deps.resolve` is
- * injectable for tests; defaults to the live company_tickers_mf resolution.
+ * Some filers tag 0.35% as 0.35, which reads as 35%. The same fee table says what $10,000
+ * costs in the first year ($35), so a fee a hundred times that, with no waiver to explain
+ * it, is a percent. Over 1 it can't be a fraction, and without that proof it isn't known.
  */
-export async function fetchEtfExpenseRatio(
-  symbol: string,
-  deps?: Partial<FetchEtfExpenseDeps>,
-): Promise<number | null> {
-  const resolve =
-    deps?.resolve ??
-    (async (s: string) => (await import("./providers/edgar-nport")).resolveEtfClass(s));
-  const ref = await resolve(symbol);
-  if (!ref) return null;
+function asFraction(ratio: number, firstYearCosts: number[], waived: boolean): number | null {
+  const times = firstYearCosts.length === 1 ? (ratio * 10_000) / firstYearCosts[0] : 0;
+  if (!waived && times > 90 && times < 110) return ratio / 100;
+  return ratio > 1 ? null : ratio;
+}
 
-  // The newest 485BPOS for THIS series. EFTS full-text search doesn't index
-  // 485BPOS seriesIds, but EDGAR's series-scoped browse feed (CIK={seriesId}) lists
-  // exactly the filings covering this fund — so we pick the right one even when a
-  // multi-fund registrant (Vanguard, iShares) bundles many funds per filing.
-  const browseUrl = `${BROWSE_EDGAR}?action=getcompany&CIK=${ref.seriesId}&type=485BPOS&dateb=&owner=include&count=5&output=atom`;
-  const atom = await fetchText(browseUrl, "application/atom+xml");
-  if (!atom) return null;
-  // The atom feed is newest-first; take the first accession.
-  const adsh = (atom.match(/<accession-number>([^<]+)<\/accession-number>/) || [])[1];
-  if (!adsh) return null;
-  const acc = adsh.replace(/-/g, "");
+export interface ProspectusFiling {
+  accession: string;
+  filedOn: string;
+}
 
-  // Find the extracted XBRL instance(s) in the filing dir (name varies → *_htm.xml).
-  const index = await fetchText(`${ARCHIVES}/${ref.cik}/${acc}/index.json`, "application/json");
-  if (!index) return null;
-  let names: string[];
-  try {
-    const items =
-      (JSON.parse(index) as { directory?: { item?: { name?: string }[] } }).directory?.item ?? [];
-    names = items.map((i) => i.name ?? "").filter((n) => /_htm\.xml$/i.test(n));
-  } catch {
-    return null;
+/** The tagged prospectus filings in EDGAR's filing feed, newest first, each once. */
+export function parseProspectusFeed(atom: string): ProspectusFiling[] {
+  const out = new Map<string, ProspectusFiling>();
+  for (const [, entry] of atom.matchAll(/<entry>([\s\S]*?)<\/entry>/g)) {
+    const tag = (name: string) => entry.match(new RegExp(`<${name}>([^<]+)</${name}>`))?.[1].trim();
+    const accession = tag("accession-number");
+    const filedOn = tag("filing-date");
+    if (!accession || !filedOn || !tag("xbrl_href")) continue;
+    if (!PROSPECTUS_FORMS.has(tag("filing-type") ?? "")) continue;
+    out.set(accession, { accession, filedOn });
   }
+  return [...out.values()].sort((a, b) => b.filedOn.localeCompare(a.filedOn));
+}
 
-  for (const name of names) {
-    const xml = await fetchText(`${ARCHIVES}/${ref.cik}/${acc}/${name}`, "*/*");
-    if (!xml) continue;
-    const ter = parseExpenseRatio(xml, ref.seriesId, ref.classId);
-    if (ter != null) return ter;
+export type EtfFeeResult =
+  /** `ter` is a fraction (0.0003 = 0.03%), before any waiver. */
+  | { status: "ok"; ter: number; filedOn: string }
+  /** SEC was read, and its filings give no fee for this ETF. */
+  | { status: "none" }
+  /** SEC couldn't be read, so nothing is known either way. */
+  | { status: "error" };
+
+class SecUnavailable extends Error {}
+
+async function getText(url: string, accept: string): Promise<string> {
+  const res = await secEdgarGet(url, accept);
+  if (!res) throw new SecUnavailable(url);
+  return res.text();
+}
+
+/** The fees in one filing, or null when SEC has no instance of it, as with the largest. */
+type FilingFees = Map<string, number | null> | null;
+
+async function readFiling(cik: string, accession: string): Promise<FilingFees> {
+  const dir = `${ARCHIVES}/${cik}/${accession.replace(/-/g, "")}`;
+  const index = JSON.parse(await getText(`${dir}/index.json`, "application/json")) as {
+    directory?: { item?: { name?: string }[] };
+  };
+  const names = (index.directory?.item ?? []).map((i) => i.name ?? "");
+  const instances = names.filter((name) => /_htm\.xml$/i.test(name));
+  if (instances.length === 0) return null;
+  const out = new Map<string, number | null>();
+  for (const name of instances) {
+    for (const [fund, ratio] of parseExpenseRatios(await getText(`${dir}/${name}`, "*/*")))
+      out.set(fund, out.has(fund) && out.get(fund) !== ratio ? null : ratio);
   }
-  return null;
+  return out;
+}
+
+/**
+ * A reader of ETF fees. One filing often covers a company's whole range and runs to
+ * several MB, so a reader keeps each filing's fees: use one for a batch, then drop it.
+ */
+export function etfFeeReader(): (symbol: string) => Promise<EtfFeeResult> {
+  const filings = new Map<string, Promise<FilingFees>>();
+  const read = (cik: string, accession: string) => {
+    let fees = filings.get(accession);
+    if (!fees) {
+      fees = readFiling(cik, accession);
+      filings.set(accession, fees);
+      fees.catch(() => filings.delete(accession));
+    }
+    return fees;
+  };
+  return async (symbol) => {
+    try {
+      if ((await loadMfTickerMap()).size === 0) return { status: "error" };
+      const ref = await resolveEtfClass(symbol);
+      if (!ref) return { status: "none" };
+      // `count` takes only the values EDGAR's own form offers; any other is refused.
+      const feed = await getText(
+        `${BROWSE_EDGAR}?action=getcompany&CIK=${ref.seriesId}&type=&dateb=&owner=include&count=100&output=atom`,
+        "application/atom+xml",
+      );
+      // A series always has filings, so an empty list is an answer SEC didn't mean.
+      if (!feed.includes("<entry>")) return { status: "error" };
+      for (const { accession, filedOn } of parseProspectusFeed(feed).slice(0, MAX_FILINGS)) {
+        const fees = await read(ref.cik, accession);
+        // It may have changed the fee, so an older filing's can't be given as current.
+        if (!fees) return { status: "none" };
+        const ter = fees.has(ref.classId) ? fees.get(ref.classId) : fees.get(ref.seriesId);
+        if (ter === null) return { status: "none" };
+        if (ter !== undefined) return { status: "ok", ter, filedOn };
+      }
+      return { status: "none" };
+    } catch {
+      return { status: "error" };
+    }
+  };
 }

@@ -871,7 +871,7 @@ export const usSecurities = sqliteTable(
     // (oldest last_enriched_at first). All PUBLIC-DOMAIN: profile + SIC industry
     // from SEC submissions, fundamentals from SEC XBRL companyfacts, ratios
     // computed against our own price; GICS sector from the public S&P 500 dataset;
-    // ETF expense ratio (ter) from the 485BPOS prospectus iXBRL. NULL until enriched.
+    // ETF expense ratio (ter) from the SEC prospectus's XBRL. NULL until enriched.
     cik: text("cik"),
     sic: text("sic"),
     // SIC description, the public industry label (e.g. "Electronic Computers").
@@ -894,8 +894,13 @@ export const usSecurities = sqliteTable(
     peRatio: real("pe_ratio"),
     pbRatio: real("pb_ratio"),
     netMargin: real("net_margin"),
-    // ETF expense ratio as a fraction (0.0003 = 0.03%); NULL for stocks.
+    // ETF expense ratio as a fraction (0.0003 = 0.03%), before any fee waiver; NULL for
+    // stocks, and for an ETF whose SEC filings give none.
     ter: real("ter"),
+    // The filing date of the prospectus `ter` comes from, and when SEC was last read for
+    // it, found or not (drives the bounded nightly fee pass). NULL = not read yet.
+    terFiledOn: text("ter_filed_on"),
+    terCheckedAt: text("ter_checked_at"),
     // End date of the most recent fundamentals fact used (data "as of").
     fundamentalsAsOf: text("fundamentals_as_of"),
     // Drives the bounded nightly enrichment selection (NULLs/oldest first).

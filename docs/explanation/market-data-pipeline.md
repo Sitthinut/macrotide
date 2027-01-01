@@ -114,9 +114,9 @@ months earlier.
 **A master fund's fee.** The Thai feed's total fee leaves out what a master fund charges.
 `masterFees` ([lib/db/queries/fund-facts.ts](../../lib/db/queries/fund-facts.ts)) takes it
 from `us_securities.ter` when the master is registered in the United States and its name is
-that of exactly one listed ETF. That covers about one feeder in ten: most masters are
-Luxembourg, Irish or Hong Kong funds, which file no US prospectus, and the prospectus parse
-finds no figure for some US issuers. The rest are "not known", never zero.
+that of exactly one listed ETF, or one SEC's filings gave it. That covers about one feeder in
+five: most masters are Luxembourg, Irish or Hong Kong funds, which file no US prospectus.
+The rest are "not known", never zero.
 
 ### What the SEC API doesn't have
 
@@ -300,6 +300,17 @@ touching the portfolio "All" chart:
   them — there's no per-stock on-demand fetch (the reverse index is a byproduct of
   ingesting ETFs forward, then resolving each constituent's CUSIP/ISIN→ticker via
   `resolve-etf-tickers`; see the data model).
+- **ETF fees → feeder funds' masters first, then the rest over weeks.** The same nightly
+  run has a second pass (`lib/jobs/refresh-etf-fees.ts`) that reads each US ETF's yearly fee
+  from its SEC prospectus: the total before any fee waiver, from the newest yearly filing
+  (485BPOS) or supplement (497) that tags the fund's own share class. It picks its own ETFs,
+  so one whose holdings can't be read still gets a fee, and reads each again after 30 days.
+  What SEC's tags don't give stays not known: unit trusts (SPY, DIA), commodity pools and
+  metal or coin trusts file no tagged fee table, a few new ETFs aren't in SEC's ticker
+  list, and SEC extracts no data from the very largest filings (an older one's fee never
+  stands in). A feeder is matched to its master by name, among US-registered masters only; an ETF
+  renamed on its own needs a line in `ETF_BY_OTHER_NAME` (`lib/market/fund-names.ts`),
+  checked against the name in SEC's filings.
 - **FX rides the held-NAV warm.** THB↔USD conversion history comes from Frankfurter
   (keyless, ECB-backed, deep to 1999), so it never bottlenecks a blended "All" chart.
   The `refresh-market` freshness job warms each held foreign currency's `=X` series to

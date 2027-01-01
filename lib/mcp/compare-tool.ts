@@ -185,7 +185,7 @@ function costText(f: FundFacts): string {
   if (c.ownFeePct == null) return "Cost: own yearly fee not published, so no all-in cost.";
   const from = [
     c.ownFeeAsOf ? `own fee as of ${c.ownFeeAsOf}` : null,
-    c.masterFee?.checkedOn ? `master's checked ${c.masterFee.checkedOn}` : null,
+    c.masterFee?.filedOn ? `master's prospectus filed ${c.masterFee.filedOn}` : null,
   ].filter(Boolean);
   const extra = allInText({ ...c, stale: false });
   return `Cost: ${pct(c.ownFeePct)} a year own fee${extra ? `, ${extra}` : ", which is the all-in cost"}${

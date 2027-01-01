@@ -30,6 +30,7 @@ function stubs() {
       indicesApplied: 0,
     })),
     ensureHoldings: vi.fn(async () => undefined),
+    ensureFee: vi.fn(async () => undefined),
     ensureDivs: vi.fn(async () => undefined),
   };
 }
@@ -45,7 +46,8 @@ describe("warmUsSecurity", () => {
       await warmUsSecurity("VOO", s);
       expect(s.enrich).toHaveBeenCalledWith({ symbols: ["VOO"] });
       expect(s.ensureDivs).toHaveBeenCalledWith("VOO");
-      expect(s.ensureHoldings).toHaveBeenCalledWith("VOO"); // ETF → holdings warmed
+      expect(s.ensureHoldings).toHaveBeenCalledWith("VOO"); // ETF → holdings and fee warmed
+      expect(s.ensureFee).toHaveBeenCalledWith("VOO");
     });
   });
 
@@ -58,6 +60,7 @@ describe("warmUsSecurity", () => {
       const s = stubs();
       await warmUsSecurity("AAPL", s);
       expect(s.ensureHoldings).not.toHaveBeenCalled();
+      expect(s.ensureFee).not.toHaveBeenCalled();
       expect(s.ensureDivs).toHaveBeenCalled();
     });
   });
