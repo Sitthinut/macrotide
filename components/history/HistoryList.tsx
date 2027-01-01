@@ -31,6 +31,7 @@ import { writeFetch } from "@/lib/fetchers/write";
 import { fmtRatioPct, fmtTHBClean, fmtTHBSigned } from "@/lib/format";
 import { inPosition, type QuoteSource, tickerKey } from "@/lib/market/sources";
 import type { TxnKind } from "@/lib/portfolio/lots";
+import { noCostNote } from "@/lib/portfolio/return-view";
 import { rowFundChoice } from "@/lib/portfolio/reused-code";
 import { symbolLabels } from "@/lib/portfolio/symbol-label";
 import type { TransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
@@ -516,7 +517,9 @@ export function HistoryList({
                   tone={irr == null ? "neutral" : irr >= 0 ? "up" : "down"}
                   caption={
                     irr != null
-                      ? "money-weighted"
+                      ? analytics?.noCostFunds.length
+                        ? `money-weighted. ${noCostNote(analytics.noCostFunds.length)}.`
+                        : "money-weighted"
                       : (analytics?.irrUnavailable ??
                         "Return appears after about a month of activity.")
                   }

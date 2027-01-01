@@ -50,20 +50,35 @@
 // ABSORBED lot's proceeds migrate from in-transit cash to that held-cash position
 // on the assert date (its span closes there), so the value line stays continuous.
 //
-// `dividend` (paid out), `fee`, `reinvest` (internal income), and fund anchors
-// (position restatements, no cash flow) do not touch cash.
+// A fund Balance (`opening`/`snapshot`) never touches cash, but it states money put
+// in: its INCREASE in cost basis, by `reduceLots`' rule (`costAdded`), is an external
+// inflow. A restatement at the same cost adds ฿0, a lower basis is money out at cost.
+// It never draws on in-transit proceeds: it says what was held, not what paid for it.
+//
+// `dividend` (paid out), `fee` and `reinvest` (internal income) do not touch cash.
+//
+// A fund whose cost is unknown is LEFT OUT of the contribution line, and its value out
+// of the line drawn against it (see `ReturnEntry.leftOut`): its buys are not money in,
+// and money that crosses between it and the rest of the bucket crosses the boundary.
+// Its sale proceeds are therefore money in at face, which their withdrawal, or the
+// walk-away expiry, takes out again.
 //
 // The external-flow series is the chart's CONTRIBUTION line. It is NOT
 // `reduceLots().netInvested`: that subtracts sale PROCEEDS (the right sign
 // convention for XIRR) and so phantom-swings on every switch; this fold moves
 // only when money actually enters or leaves the bucket.
 //
-// The fold ALSO emits a parallel `returnFlows` for the time-weighted return. It
-// agrees with the contribution line everywhere EXCEPT a walked-away (expired) sell
-// lot, where it removes the full proceeds rather than just the cost basis — so a
-// realized gain that leaves the book doesn't read as a market loss in TWR. Unlike
-// `reduceLots().netInvested` it still only moves on a genuine exit, never on a
-// reinvested switch (a consumed lot pushes no flow in either series).
+// The fold ALSO emits a parallel `returnFlows` for the time-weighted return. That
+// return needs no cost, only market values, so it differs from the contribution line in
+// three places:
+//   • A walked-away (expired) sell lot leaves at its full proceeds rather than its cost
+//     basis, so a realized gain that leaves the book doesn't read as a market loss.
+//     Unlike `reduceLots().netInvested` it still only moves on a genuine exit, never on
+//     a reinvested switch (a consumed lot pushes no flow in either series).
+//   • A fund with no known cost stays in, with its trades at face.
+//   • A Balance is NOT in it. It brings in units at their MARKET value that day, which
+//     needs a price, so the chart adds it (`getPortfolioSeries`). Its cost would book
+//     the gain made before the Balance as one day's return.
 //
 // ONE fold produces the lot flows AND the explicit-cash contribution flows —
 // absorption entangles them (an assert's flow depends on the live lot state), so
@@ -72,7 +87,7 @@
 // path) are views over the same pass; they cannot disagree by construction.
 
 import { cashAccountKey } from "./earmarks";
-import { compareTxns, foldTickerCase, type LedgerTxn } from "./lots";
+import { compareTxns, type LedgerTxn, type LotEngineResult, reduceLots } from "./lots";
 
 /** Days a sell's proceeds stay consumable by later buys before they count as withdrawn. */
 export const SETTLEMENT_WINDOW_DAYS = 30;
@@ -91,7 +106,8 @@ export interface ExternalFlow {
   /**
    * Signed THB capital: > 0 money entered the bucket (a buy funded from outside, a
    * deposit, or a Set-balance raise beyond absorbed proceeds), < 0 capital left (a
-   * withdraw or a Set-balance drop). An UNCONSUMED sell lot that expires past the
+   * withdraw or a Set-balance drop). A fund Balance moves its change in cost basis.
+   * An UNCONSUMED sell lot that expires past the
    * window removes only its **cost basis**, not the realized gain riding in the
    * proceeds — so walking away from a profitable sale returns net contribution
    * toward 0, never past it. Explicit deposit/withdraw/Set-balance flows move at
@@ -106,13 +122,14 @@ export interface SettlementCashResult {
   /** External flows in/out of the bucket, date-ascending (the contribution line's deltas). */
   externalFlows: ExternalFlow[];
   /**
-   * Flows for the TIME-WEIGHTED return, date-ascending. Identical to `externalFlows`
-   * except an unconsumed sell lot that EXPIRES (proceeds walked away) leaves at its
+   * Flows for the TIME-WEIGHTED return, date-ascending, without the fund Balances: the
+   * caller adds those at market value. Otherwise identical to `externalFlows` except
+   * that funds with no known cost are in it, and an unconsumed sell lot that EXPIRES (proceeds walked away) leaves at its
    * **full proceeds**, not just its cost basis. TWR strips external flows to measure
    * the return earned while invested — so a profitable exit must remove the whole
    * market value that left; counting only cost basis (as `externalFlows` does, to keep
    * the money-weighted contribution line from going negative) makes the realized gain
-   * read as a phantom loss. The two series therefore differ ONLY at a walk-away sale.
+   * read as a phantom loss.
    */
   returnFlows: ExternalFlow[];
   /** Cash still in transit as of `today` (sells younger than the window). */
@@ -133,7 +150,9 @@ export interface SettlementCashResult {
   /**
    * Explicit-cash boundary flows only (deposit / withdraw / Set-balance remainder) —
    * the slice `cashContributionFlows` exposes for XIRR and the contribution summary.
-   * Already included in `externalFlows`/`returnFlows`.
+   * Already included in `externalFlows`/`returnFlows`, except a raise that absorbed
+   * the sale of a fund with no known cost: `externalFlows` counts that money in at the
+   * sale, this slice when it reaches the account.
    */
   cashEventFlows: ExternalFlow[];
   /** Per-account running balance (THB) after the last folded event. */
@@ -146,6 +165,8 @@ interface CashLot {
   remaining: number;
   /** Cost basis (return-of-capital) still in the lot, drives the contribution line. */
   costRemaining: number;
+  /** The sale of a fund with no known cost. */
+  leftOut: boolean;
 }
 
 /** A span during which some cash amount was live: [from, to), to=null → still live. */
@@ -176,6 +197,7 @@ function addDays(isoDate: string, days: number): string {
  *   entirely: a `reserved` account is set aside, so its deposits / balance changes
  *   neither flow nor absorb (its lots-eligible proceeds expire normally, which reads
  *   as the withdrawal that parking into a reserved account really is).
+ * @param lots the same rows folded by `reduceLots`, when the caller already has it
  */
 export function foldSettlementCash(
   txns: readonly LedgerTxn[],
@@ -183,6 +205,7 @@ export function foldSettlementCash(
   windowDays: number = SETTLEMENT_WINDOW_DAYS,
   costBySellId?: ReadonlyMap<number, number>,
   excludeAccounts?: ReadonlySet<string>,
+  lots: Pick<LotEngineResult, "returnEntries"> = reduceLots(txns),
 ): SettlementCashResult {
   // Within a single date cash is fungible, so the fold order is fixed by kind, not
   // row insertion: SELL (0) opens proceeds first so a same-day switch nets to zero;
@@ -207,15 +230,15 @@ export function foldSettlementCash(
         return 5;
     }
   };
-  // One account however its name is capitalized, as in reduceLots: a balance set as
-  // "SAVINGS" is measured against the prior balance of "Savings".
-  const sorted = foldTickerCase(txns).sort((a, b) => {
+  // The entries carry one spelling per account however its name is capitalized: a
+  // balance set as "SAVINGS" is measured against the prior balance of "Savings".
+  const sorted = [...lots.returnEntries].sort(({ txn: a }, { txn: b }) => {
     if (a.tradeDate !== b.tradeDate) return a.tradeDate < b.tradeDate ? -1 : 1;
     if (rankKind(a) !== rankKind(b)) return rankKind(a) - rankKind(b);
     return compareTxns(a, b);
   });
 
-  const lots: CashLot[] = []; // FIFO queue, oldest first
+  const queue: CashLot[] = []; // FIFO, oldest first
   const spans: CashSpan[] = [];
   const flows: ExternalFlow[] = [];
   // The TWR variant — same as `flows` except an expired (walked-away) lot leaves
@@ -240,8 +263,8 @@ export function foldSettlementCash(
   // contribution withdrawal removes the lot's COST basis (return of capital); the
   // TWR withdrawal removes the lot's full proceeds (the realized gain also left).
   const expireBefore = (onDate: string): void => {
-    while (lots.length > 0 && addDays(lots[0].date, windowDays) < onDate) {
-      const lot = lots.shift() as CashLot;
+    while (queue.length > 0 && addDays(queue[0].date, windowDays) < onDate) {
+      const lot = queue.shift() as CashLot;
       if (lot.costRemaining > CASH_EPSILON) {
         flows.push({ date: lot.date, amount: -lot.costRemaining });
       }
@@ -254,13 +277,18 @@ export function foldSettlementCash(
   // Draw up to `need` cash from live heuristic lots FIFO, closing each consumed
   // lot's in-transit span at `onDate`. Returns the cash drawn and its capital
   // (cost) share — the caller decides whether that capital is an external outflow
-  // (a withdraw) or an internal reinvestment (a buy or an absorbing Set balance —
-  // no contribution change).
-  const drawCash = (need: number, onDate: string): { drawn: number; costDrawn: number } => {
+  // (a withdraw, or a buy of a fund left out of the return) or an internal
+  // reinvestment (a buy or an absorbing Set balance: no contribution change).
+  // `leftOutDrawn` is the part that came from selling a fund with no known cost.
+  const drawCash = (
+    need: number,
+    onDate: string,
+  ): { drawn: number; costDrawn: number; leftOutDrawn: number } => {
     let drawn = 0;
     let costDrawn = 0;
-    while (need > CASH_EPSILON && lots.length > 0) {
-      const lot = lots[0];
+    let leftOutDrawn = 0;
+    while (need > CASH_EPSILON && queue.length > 0) {
+      const lot = queue[0];
       const take = Math.min(lot.remaining, need);
       const costTake = lot.costRemaining * (take / lot.remaining);
       lot.costRemaining -= costTake;
@@ -268,13 +296,14 @@ export function foldSettlementCash(
       lot.remaining -= take;
       drawn += take;
       costDrawn += costTake;
+      if (lot.leftOut) leftOutDrawn += take;
       need -= take;
-      if (lot.remaining <= CASH_EPSILON) lots.shift();
+      if (lot.remaining <= CASH_EPSILON) queue.shift();
     }
-    return { drawn, costDrawn };
+    return { drawn, costDrawn, leftOutDrawn };
   };
 
-  for (const txn of sorted) {
+  for (const { txn, leftOut, costAdded } of sorted) {
     const magnitude = Math.abs(txn.amount);
     const excluded =
       (txn.kind === "deposit" || txn.kind === "withdraw" || txn.kind === "cash_balance") &&
@@ -286,11 +315,14 @@ export function foldSettlementCash(
           // Cost basis of the proceeds (capital); the rest is realized gain. Unknown
           // → treat the whole proceeds as capital (can't split without a basis).
           const cost = txn.id != null ? (costBySellId?.get(txn.id) ?? magnitude) : magnitude;
-          lots.push({
+          queue.push({
             date: txn.tradeDate,
             remaining: magnitude,
-            costRemaining: Math.min(cost, magnitude),
+            costRemaining: leftOut ? magnitude : Math.min(cost, magnitude),
+            leftOut,
           });
+          // Money coming over from a fund the return leaves out.
+          if (leftOut) flows.push({ date: txn.tradeDate, amount: magnitude });
         }
         break;
       }
@@ -317,12 +349,12 @@ export function foldSettlementCash(
           // restatement — no flow — that asserts any in-transit proceeds are now held
           // cash: close their spans and drop the lots, so the window heuristic can't
           // retroactively withdraw deliberately-parked proceeds.
-          for (const lot of lots) {
+          for (const lot of queue) {
             if (lot.remaining > CASH_EPSILON) {
               spans.push({ from: lot.date, to: txn.tradeDate, amount: lot.remaining });
             }
           }
-          lots.length = 0;
+          queue.length = 0;
           break;
         }
         if (delta > CASH_EPSILON) {
@@ -334,7 +366,10 @@ export function foldSettlementCash(
           // raise skips exactly the phantom expiry the untouched lot would have
           // pushed, so lifetime contribution converges either way.
           expireBefore(txn.tradeDate);
-          const { drawn } = drawCash(delta, txn.tradeDate);
+          const { drawn, leftOutDrawn } = drawCash(delta, txn.tradeDate);
+          // Counted in at the sale on the chart line, so only this slice still needs it.
+          if (leftOutDrawn > CASH_EPSILON)
+            cashEventFlows.push({ date: txn.tradeDate, amount: leftOutDrawn });
           if (drawn > CASH_EPSILON && txn.id != null) absorbedByTxnId.set(txn.id, drawn);
           const remainder = delta - drawn;
           if (remainder > CASH_EPSILON) pushCashFlow(txn.tradeDate, remainder);
@@ -347,25 +382,34 @@ export function foldSettlementCash(
       }
       case "buy": {
         expireBefore(txn.tradeDate);
-        const { drawn } = drawCash(magnitude, txn.tradeDate);
+        const { drawn, costDrawn } = drawCash(magnitude, txn.tradeDate);
         // Whatever live cash couldn't cover came from outside the bucket (new capital).
         const shortfall = magnitude - drawn;
+        // For a fund left out of the return, the proceeds that paid for it leave at cost.
+        if (leftOut && costDrawn > CASH_EPSILON)
+          flows.push({ date: txn.tradeDate, amount: -costDrawn });
         if (shortfall > CASH_EPSILON) {
-          flows.push({ date: txn.tradeDate, amount: shortfall });
+          if (!leftOut) flows.push({ date: txn.tradeDate, amount: shortfall });
           returnFlows.push({ date: txn.tradeDate, amount: shortfall });
           if (txn.id != null) buyShortfallById.set(txn.id, shortfall);
         }
         break;
       }
+      case "opening":
+      case "snapshot": {
+        if (Math.abs(costAdded) > CASH_EPSILON)
+          flows.push({ date: txn.tradeDate, amount: costAdded });
+        break;
+      }
       default:
-        break; // reinvest/dividend/fee/fund anchors: no cash effect
+        break; // reinvest/dividend/fee/split: no cash effect
     }
   }
 
   // Terminal sweep: lots past the window expired (capital withdrawn at their sell
   // date); younger lots are genuinely in transit and stay on the chart.
   let terminalCash = 0;
-  for (const lot of lots) {
+  for (const lot of queue) {
     if (lot.remaining <= CASH_EPSILON) continue;
     if (addDays(lot.date, windowDays) < today) {
       if (lot.costRemaining > CASH_EPSILON) {

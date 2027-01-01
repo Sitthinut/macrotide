@@ -3,11 +3,19 @@ import { and, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { nextTurn } from "@/lib/api/work-turns";
 import { BASE_CURRENCY, inferHoldingCurrency } from "@/lib/market/currency";
 import { buildFxConverter, fxRatesForHoldings } from "@/lib/market/fx";
-import { quoteCacheKey, tickerKey } from "@/lib/market/sources";
+import { parseRetiredClassTicker, quoteCacheKey, tickerKey } from "@/lib/market/sources";
 import { demoHoldingSeries } from "@/lib/mock/demo-history-read";
 import { cashAccountKey } from "@/lib/portfolio/earmarks";
 import { customPriceRows } from "@/lib/portfolio/estimated-price";
-import { type LedgerTxn, type PositionCheckpoint, reduceLots } from "@/lib/portfolio/lots";
+import {
+  type CostCoverage,
+  type HeldPosition,
+  isBalanceKind,
+  type LedgerTxn,
+  type PositionCheckpoint,
+  type ReturnEntry,
+  reduceLots,
+} from "@/lib/portfolio/lots";
 import {
   type CashPoint,
   cashContributionFlows,
@@ -65,20 +73,31 @@ export interface PortfolioSeriesResult {
    * proceeds) on the same dates as `aggregate` — the chart's contribution
    * line. Derived from the settlement-cash fold, NOT from
    * `reduceLots().netInvested`: that subtracts sale PROCEEDS (the right sign
-   * convention for XIRR) and so would phantom-swing on every fund switch.
+   * convention for XIRR) and so would phantom-swing on every fund switch. A Balance
+   * adds its increase in cost; a fund with no known cost is left out, so measure a
+   * gain against `aggregate` less `noCostValue`.
    */
   netInvested: SeriesPoint[];
   netInvestedByBucket: Record<string, SeriesPoint[]>;
   /**
-   * Contribution line for the TIME-WEIGHTED return: like `netInvested`, but a
-   * walked-away (expired) sell lot leaves at its full proceeds, not just cost
-   * basis — so a realized gain that exits the book doesn't read as a phantom loss
-   * in TWR. Differs from `netInvested` ONLY at a walk-away sale; feeds `twrSeries`
-   * / `periodTwr` (the contribution line + money-weighted figures stay on
-   * `netInvested`). See settlement-cash `returnFlows`.
+   * Contribution line for the TIME-WEIGHTED return, over every fund in `aggregate`.
+   * Only its day-to-day changes mean anything. Like `netInvested`, except that what
+   * enters or leaves counts at MARKET value: a walked-away (expired) sell lot at its
+   * full proceeds, and a Balance at the value that day of the units it adds. A return
+   * over time needs no cost, so funds without one are in it. Feeds `twrSeries` /
+   * `periodTwr`. See settlement-cash `returnFlows`.
    */
   netInvestedForReturn: SeriesPoint[];
   netInvestedForReturnByBucket: Record<string, SeriesPoint[]>;
+  /**
+   * THB value of the positions in `aggregate` whose cost is unknown, per date. The
+   * money-weighted views take it out; the balance and the time-weighted return don't.
+   */
+  noCostValue: SeriesPoint[];
+  noCostValueByBucket: Record<string, SeriesPoint[]>;
+  /** Which funds the money-weighted views cover, over the whole ledger. */
+  costCoverage: CostCoverage;
+  costCoverageByBucket: Record<string, CostCoverage>;
   /**
    * In-transit settlement cash included in `aggregate` per date (sell proceeds
    * not yet reinvested, within the settlement window). Lets the UI disclose
@@ -157,6 +176,10 @@ const EMPTY_RESULT: Omit<PortfolioSeriesResult, "hasDistributingHolding"> = {
   netInvestedByBucket: {},
   netInvestedForReturn: [],
   netInvestedForReturnByBucket: {},
+  noCostValue: [],
+  noCostValueByBucket: {},
+  costCoverage: { noCostFunds: [], hasKnownCost: false },
+  costCoverageByBucket: {},
   cash: [],
   cashDecomp: EMPTY_CASH_DECOMP,
   cashDecompByBucket: {},
@@ -467,6 +490,15 @@ export async function getPortfolioSeries(
     keyByBucketTicker.set(`${r.bucketId} ${tickerKey(r.ticker)}`, key);
     keyMeta.set(key, { quoteSource: r.quoteSource, bucketId: r.bucketId, ticker: navTicker });
   }
+  // The code shown for a position: a fund whose code another fund took is keyed apart.
+  const codes = new Map(
+    events.flatMap((r) =>
+      r.fundRead && parseRetiredClassTicker(r.ticker)
+        ? [[r.ticker, r.fundRead.recordedTicker] as const]
+        : [],
+    ),
+  );
+  const codeOf = (ticker: string): string => codes.get(ticker) ?? ticker;
   const cacheKeys = Array.from(keyMeta.keys());
   // Cash carries its currency on its rows (the ticker is the account name, not a
   // symbol). Per portfolio: two can each have a "Savings" in a different currency.
@@ -540,10 +572,13 @@ export async function getPortfolioSeries(
   const perBucket: Record<string, SeriesPoint[]> = {};
   const netInvestedByBucket: Record<string, SeriesPoint[]> = {};
   const netInvestedForReturnByBucket: Record<string, SeriesPoint[]> = {};
+  const noCostValueByBucket: Record<string, SeriesPoint[]> = {};
+  const costCoverageByBucket: Record<string, CostCoverage> = {};
   const cashDecompByBucket: Record<string, CashDecomp> = {};
   const aggregateByDate = new Map<string, number>();
   const investedByDate = new Map<string, number>();
   const investedForReturnByDate = new Map<string, number>();
+  const noCostByDate = new Map<string, number>();
   const cashByDate = new Map<string, number>();
   // Cash decomposition for the return-mode pill (#149), summed across buckets.
   const cashValueByDate = new Map<string, number>();
@@ -560,7 +595,12 @@ export async function getPortfolioSeries(
 
   for (const [bucketId, bucketEvents] of byBucket) {
     const ledgerTxns: LedgerTxn[] = bucketEvents.map(toLedgerTxn);
-    const { positionTimeline, realized } = reduceLots(ledgerTxns);
+    const lots = reduceLots(ledgerTxns);
+    const { positionTimeline, realized } = lots;
+    costCoverageByBucket[bucketId] = {
+      noCostFunds: lots.costCoverage.noCostFunds.map(codeOf),
+      hasKnownCost: lots.costCoverage.hasKnownCost,
+    };
     // Per-sell cost basis so a withdrawal removes capital, not realized gain —
     // otherwise cashing out at a profit drives the contribution line negative.
     const costBySellId = new Map<number, number>();
@@ -570,7 +610,16 @@ export async function getPortfolioSeries(
       today,
       undefined,
       costBySellId,
+      undefined,
+      lots,
     );
+    const balancesByTicker = new Map<string, ReturnEntry[]>();
+    for (const e of lots.returnEntries) {
+      if (!isBalanceKind(e.txn.kind)) continue;
+      const list = balancesByTicker.get(e.txn.ticker);
+      if (list) list.push(e);
+      else balancesByTicker.set(e.txn.ticker, [e]);
+    }
 
     // Everything about a position that doesn't change by date is looked up here, once.
     const walkers = [...positionTimeline].map(([ticker, checkpoints]) => {
@@ -579,6 +628,12 @@ export async function getPortfolioSeries(
       return {
         ticker,
         at: stepWalker<PositionCheckpoint>(checkpoints),
+        balances: balancesByTicker.get(ticker) ?? [],
+        nextBalance: 0,
+        // The position at the previous date, and what it was carried at if a Balance
+        // brought it in before it had a price.
+        held: null as PositionCheckpoint | null,
+        carried: null as number | null,
         isCash,
         isReserved: isCash && !!reservedAccounts?.has(cashAccountKey(bucketId, ticker)),
         navs: key === undefined ? undefined : filled.get(key),
@@ -588,6 +643,52 @@ export async function getPortfolioSeries(
           : ((key === undefined ? undefined : currencyByKey.get(key)) ?? "USD"),
       };
     });
+    type Walker = (typeof walkers)[number];
+    /** A position's THB value on `d`: at its price, else carried at its cost. */
+    const valueOn = (
+      w: Walker,
+      p: HeldPosition,
+      d: string,
+    ): { thb: number; basis: "price" | "cost" | "none" } => {
+      // Cash: priced EXACTLY at 1.0 in its currency (no NAV), converted to THB.
+      const nav = w.isCash ? 1 : w.navs?.get(d);
+      if (nav !== undefined) {
+        // Convert native value → THB at this date's rate. A null rate (cold FX cache)
+        // drops the holding from the total rather than summing a raw foreign amount as
+        // if it were baht, reported via missingFx below.
+        const rate = fx.rateOn(w.currency, d);
+        return rate === null
+          ? { thb: 0, basis: "none" }
+          : { thb: p.units * nav * rate, basis: "price" };
+      }
+      // Held but unpriceable on this date: carry at remaining cost (THB), since
+      // contribution-without-growth beats vanishing from the chart.
+      if (p.costBasis !== null && p.costBasis > 0) return { thb: p.costBasis, basis: "cost" };
+      return { thb: 0, basis: "none" };
+    };
+    /**
+     * What Balances bring into the time-weighted return on `d`, at market value: the
+     * units each one adds or takes away, valued as the line values them. At cost, the
+     * gain made before the Balance would read as one day's return. A position a Balance
+     * brought in before it had a price enters in full on the day it gets one.
+     */
+    const balanceInflow = (w: Walker, cp: PositionCheckpoint, d: string): number => {
+      let inflow = 0;
+      const { basis, thb } = valueOn(w, cp, d);
+      if (basis === "price" && w.carried !== null && w.held) {
+        inflow += valueOn(w, w.held, d).thb - w.carried;
+        w.carried = null;
+      }
+      let unpricedBalance = w.carried !== null;
+      for (; w.balances[w.nextBalance]?.txn.tradeDate <= d; w.nextBalance++) {
+        const { before, after, txn } = w.balances[w.nextBalance];
+        if (txn.tradeDate === d) inflow += valueOn(w, after, d).thb - valueOn(w, before, d).thb;
+        unpricedBalance = true;
+      }
+      w.carried = unpricedBalance && basis !== "price" && cp.units > UNIT_EPSILON ? thb : null;
+      w.held = cp;
+      return inflow;
+    };
     const cashAt = stepWalker<CashPoint>(cashTimeline);
     let running = 0;
     const contributions = externalFlows.map((f) => {
@@ -595,14 +696,15 @@ export async function getPortfolioSeries(
       return { date: f.date, value: running };
     });
     const contribAt = stepWalker(contributions);
-    // Same cumulative on the TWR flows (full proceeds at a walk-away sale) — feeds
-    // the time-weighted return only; the contribution line above stays cost-basis.
+    // Same cumulative on the TWR flows, feeding the time-weighted return only. The
+    // Balances, which `returnFlows` leaves to us, join it in the loop below.
     let runningForReturn = 0;
     const returnContributions = returnFlows.map((f) => {
       runningForReturn += f.amount;
       return { date: f.date, value: runningForReturn };
     });
     const returnContribAt = stepWalker(returnContributions);
+    let balancesIn = 0;
 
     // Cumulative CASH-only contributions (deposit/withdraw/Set-balance) — the
     // slice the pill removes in "Funds only", and reserved-only for "Incl. cash".
@@ -634,6 +736,7 @@ export async function getPortfolioSeries(
     const series: SeriesPoint[] = [];
     const invested: SeriesPoint[] = [];
     const investedForReturn: SeriesPoint[] = [];
+    const bNoCostValue: SeriesPoint[] = [];
     const bCashValue: SeriesPoint[] = [];
     const bHeldCashValue: SeriesPoint[] = [];
     const bReservedCashValue: SeriesPoint[] = [];
@@ -647,46 +750,36 @@ export async function getPortfolioSeries(
       // below); reserved tracked apart so the pill can carve either slice.
       let heldCashThb = 0;
       let reservedCashThb = 0;
+      let noCostThb = 0;
       for (const w of walkers) {
         const cp = w.at(d);
-        if (!cp || cp.units <= UNIT_EPSILON) continue;
-        // Cash: priced EXACTLY at 1.0 in its currency (no NAV), converted to THB.
-        // A null rate (cold FX) drops it, reported via missingFx; never estimated.
-        if (w.isCash) {
-          const rate = fx.rateOn(w.currency, d);
-          if (rate === null) continue;
-          const thb = cp.units * rate;
-          value += thb;
+        if (!cp) continue;
+        balancesIn += balanceInflow(w, cp, d);
+        if (cp.units <= UNIT_EPSILON) continue;
+        const { thb, basis } = valueOn(w, cp, d);
+        value += thb;
+        if (cp.costBasis === null) {
+          noCostThb += thb;
+        } else if (w.isCash) {
           heldCashThb += thb;
           if (w.isReserved) reservedCashThb += thb;
-          continue;
         }
-        const nav = w.navs?.get(d);
-        if (nav !== undefined) {
-          // Convert native value → THB at this date's rate. A null rate (cold
-          // FX cache) drops the holding from the total rather than summing raw
-          // foreign NAV as if it were baht — reported via missingFx below.
-          const rate = fx.rateOn(w.currency, d);
-          if (rate === null) continue;
-          const thb = cp.units * nav * rate;
-          value += thb;
-          // Estimated until the first CACHED nav lands.
-          if (w.firstCached === undefined || d < w.firstCached)
-            estimatedByDate.set(d, (estimatedByDate.get(d) ?? 0) + thb);
-        } else if (cp.costBasis !== null && cp.costBasis > 0) {
-          // Held but unpriceable on this date: carry at remaining cost (THB) —
-          // contribution-without-growth beats vanishing from the chart.
-          value += cp.costBasis;
-          estimatedByDate.set(d, (estimatedByDate.get(d) ?? 0) + cp.costBasis);
-        } else {
-          unpriced.add(w.ticker);
-        }
+        if (w.isCash) continue;
+        if (basis === "none" && w.navs?.get(d) === undefined) unpriced.add(w.ticker);
+        // Estimated until the first CACHED nav lands.
+        if (
+          basis === "cost" ||
+          (basis === "price" && (w.firstCached === undefined || d < w.firstCached))
+        )
+          estimatedByDate.set(d, (estimatedByDate.get(d) ?? 0) + thb);
       }
       series.push({ date: d, value });
       const contributed = contribAt(d)?.value ?? 0;
       invested.push({ date: d, value: contributed });
-      const contributedForReturn = returnContribAt(d)?.value ?? 0;
+      const contributedForReturn = (returnContribAt(d)?.value ?? 0) + balancesIn;
       investedForReturn.push({ date: d, value: contributedForReturn });
+      bNoCostValue.push({ date: d, value: noCostThb });
+      noCostByDate.set(d, (noCostByDate.get(d) ?? 0) + noCostThb);
       // Total cash value = held cash accounts + in-transit settlement cash
       // (in-transit cash is heuristic sell proceeds, never reserved). `heldCashThb`
       // alone is the "Funds only" exclusion slice — see CashDecomp.heldCashValue.
@@ -715,6 +808,7 @@ export async function getPortfolioSeries(
     perBucket[bucketId] = series;
     netInvestedByBucket[bucketId] = invested;
     netInvestedForReturnByBucket[bucketId] = investedForReturn;
+    noCostValueByBucket[bucketId] = bNoCostValue;
     cashDecompByBucket[bucketId] = {
       cashValue: bCashValue,
       heldCashValue: bHeldCashValue,
@@ -752,6 +846,15 @@ export async function getPortfolioSeries(
     date: d,
     value: investedForReturnByDate.get(d) ?? 0,
   }));
+  const noCostValue: SeriesPoint[] = plotted.map((d) => ({
+    date: d,
+    value: noCostByDate.get(d) ?? 0,
+  }));
+  const coverage = Object.values(costCoverageByBucket);
+  const costCoverage: CostCoverage = {
+    noCostFunds: [...new Set(coverage.flatMap((c) => c.noCostFunds))].sort(),
+    hasKnownCost: coverage.some((c) => c.hasKnownCost),
+  };
   const cash: SeriesPoint[] = plotted.map((d) => ({ date: d, value: cashByDate.get(d) ?? 0 }));
   const cashDecomp: CashDecomp = {
     cashValue: plotted.map((d) => ({ date: d, value: cashValueByDate.get(d) ?? 0 })),
@@ -774,6 +877,10 @@ export async function getPortfolioSeries(
     netInvestedByBucket,
     netInvestedForReturn,
     netInvestedForReturnByBucket,
+    noCostValue,
+    noCostValueByBucket,
+    costCoverage,
+    costCoverageByBucket,
     cash,
     cashDecomp,
     cashDecompByBucket,
@@ -794,6 +901,11 @@ export interface HoldingValueSeriesResult {
   value: SeriesPoint[];
   /** Remaining cost basis per date (what you've put in, net of sells), THB. */
   costBasis: SeriesPoint[];
+  /**
+   * False when units with no known cost were held on any plotted date: `costBasis`
+   * then misses them, and the gap to `value` is not a gain.
+   */
+  costKnown: boolean;
   /** Most recent plotted date, or null when the holding never charts. */
   asOf: string | null;
   /**
@@ -809,6 +921,7 @@ export interface HoldingValueSeriesResult {
 const EMPTY_HOLDING_SERIES: HoldingValueSeriesResult = {
   value: [],
   costBasis: [],
+  costKnown: true,
   asOf: null,
   estimatedThrough: null,
   missingFx: [],
@@ -938,6 +1051,7 @@ export async function getHoldingValueSeries(
 
   const value: SeriesPoint[] = [];
   const costBasis: SeriesPoint[] = [];
+  let costKnown = true;
   let estimatedThrough: string | null = null;
 
   for (const d of dates) {
@@ -948,6 +1062,7 @@ export async function getHoldingValueSeries(
       basis += p.basisAt(d)?.costBasis ?? 0;
       const cp = p.unitsAt(d);
       if (!cp || cp.units <= UNIT_EPSILON) continue;
+      if (cp.costBasis === null) costKnown = false;
       let v = 0;
       let estimated = false;
       const nav = p.isCash ? 1 : filled.get(p.key)?.get(d);
@@ -973,6 +1088,7 @@ export async function getHoldingValueSeries(
   return {
     value,
     costBasis,
+    costKnown,
     asOf: value[value.length - 1]?.date ?? null,
     estimatedThrough,
     missingFx: Array.from(fx.missing).sort(),

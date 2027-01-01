@@ -193,6 +193,47 @@ export interface PositionCheckpoint {
   costBasis: number | null;
 }
 
+/** Units held and their cost in THB (null while the cost is unknown). */
+export type HeldPosition = Omit<PositionCheckpoint, "date">;
+
+/**
+ * One folded event and its part in a return measured on cost: the headline, the
+ * contribution line and the money-weighted return. Every reader of those takes its
+ * answer from here, so they can't disagree about what a Balance put in.
+ */
+export interface ReturnEntry {
+  txn: LedgerTxn;
+  /** The position in its own portfolio just before and just after the event. */
+  before: HeldPosition;
+  after: HeldPosition;
+  /**
+   * The event belongs to a position held at an unknown cost, so the return leaves it
+   * out. A position joins the return on the day a Balance gives its cost. Once it is
+   * sold in full at an unknown cost, its sale and later dividends stay out too.
+   */
+  leftOut: boolean;
+  /**
+   * `opening`/`snapshot` only, 0 for the rest: the cost this Balance adds to the
+   * return, in THB (negative when the basis fell). The INCREASE in cost basis, or the
+   * whole basis for a position that joins the return here.
+   */
+  costAdded: number;
+  /**
+   * `opening`/`snapshot` only, 0 for the rest: this Balance's step in
+   * {@link BasisPoint.netInvested}. Differs from `costAdded` only where a position
+   * joins the return: buys made before its cost was known were counted at the time.
+   */
+  netInvestedChange: number;
+}
+
+/** Which funds a return measured on cost covers. Cash accounts are in neither count. */
+export interface CostCoverage {
+  /** Funds left out, in whole or for one of several portfolios, because their cost was never given. */
+  noCostFunds: string[];
+  /** True when any fund, still held or sold, has a known cost. */
+  hasKnownCost: boolean;
+}
+
 export interface LotEngineResult {
   method: CostBasisMethod;
   /** One position per ticker, summed over the portfolios that hold it. */
@@ -210,7 +251,15 @@ export interface LotEngineResult {
   basisTimeline: BasisPoint[];
   /** Per-ticker point-in-time replay, one checkpoint per event in date order. */
   positionTimeline: Map<string, PositionCheckpoint[]>;
+  /** Every event in fold order, with its part in a return measured on cost. */
+  returnEntries: ReturnEntry[];
+  costCoverage: CostCoverage;
 }
+
+/** True for a fund Balance: it asserts the position instead of trading it. */
+export const isBalanceKind = (k: TxnKind): boolean => k === "opening" || k === "snapshot";
+const isCashEvent = (k: TxnKind): boolean =>
+  k === "deposit" || k === "withdraw" || k === "cash_balance";
 
 /**
  * Units at or below this are float dust, not a holding, for a position that has held
@@ -294,6 +343,15 @@ export function reduceLots(
 
   let netInvested = 0;
 
+  const returnEntries: ReturnEntry[] = [];
+  const noCostFunds = new Set<string>();
+  let hasKnownCost = false;
+  // Whether each position's current holding period, from empty to empty, is left out
+  // of the return. Events between two periods belong to the earlier one; those before
+  // the first (a dividend dated ahead of the starting balance) wait for it.
+  const periodLeftOut = new Map<string, boolean>();
+  const beforeFirstPeriod = new Map<string, ReturnEntry[]>();
+
   const aggregateBasis = (): number => {
     let total = 0;
     if (method === "fifo") {
@@ -322,6 +380,11 @@ export function reduceLots(
     return avg.get(key)?.basis ?? 0;
   };
 
+  const heldPosition = (key: string): HeldPosition => ({
+    units: positionUnits(method, avg, fifo, key),
+    costBasis: isKnown(key) ? positionBasis(key) : null,
+  });
+
   for (const txn of sorted) {
     const { ticker, kind, tradeDate } = txn;
     const magnitude = Math.abs(txn.amount);
@@ -336,6 +399,8 @@ export function reduceLots(
       owners.set(key, { bucketId, ticker });
       tickerKeys.push(key);
     }
+    const before = heldPosition(key);
+    const netInvestedBefore = netInvested;
 
     switch (kind) {
       case "buy":
@@ -513,6 +578,39 @@ export function reduceLots(
 
     basisTimeline.push({ date: tradeDate, costBasis: aggregateBasis(), netInvested });
 
+    // The event's part in a return measured on cost.
+    const wasLeftOut = periodLeftOut.get(key) ?? false;
+    const entry: ReturnEntry = {
+      txn,
+      before,
+      after: heldPosition(key),
+      leftOut: wasLeftOut,
+      costAdded: 0,
+      netInvestedChange: 0,
+    };
+    returnEntries.push(entry);
+    if (!isCashEvent(kind)) {
+      if (held > 0 && (before.units === 0 || isBalanceKind(kind))) {
+        // A holding period starts, or a Balance settles whether this one's cost is known.
+        entry.leftOut = !isKnown(key);
+        periodLeftOut.set(key, entry.leftOut);
+        for (const e of beforeFirstPeriod.get(key) ?? []) e.leftOut = entry.leftOut;
+        beforeFirstPeriod.delete(key);
+        if (!entry.leftOut) hasKnownCost = true;
+      } else if (!periodLeftOut.has(key)) {
+        const waiting = beforeFirstPeriod.get(key);
+        if (waiting) waiting.push(entry);
+        else beforeFirstPeriod.set(key, [entry]);
+      }
+      if (isBalanceKind(kind)) {
+        entry.netInvestedChange = netInvested - netInvestedBefore;
+        if (!entry.leftOut)
+          entry.costAdded = wasLeftOut ? positionBasis(key) : entry.netInvestedChange;
+      }
+      // Sold or restated to nothing at an unknown cost: that period stays left out.
+      if (held === 0 && before.units > 0 && entry.leftOut) noCostFunds.add(ticker);
+    }
+
     // Point-in-time checkpoint from the same state the terminal fold reports —
     // the replay can never disagree with `positions`. Summed over the ticker's
     // portfolios by the same rule: one unknown cost makes the sum unknown.
@@ -533,6 +631,7 @@ export function reduceLots(
   const positionsByBucket = collectPositions(method, avg, fifo, owners, isKnown, dustOf);
   const byTicker = new Map<string, BucketPosition[]>();
   for (const p of positionsByBucket) {
+    if (p.costBasis === null) noCostFunds.add(p.ticker);
     const parts = byTicker.get(p.ticker);
     if (parts) parts.push(p);
     else byTicker.set(p.ticker, [p]);
@@ -555,6 +654,8 @@ export function reduceLots(
     warnings,
     basisTimeline,
     positionTimeline,
+    returnEntries,
+    costCoverage: { noCostFunds: [...noCostFunds].sort(), hasKnownCost },
   };
 }
 

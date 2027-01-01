@@ -8,15 +8,15 @@
 // All amounts are THB magnitudes off the signed `amount` field (see lots.ts for
 // why `amount` is the authoritative money field and FX is never re-applied).
 
-import type { LedgerTxn } from "./lots";
+import { type LedgerTxn, reduceLots } from "./lots";
 import { cashContributionFlows } from "./settlement-cash";
 
 export interface MonthlyContribution {
   /** Calendar month, "YYYY-MM". */
   month: string;
-  /** THB put in (buys + reinvested dividends) this month. */
+  /** THB put in (buys, reinvested dividends, cost a Balance adds) this month. */
   invested: number;
-  /** THB taken out (sells) this month. */
+  /** THB taken out (sells, cost a Balance takes away) this month. */
   withdrawn: number;
   /** invested − withdrawn. */
   net: number;
@@ -79,25 +79,32 @@ export function summarizeContributions(
     byMonth.set(month, row);
   }
 
+  const addFlow = (date: string, amount: number): void => {
+    const month = date.slice(0, 7);
+    const row = byMonth.get(month) ?? { month, invested: 0, withdrawn: 0, net: 0 };
+    if (amount > 0) {
+      row.invested += amount;
+      totalInvested += amount;
+    } else {
+      row.withdrawn += -amount;
+      totalWithdrawn += -amount;
+    }
+    row.net = row.invested - row.withdrawn;
+    byMonth.set(month, row);
+  };
+
+  // A Balance adds its increase in cost, by the same rule as reduceLots. Kept out of
+  // the cadence and average figures: it isn't a purchase.
+  for (const { txn, netInvestedChange } of reduceLots(txns).returnEntries)
+    if (netInvestedChange !== 0) addFlow(txn.tradeDate, netInvestedChange);
+
   // Explicit-cash contributions (mode A, #149): a deposit / Set-balance raise adds to
   // invested, a withdraw / Set-balance drop to withdrawn — the SAME shared definition the
   // chart line and XIRR use, so the three agree. Deliberately kept OUT of the cadence /
   // average figures (those measure investment-purchase rhythm, which idle cash isn't).
   // Mode B (countUninvestedCash false) excludes cash from the contribution totals entirely.
   if (opts.countUninvestedCash ?? true) {
-    for (const f of cashContributionFlows(txns, opts.excludeAccounts)) {
-      const month = f.date.slice(0, 7);
-      const row = byMonth.get(month) ?? { month, invested: 0, withdrawn: 0, net: 0 };
-      if (f.amount > 0) {
-        row.invested += f.amount;
-        totalInvested += f.amount;
-      } else {
-        row.withdrawn += -f.amount;
-        totalWithdrawn += -f.amount;
-      }
-      row.net = row.invested - row.withdrawn;
-      byMonth.set(month, row);
-    }
+    for (const f of cashContributionFlows(txns, opts.excludeAccounts)) addFlow(f.date, f.amount);
   }
 
   const months = [...byMonth.values()].sort((a, b) => (a.month < b.month ? -1 : 1));

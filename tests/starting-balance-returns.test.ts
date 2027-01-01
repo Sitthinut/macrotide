@@ -1,0 +1,524 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { createAdvisorTools } from "@/lib/advisor/tools";
+import { type DbContext, runWithDbContext } from "@/lib/db/context";
+import { createBucket, listBuckets } from "@/lib/db/queries/buckets";
+import { listHeldQuoteKeys, listHoldings } from "@/lib/db/queries/holdings";
+import { listFundQuotes } from "@/lib/db/queries/quotes";
+import { getHoldingValueSeries, getPortfolioSeries } from "@/lib/db/queries/series";
+import {
+  insertTransactions,
+  listTransactionsForBuckets,
+  type TransactionInsert,
+} from "@/lib/db/queries/transactions";
+import { fundQuotes, navHistory } from "@/lib/db/schema";
+import { adaptAggregate, adaptPortfolios } from "@/lib/portfolio/adapter";
+import { type LedgerTxn, reduceLots } from "@/lib/portfolio/lots";
+import { noCostNote, portfolioReturn } from "@/lib/portfolio/return-view";
+import { computeTransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
+import { periodTwr } from "@/lib/portfolio/twr";
+import { makeTestDbContext } from "./db-helpers";
+
+// A Balance (a starting balance, or a later one) states what was held; it is never
+// profit. Every figure is checked where it is read: the screen's headline and its
+// time-weighted return, History's money-weighted return, and both agent tools.
+
+const A = "EXAMPLE-FUND-A";
+const B = "EXAMPLE-FUND-B";
+const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+const TODAY = daysAgo(0);
+
+/** NAV of each fund from `ago` days back until the next step. */
+type Path = readonly (readonly [ago: number, nav: number])[];
+const navOn = (path: Path, ago: number) => path.filter(([from]) => from >= ago).at(-1)?.[1] ?? 0;
+
+// Fund A: ฿11,643 becomes ฿12,039. Fund B: ฿32,340 becomes ฿35,927.
+const PATHS: Record<string, Path> = {
+  [A]: [
+    [420, 11.643],
+    [300, 11.8],
+    [20, 12.039],
+  ],
+  [B]: [
+    [420, 32.34],
+    [150, 34],
+    [20, 35.927],
+  ],
+};
+
+let ctx: DbContext;
+const run = <T>(fn: () => T): T => runWithDbContext(ctx, fn) as T;
+
+function newContext(paths: Record<string, Path> = PATHS) {
+  ctx = makeTestDbContext();
+  run(() => {
+    for (const id of ["p1", "p2"]) createBucket({ id, name: id, brokerage: "Test" } as never);
+  });
+  const { marketDb } = ctx as unknown as { marketDb: typeof import("@/lib/db/client").marketDb };
+  for (const [ticker, path] of Object.entries(paths)) {
+    const key = `thai_mutual_fund:${ticker}`;
+    marketDb
+      .insert(fundQuotes)
+      .values({ ticker: key, nav: navOn(path, 0), updatedAt: new Date().toISOString() })
+      .run();
+    const rows = [];
+    for (let n = path[0][0]; n >= 0; n--)
+      rows.push({ ticker: key, date: daysAgo(n), nav: navOn(path, n) });
+    marketDb.insert(navHistory).values(rows).run();
+  }
+}
+beforeEach(() => newContext());
+
+const row = (
+  ticker: string,
+  kind: string,
+  ago: number,
+  rest: Partial<TransactionInsert>,
+): TransactionInsert =>
+  ({
+    bucketId: "p1",
+    ticker,
+    englishName: ticker,
+    quoteSource: "thai_mutual_fund",
+    kind,
+    tradeDate: daysAgo(ago),
+    units: null,
+    amount: 0,
+    tradeCurrency: "THB",
+    fxToThb: 1,
+    ...rest,
+  }) as TransactionInsert;
+
+const buyA = (ago: number) => row(A, "buy", ago, { units: 1000, amount: -11_643 });
+/** 1,000 units of fund B held on that date. `cost` per unit, null when not given. */
+const balanceB = (ago: number, cost: number | null, rest: Partial<TransactionInsert> = {}) =>
+  row(B, "opening", ago, {
+    units: 1000,
+    pricePerUnit: cost,
+    amount: cost === null ? 0 : -cost * 1000,
+    ...rest,
+  });
+const sellB = (ago: number, amount: number, units = 1000) => row(B, "sell", ago, { units, amount });
+const bank = (ago: number, balance: number) =>
+  row("Bank", "cash_balance", ago, { quoteSource: "cash", units: balance, value: balance });
+
+const record = (...rows: TransactionInsert[]) => run(() => insertTransactions(rows));
+
+/** What the Portfolio screen shows, for every portfolio together or for one. */
+async function screen(bucketId?: string, mode: "incl" | "funds" = "incl") {
+  const s = await run(() => getPortfolioSeries("max"));
+  const portfolios = run(() =>
+    adaptPortfolios(listBuckets(), listHoldings(), listFundQuotes(listHeldQuoteKeys()), s),
+  );
+  const view = bucketId
+    ? portfolios.find((p) => p.id === bucketId)
+    : adaptAggregate(
+        portfolios,
+        s.aggregate,
+        s.netInvested,
+        s.cashDecomp,
+        s.netInvestedForReturn,
+        s.noCostValue,
+        s.costCoverage,
+      );
+  if (!view) throw new Error(`no portfolio ${bucketId}`);
+  const r = portfolioReturn(view, mode);
+  const last = (l: { v: number }[]) => l.at(-1)?.v ?? Number.NaN;
+  // The headline is the end of the Value chart: value line less contribution line.
+  if (r.hero?.usesContribution)
+    expect(last(r.money.series) - last(r.money.netInvested)).toBeCloseTo(r.hero.pnl, 4);
+  return {
+    balance: view.totalValue,
+    gain: r.hero && Math.round(r.hero.pnl),
+    gainPct: r.hero && Number(r.hero.pnlPct.toFixed(1)),
+    timeWeighted: periodTwr(r.timeWeighted.series, r.timeWeighted.netInvested),
+    leavesOut: r.noCostFunds,
+    balanceOnly: r.balanceOnly,
+  };
+}
+/** What History shows. */
+const history = (ids = ["p1", "p2"]) =>
+  run(() => computeTransactionAnalytics(listTransactionsForBuckets(ids), { asOf: TODAY }));
+const pct = (irr: number | null) => (irr === null ? null : Number((irr * 100).toFixed(1)));
+
+/** What an agent reads, as text. */
+async function agent(tool: "read_portfolio" | "read_performance", args: object) {
+  const t = createAdvisorTools({ userId: null } as never)[tool] as unknown as {
+    execute: (args: object, opts: object) => Promise<Record<string, never>>;
+    toModelOutput: (o: { output: unknown }) => { value: string };
+  };
+  const output = await run(() => t.execute(args, {}));
+  return { output, text: t.toModelOutput({ output }).value };
+}
+
+/** Growth over the days both funds are held from `joined`, when A is held from the start. */
+const both = (a: number, b: number) => 1000 * (a + b);
+const TWR_JOINED_200 =
+  ((11.8 / 11.643) *
+    (both(11.8, 34) / both(11.8, 32.34)) *
+    (both(12.039, 35.927) / both(11.8, 34)) -
+    1) *
+  100;
+
+describe("a starting balance in the returns", () => {
+  it("a buy alone, for reference", async () => {
+    record(buyA(400));
+    expect(await screen()).toMatchObject({ gain: 396, gainPct: 3.4, leavesOut: [] });
+    expect((await screen()).timeWeighted).toBeCloseTo(3.4, 1);
+    expect(pct((await history()).irr)).toBe(3.1);
+  });
+
+  it("a buy, then a balance with a cost: counts the cost as money in", async () => {
+    record(buyA(400), balanceB(200, 32.34));
+    // ฿3,983 on ฿43,983.
+    const s = await screen();
+    expect(s).toMatchObject({ gain: 3983, gainPct: 9.1, leavesOut: [] });
+    expect(s.timeWeighted).toBeCloseTo(TWR_JOINED_200, 6);
+    const h = await history();
+    expect(pct(h.irr)).toBe(13.3);
+    expect(h.noCostFunds).toEqual([]);
+
+    const p = await agent("read_portfolio", {});
+    expect(p.text).toContain("money-weighted return +13.3%.");
+    const perf = await agent("read_performance", { range: "max" });
+    expect(perf.output.periodReturnPct).toBeCloseTo(TWR_JOINED_200, 1);
+    expect(perf.text).not.toContain("no cost");
+  });
+
+  it("a balance costed below market: the gain made before it is never one day's return", async () => {
+    record(buyA(400), balanceB(200, 20));
+    const s = await screen();
+    expect(s).toMatchObject({ gain: 16_323, gainPct: 51.6 });
+    expect(s.timeWeighted).toBeCloseTo(TWR_JOINED_200, 6);
+  });
+
+  for (const [how, given] of [
+    ["units", {}],
+    ["value", { units: null, value: 32_340 }],
+  ] as const)
+    it(`a buy, then a balance with no cost, by ${how}: leaves that fund out`, async () => {
+      record(buyA(400), balanceB(200, null, given));
+      const s = await screen();
+      expect(s).toMatchObject({ gain: 396, gainPct: 3.4, leavesOut: [B], balanceOnly: false });
+      expect(s.balance).toBeCloseTo(47_966, 4); // the balance still counts it
+      // No cost is needed for a return over time: the fund joins at its value that day.
+      expect(s.timeWeighted).toBeCloseTo(TWR_JOINED_200, 6);
+
+      const h = await history();
+      expect(pct(h.irr)).toBe(3.1);
+      expect(h.noCostFunds).toEqual([B]);
+      expect(h.marketValue).toBeCloseTo(47_966, 4);
+
+      const p = await agent("read_portfolio", {});
+      expect(p.text).toContain(
+        `money-weighted return +3.1% (leaves out 1 fund with no cost: ${B}).`,
+      );
+      expect(p.output.ledger).toMatchObject({ irrPct: 3.1, noCostFunds: [B] });
+      const perf = await agent("read_performance", { range: "max" });
+      expect(perf.output.periodReturnPct).toBeCloseTo(TWR_JOINED_200, 1);
+      expect(perf.output.noCostFunds).toEqual([B]);
+      expect(perf.text).toContain(`1 fund has no cost on record (${B}).`);
+    });
+
+  it("a balance with no cost, then a buy: leaves that fund out", async () => {
+    record(balanceB(400, null), row(A, "buy", 200, { units: 1000, amount: -11_800 }));
+    const s = await screen();
+    expect(s).toMatchObject({ gain: 239, gainPct: 2, leavesOut: [B] });
+    expect(s.timeWeighted).toBeCloseTo(
+      ((both(11.8, 34) / both(11.8, 32.34)) * (both(12.039, 35.927) / both(11.8, 34)) - 1) * 100,
+      6,
+    );
+    expect(pct((await history()).irr)).toBe(3.7); // 239 on 11,800 over 200 days
+    expect((await agent("read_portfolio", {})).text).toContain("+3.7% (leaves out 1 fund");
+  });
+
+  it("a balance with no cost alone: no return, only the balance", async () => {
+    record(balanceB(200, null));
+    const s = await screen();
+    expect(s).toMatchObject({ gain: null, leavesOut: [B], balanceOnly: true });
+    expect(s.timeWeighted).toBeCloseTo((35.927 / 32.34 - 1) * 100, 6);
+    const h = await history();
+    expect(h.irr).toBeNull();
+    expect(h.irrUnavailable).toBe("Add an average cost to see a return.");
+    const p = await agent("read_portfolio", {});
+    expect(p.text).toContain("money-weighted return n/a (Add an average cost to see a return.)");
+  });
+
+  it("cash beside a fund with no cost is still no return to show", async () => {
+    record(balanceB(200, null), bank(150, 5000));
+    expect(await screen()).toMatchObject({ gain: null, balanceOnly: true });
+    expect((await history()).irr).toBeNull();
+  });
+
+  it("says how many funds it leaves out", () => {
+    expect(noCostNote(1)).toBe("Leaves out 1 fund with no cost");
+    expect(noCostNote(2)).toBe("Leaves out 2 funds with no cost");
+  });
+});
+
+describe("money from a sale still waiting to be used", () => {
+  it("stays in the headline, as it does in the chart", async () => {
+    record(buyA(400), row(A, "sell", 10, { units: 1000, amount: 12_039 }));
+    expect(await screen()).toMatchObject({ gain: 396, gainPct: 3.4 });
+  });
+});
+
+describe("a fund with no cost, sold", () => {
+  const notProfit = async (gain = 396) => {
+    const s = await screen();
+    expect(s).toMatchObject({ gain, leavesOut: [B] });
+    const h = await history();
+    expect(h.noCostFunds).toEqual([B]);
+    return { s, h };
+  };
+
+  it("in full, and the money taken out", async () => {
+    record(buyA(400), balanceB(200, null), sellB(100, 34_000));
+    const { s, h } = await notProfit();
+    expect(s.gainPct).toBe(3.4);
+    expect(pct(h.irr)).toBe(3.1);
+    expect(s.timeWeighted).toBeCloseTo(
+      ((11.8 / 11.643) * (both(11.8, 34) / both(11.8, 32.34)) * (12.039 / 11.8) - 1) * 100,
+      6,
+    );
+  });
+
+  it("in full, and the money still waiting to be used", async () => {
+    record(buyA(400), balanceB(200, null), sellB(10, 35_927));
+    const { s } = await notProfit();
+    expect(s.timeWeighted).toBeCloseTo(TWR_JOINED_200, 6);
+  });
+
+  it("in full, and the money put into another fund: that buy is money in", async () => {
+    record(
+      buyA(400),
+      balanceB(200, null),
+      sellB(100, 34_000),
+      row(A, "buy", 98, { units: 34_000 / 11.8, amount: -34_000 }),
+    );
+    // Both buys of fund A against its value today.
+    const { s } = await notProfit(Math.round((1000 + 34_000 / 11.8) * 12.039 - 45_643));
+    expect(s.timeWeighted).toBeCloseTo(
+      ((11.8 / 11.643) * (both(11.8, 34) / both(11.8, 32.34)) * (12.039 / 11.8) - 1) * 100,
+      6,
+    );
+  });
+
+  it("in full, and the money paid into a bank account", async () => {
+    record(buyA(400), balanceB(200, null), sellB(100, 34_000), bank(95, 34_000));
+    const { h } = await notProfit();
+    expect(h.irr).toBeGreaterThan(0);
+    expect(h.irr).toBeLessThan(0.031);
+    expect(await screen(undefined, "funds")).toMatchObject({ gain: 396 });
+  });
+
+  it("in part", async () => {
+    record(buyA(400), balanceB(200, null), sellB(100, 17_000, 500));
+    const { h } = await notProfit();
+    expect(pct(h.irr)).toBe(3.1);
+  });
+
+  it("and never another fund with a cost: no return", async () => {
+    record(balanceB(200, null), sellB(100, 34_000));
+    expect(await screen()).toMatchObject({ gain: null, leavesOut: [B] });
+    expect((await history()).irr).toBeNull();
+  });
+
+  it("with a dividend before the balance, during it and after the sale", async () => {
+    const dividend = (ago: number) => row(B, "dividend", ago, { amount: 500 });
+    record(
+      buyA(400),
+      dividend(250),
+      balanceB(200, null),
+      dividend(150),
+      sellB(100, 34_000),
+      dividend(90),
+    );
+    const { h } = await notProfit();
+    expect(pct(h.irr)).toBe(3.1);
+    expect(h.incomeTotal).toBe(1500);
+  });
+});
+
+describe("a later balance", () => {
+  const restate = (ago: number, units: number, cost: number | null) =>
+    row(B, "snapshot", ago, { units, pricePerUnit: cost });
+  const moneyIn = async () =>
+    (await run(() => getPortfolioSeries("max"))).netInvested.at(-1)?.value;
+
+  it("adds nothing at the same cost, or when only the price is updated", async () => {
+    record(balanceB(300, 32.34));
+    const before = { screen: await screen(), irr: (await history()).irr };
+    record(
+      restate(250, 1000, 32.34),
+      row(B, "snapshot", 100, { units: 1000, value: 34_000 }), // no cost given: carried
+    );
+    expect(await moneyIn()).toBeCloseTo(32_340, 6);
+    expect({ screen: await screen(), irr: (await history()).irr }).toEqual(before);
+  });
+
+  it("adds only the increase in cost", async () => {
+    record(balanceB(300, 32.34), restate(100, 1500, 32.8933333333));
+    expect(await moneyIn()).toBeCloseTo(49_340, 2); // ฿17,000 more
+    const s = await screen();
+    expect(s.gain).toBe(Math.round(1500 * 35.927 - 49_340));
+    // The units it adds enter at their value that day, so the return is the fund's own.
+    expect(s.timeWeighted).toBeCloseTo((35.927 / 32.34 - 1) * 100, 6);
+    const h = await history();
+    expect(h.contributions.totalInvested).toBeCloseTo(49_340, 2);
+    expect(pct(h.irr)).toBeGreaterThan(8);
+    expect(pct(h.irr)).toBeLessThan(25);
+  });
+
+  it("that gives the missing cost brings the fund in from that day", async () => {
+    record(buyA(400), balanceB(200, null), restate(100, 1000, 30));
+    const s = await screen();
+    expect(s).toMatchObject({ gain: 396 + 5927, leavesOut: [] });
+    expect(s.timeWeighted).toBeCloseTo(TWR_JOINED_200, 6);
+    expect((await history()).noCostFunds).toEqual([]);
+    // No fund lacks a cost now, so an agent isn't told that one does.
+    const { output, text } = await agent("read_performance", { range: "1y" });
+    expect(output).not.toHaveProperty("noCostFunds");
+    expect(text).not.toMatch(/no cost/);
+  });
+
+  it("counts buys made on top of a balance with no cost once, when the cost arrives", async () => {
+    record(
+      balanceB(300, null),
+      row(B, "buy", 200, { units: 100, amount: -3234 }),
+      restate(100, 1100, 32.34),
+    );
+    expect(await moneyIn()).toBeCloseTo(35_574, 6);
+    expect((await history()).contributions.totalInvested).toBeCloseTo(35_574, 6);
+  });
+});
+
+describe("one fund in two portfolios, its cost known in one", () => {
+  it("leaves out only the part with no cost", async () => {
+    record(balanceB(200, 32.34), balanceB(200, null, { bucketId: "p2" }));
+    expect(await screen()).toMatchObject({ gain: 3587, leavesOut: [B], balance: 71_854 });
+    expect(await screen("p1")).toMatchObject({ gain: 3587, leavesOut: [] });
+    expect(await screen("p2")).toMatchObject({ gain: null, leavesOut: [B] });
+    const all = await agent("read_portfolio", {});
+    expect(all.text).toMatch(/- p1: .*money-weighted; /);
+    expect(all.text).toMatch(/- p2: .*return n\/a/);
+    const p2 = await agent("read_portfolio", { portfolio: "p2" });
+    expect(p2.text).toContain("Add an average cost to see a return.");
+    // The position page has no full cost line to draw.
+    expect((await run(() => getHoldingValueSeries(B, "max"))).costKnown).toBe(false);
+  });
+});
+
+describe("a balance brought in before its fund has a price", () => {
+  it("enters the time-weighted return in full on the day it gets one", async () => {
+    newContext({
+      [A]: PATHS[A],
+      [B]: [
+        [150, 34],
+        [20, 35.927],
+      ],
+    });
+    record(buyA(400), balanceB(200, null));
+    const s = await screen();
+    expect(s.gain).toBe(396);
+    expect(s.timeWeighted).toBeCloseTo(
+      ((11.8 / 11.643) * (both(12.039, 35.927) / both(11.8, 34)) - 1) * 100,
+      6,
+    );
+  });
+
+  it("doesn't turn a cost carried until then into one day's return", async () => {
+    newContext({
+      [A]: PATHS[A],
+      [B]: [
+        [150, 34],
+        [20, 35.927],
+      ],
+    });
+    record(buyA(400), balanceB(200, 20));
+    expect((await screen()).timeWeighted).toBeCloseTo(
+      ((11.8 / 11.643) * (both(12.039, 35.927) / both(11.8, 34)) - 1) * 100,
+      6,
+    );
+  });
+});
+
+// ── Any ledger ───────────────────────────────────────────────────────────────
+
+/** Deterministic random numbers, so a failing seed can be replayed. */
+function rng(seed: number) {
+  let s = seed;
+  return () => {
+    s = (s * 1_664_525 + 1_013_904_223) % 4_294_967_296;
+    return s / 4_294_967_296;
+  };
+}
+
+describe("any ledger of balances and trades at the market price", () => {
+  const kinds = ["buy", "buy", "opening", "snapshot", "sell"] as const;
+  function randomLedger(seed: number, priceAt: (ago: number) => number, sells: boolean) {
+    const r = rng(seed);
+    const pick = <T>(xs: readonly T[]) => xs[Math.floor(r() * xs.length)];
+    return Array.from({ length: 3 + Math.floor(r() * 8) }, () => {
+      const kind = pick(sells ? kinds : kinds.slice(0, 4));
+      const ago = 60 + Math.floor(r() * 300);
+      const units = 10 + Math.floor(r() * 90);
+      const price = priceAt(ago);
+      const bucketId = pick(["p1", "p2"]);
+      const fund = pick([A, B]);
+      if (kind === "opening" || kind === "snapshot")
+        return row(fund, kind, ago, { bucketId, units, pricePerUnit: r() < 0.4 ? null : price });
+      return row(fund, kind, ago, {
+        bucketId,
+        units,
+        amount: (kind === "sell" ? 1 : -1) * units * price,
+      });
+    });
+  }
+
+  it("shows no gain when no price ever moved", async () => {
+    let leftOut = 0;
+    for (let seed = 1; seed <= 80; seed++) {
+      newContext({ [A]: [[420, 10]], [B]: [[420, 10]] });
+      const rows = randomLedger(seed, () => 10, true);
+      // A sale of more than was held has no right answer.
+      const ledger = rows.map((t, id) => ({ ...t, id, amount: t.amount ?? 0 }) as LedgerTxn);
+      if (reduceLots(ledger).warnings.some((w) => w.code === "oversell")) continue;
+      record(...rows);
+      const h = await history();
+      const s = await screen();
+      if (s.leavesOut.length > 0) leftOut++;
+      expect([seed, s.gain ?? 0]).toEqual([seed, expect.closeTo(0, 6)]);
+      expect([seed, s.timeWeighted ?? 0]).toEqual([seed, expect.closeTo(0, 6)]);
+      expect([seed, h.irr ?? 0]).toEqual([seed, expect.closeTo(0, 6)]);
+    }
+    expect(leftOut).toBeGreaterThan(5);
+  }, 60_000);
+
+  it("returns over time what the market did, whatever the balances cost", async () => {
+    const path: Path = [
+      [420, 10],
+      [340, 11],
+      [270, 9],
+      [180, 13],
+      [90, 12],
+      [30, 14],
+    ];
+    for (let seed = 1; seed <= 25; seed++) {
+      newContext({ [A]: path, [B]: path });
+      // Costs unrelated to the price that day; buys at the price.
+      const r = rng(seed * 7);
+      const rows = randomLedger(seed, (ago) => navOn(path, ago), false).map((t) =>
+        t.pricePerUnit ? { ...t, pricePerUnit: 1 + r() * 20 } : t,
+      );
+      record(...rows);
+      const first = Math.max(
+        ...rows.map((t) => Math.round((Date.parse(TODAY) - Date.parse(t.tradeDate)) / 86_400_000)),
+      );
+      const s = await screen();
+      expect([seed, s.timeWeighted]).toEqual([
+        seed,
+        expect.closeTo((14 / navOn(path, first) - 1) * 100, 6),
+      ]);
+    }
+  }, 60_000);
+});

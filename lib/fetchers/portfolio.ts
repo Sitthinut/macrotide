@@ -10,6 +10,7 @@ import type { Plan } from "@/lib/db/queries/plan";
 import type { FundQuote } from "@/lib/db/queries/quotes";
 import type { UsSecurityDetail } from "@/lib/db/queries/us-detail";
 import type { LookThrough } from "@/lib/portfolio/health";
+import type { CostCoverage } from "@/lib/portfolio/lots";
 import { symbolLabels } from "@/lib/portfolio/symbol-label";
 import { invalidate, useResource } from "./swr";
 import { writeFetch } from "./write";
@@ -133,9 +134,15 @@ export interface PortfolioSeriesResponse {
   /** Cumulative external money in (the contribution line), same dates as aggregate. */
   netInvested: PortfolioSeriesPoint[];
   netInvestedByBucket: Record<string, PortfolioSeriesPoint[]>;
-  /** Contribution line for the time-weighted return (full proceeds at a walk-away sale). */
+  /** Flow line for the time-weighted return, every move at market value. */
   netInvestedForReturn: PortfolioSeriesPoint[];
   netInvestedForReturnByBucket: Record<string, PortfolioSeriesPoint[]>;
+  /** Value of the funds in `aggregate` whose cost is unknown, same dates. */
+  noCostValue: PortfolioSeriesPoint[];
+  noCostValueByBucket: Record<string, PortfolioSeriesPoint[]>;
+  /** Which funds a return on cost covers. */
+  costCoverage: CostCoverage;
+  costCoverageByBucket: Record<string, CostCoverage>;
   /** In-transit settlement cash included in `aggregate` per date. */
   cash: PortfolioSeriesPoint[];
   /** Cash decomposition for the return-mode pill (#149) — value + contributions, all vs reserved. */
@@ -232,6 +239,8 @@ export interface HoldingSeriesResponse {
   value: HoldingSeriesPoint[];
   /** Remaining cost basis per date (what you've put in, net of sells). */
   costBasis: HoldingSeriesPoint[];
+  /** False when `costBasis` misses units with no known cost on any plotted date. */
+  costKnown: boolean;
   asOf: string | null;
   /** Latest date valued from trade-implied prices / cost-carry, or null. */
   estimatedThrough: string | null;

@@ -178,6 +178,7 @@ async function expectAllEqualsSum(method: CostBasisMethod) {
   for (const [i, p] of chart.aggregate.entries()) {
     close(p.value, sum(alone.map((c) => at(c.aggregate, p.date)?.value ?? 0)));
     close(chart.netInvested[i].value, sum(alone.map((c) => at(c.netInvested, p.date)?.value ?? 0)));
+    close(chart.noCostValue[i].value, sum(alone.map((c) => at(c.noCostValue, p.date)?.value ?? 0)));
   }
   const held = await Promise.all(
     [...new Set(listAll().map((t) => tickerKey(t.ticker)))].map((t) =>
@@ -485,8 +486,8 @@ describe("a cash account named in different capitals", () => {
     const counted = await figures();
     reserve("Épargne");
     const reserved = await figures();
-    expect(counted).toMatchObject({ value: 1350, contributed: 1200, total: 1350 });
-    expect(reserved).toMatchObject({ reserved: 1200, reservedContributed: 1200, invested: 0 });
+    expect(counted).toMatchObject({ value: 1350, contributed: 1300, total: 1350 });
+    expect(reserved).toMatchObject({ reserved: 1200, reservedContributed: 1200, invested: 100 });
 
     ctx = newContext();
     run(() =>
@@ -622,12 +623,15 @@ describe("the all-portfolios view of any ledger", () => {
           const { all } = await expectAllEqualsSum(method);
           if (all.positions.some((p) => p.costBasis === null)) unknown++;
           // The return comes from every portfolio's flows together, ending on the
-          // summed value (cash accounts contribute their own flows, so fund-only here).
+          // summed value (cash accounts contribute their own flows, so fund-only here),
+          // without the positions whose cost is unknown.
           if (all.irr !== null && !listAll().some((t) => t.quoteSource === "cash")) {
             const flows = run(() =>
               txnsToCashFlows(IDS.flatMap(listTransactionsByBucket) as never),
             );
-            const rate = xirr([...flows, { date: TODAY, amount: all.marketValue ?? 0 }]);
+            const noCost = await run(() => getPortfolioSeries("3mo"));
+            const value = (all.marketValue ?? 0) - (noCost.noCostValue.at(-1)?.value ?? 0);
+            const rate = xirr([...flows, { date: TODAY, amount: value }]);
             expect((1 + all.irr) / (1 + (rate ?? Number.NaN))).toBeCloseTo(1, 5);
             returns++;
           }

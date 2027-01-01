@@ -127,6 +127,8 @@ export function usePortfolioView(range: SeriesRange = "6mo") {
             series?.netInvested,
             series?.cashDecomp,
             series?.netInvestedForReturn,
+            series?.noCostValue,
+            series?.costCoverage,
           )
         : null,
     [portfolios, series],

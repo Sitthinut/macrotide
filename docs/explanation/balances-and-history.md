@@ -1,6 +1,6 @@
 # Balances and History
 
-*Last updated: 2026-12-31*
+*Last updated: 2027-01-02*
 
 How the two ways of recording a portfolio — stating a **Balance** and logging a
 **trade** — fit together, and exactly what the app does with each. This is the
@@ -93,11 +93,19 @@ these are how it *behaves* — kept current here.)
   price). Because the market can't touch your average cost, a value-only
   restatement and graceful degradation (held, but cost unknown) both fall out for
   free — neither can corrupt the other.
-- **Money-weighted return counts only real cash flows.** Whether an entry enters
-  the return is decided by its kind: a buy, a sell, a cash dividend, and a *costed*
-  starting balance are external cash flows; a restatement, a split, a reinvested
-  dividend, and an uncosted balance / transfer-in move no outside money and are
-  excluded. Letting a restatement count would corrupt the return.
+- **A Balance is money put in, never profit.** Every return measured on cost (the
+  headline, the Value chart, the money-weighted return) counts a Balance's *increase in
+  cost basis* as money added that day. Restating at the same cost adds ฿0. A buy, a sell
+  and a cash dividend count at their amount; a split and a reinvested dividend move no
+  outside money.
+- **A fund with no cost is left out of those returns**, both its value and its flows, and
+  the app says so beside the figure ("Leaves out 1 fund with no cost"). With no cost there
+  is nothing to measure a gain against: counting its value would read as pure profit. Its
+  sale and dividends stay out too, and it joins on the day a Balance gives its cost. Your
+  total value always includes it. When no fund in view has a cost, the return shows "—".
+- **The time-weighted return needs no cost.** It counts every fund, and a Balance brings
+  its units in at their *market value that day*, so neither the balance nor a gain made
+  before it reads as performance.
 
 ## Two ways to record — pick what your source gives you
 
@@ -181,7 +189,7 @@ gain        = current value − cost basis    ← value comes from the live NAV
 | You record… | What the app does |
 |---|---|
 | **First Balance, with avg cost** | Starting balance; invested = units × avg cost |
-| **First Balance, units only** | Held, but **cost unknown** — gains and return stay blank until you add a cost (the app won't invent one) |
+| **First Balance, units only** | Held, but **cost unknown**: its gain stays blank and the returns on cost leave it out until you add one (the app won't invent it) |
 | **Later Balance — more units / higher avg cost** | Counts only the **increase** in cost basis = the money you added |
 | **Later Balance — price moved, avg cost unchanged** | Contributes **฿0** (a pure market move adds nothing to invested) |
 | **Later Balance — value only, no avg cost given** | Carries the prior average cost forward; extra units assumed bought at that cost |
@@ -212,7 +220,7 @@ or derived:
 | You provide | Units become | Avg cost | What you can see |
 |---|---|---|---|
 | **units** + avg cost | as entered | as entered | value, gains, and return |
-| **units** only | as entered | — | held, but **cost-unknown** — gains & return blank until you add a cost |
+| **units** only | as entered | — | held, but **cost-unknown**: gain blank, and left out of the returns on cost until you add one |
 | **value** only | `value ÷ NAV(date)` | — | held, cost-unknown |
 | **value** + avg cost | `value ÷ NAV(date)` | as entered | cost basis = units × avg cost; gains work |
 | **value** + invested ฿ total *(an import showing value & P/L, or a cost total)* | `value ÷ NAV(date)` | *derived at the fold* from `cost total ÷ units` | gains & return work — the invested total is the stored fact, the per-unit cost self-corrects |

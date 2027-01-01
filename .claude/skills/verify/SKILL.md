@@ -52,7 +52,7 @@ money-weighted. Before calling a mismatch a bug, read the doc that defines the f
 |---|---|
 | Shared names | A fund also held in Main counts as one holding in concentration. Its cash account stays separate from Main's account of the same name, and its own two spellings are one account |
 | Only reserved cash | The balance shows, with no return, gain or loss |
-| Sold, custom, and value only | The sold fund is gone but its gain stays. The custom asset uses its latest recorded price. The K-FIXED balance, entered as a value with no cost, has units, and its value is never counted as a gain |
+| Sold, custom, and value only | The sold fund is gone but its gain stays. The custom asset uses its latest recorded price. The K-FIXED balance, entered as a value with no cost, has units, and its value is never counted as a gain: the headline, History and the agent leave it out of the return and say so |
 | Closed fund | Marked closed, valued at its last price |
 | Experiment | It has no target of its own: every place says the same about that |
 

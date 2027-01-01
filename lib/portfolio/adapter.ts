@@ -23,6 +23,7 @@ import type {
   UserJournal,
 } from "@/lib/static/types";
 import { type EstimatedPrice, retiredFallbackPrice } from "./estimated-price";
+import type { CostCoverage } from "./lots";
 
 const DEFAULT_RISK: RiskBand = "balanced";
 const ASSET_CLASSES: AssetClass[] = ["equity", "bond", "mixed", "alternative", "cash"];
@@ -312,6 +313,8 @@ export function adaptBucket(
   rawCashDecomp?: RawCashDecomp,
   rawNetInvestedForReturn?: { date: string; value: number }[],
   fxRates?: FxRates,
+  rawNoCostValue?: { date: string; value: number }[],
+  costCoverage?: CostCoverage,
 ): Portfolio {
   const holdings = bucketHoldings.map((h) => holdingFromDb(h, quotes, fxRates, bucket.noTarget));
   const totalValue = holdings.reduce((s, h) => s + h.value, 0);
@@ -340,6 +343,8 @@ export function adaptBucket(
     series: toSeriesPoints(rawSeries),
     netInvested: toSeriesPoints(rawNetInvested),
     netInvestedForReturn: toSeriesPoints(rawNetInvestedForReturn),
+    noCostValue: toSeriesPoints(rawNoCostValue),
+    costCoverage,
     cashDecomp: toCashDecomp(rawCashDecomp),
     holdings,
   };
@@ -352,6 +357,8 @@ export interface SeriesBundle {
   netInvestedByBucket?: Record<string, { date: string; value: number }[]>;
   netInvestedForReturn?: { date: string; value: number }[];
   netInvestedForReturnByBucket?: Record<string, { date: string; value: number }[]>;
+  noCostValueByBucket?: Record<string, { date: string; value: number }[]>;
+  costCoverageByBucket?: Record<string, CostCoverage>;
   cashDecomp?: RawCashDecomp;
   cashDecompByBucket?: Record<string, RawCashDecomp>;
 }
@@ -374,6 +381,8 @@ export function adaptPortfolios(
       series?.cashDecompByBucket?.[b.id],
       series?.netInvestedForReturnByBucket?.[b.id],
       fxRates,
+      series?.noCostValueByBucket?.[b.id],
+      series?.costCoverageByBucket?.[b.id],
     ),
   );
 }
@@ -384,6 +393,8 @@ export function adaptAggregate(
   rawNetInvested?: { date: string; value: number }[],
   rawCashDecomp?: RawCashDecomp,
   rawNetInvestedForReturn?: { date: string; value: number }[],
+  rawNoCostValue?: { date: string; value: number }[],
+  costCoverage?: CostCoverage,
 ): AggregatePortfolio {
   const allHoldings = portfolios.flatMap((p) => p.holdings);
   const totalValue = portfolios.reduce((s, p) => s + p.totalValue, 0);
@@ -404,6 +415,8 @@ export function adaptAggregate(
     series: toSeriesPoints(rawSeries),
     netInvested: toSeriesPoints(rawNetInvested),
     netInvestedForReturn: toSeriesPoints(rawNetInvestedForReturn),
+    noCostValue: toSeriesPoints(rawNoCostValue),
+    costCoverage,
     cashDecomp: toCashDecomp(rawCashDecomp),
     target: { equity: 70, bond: 20, alternative: 7, cash: 3 },
   };

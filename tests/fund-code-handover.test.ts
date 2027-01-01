@@ -776,7 +776,7 @@ describe("a retired class with no NAV of its own yet", () => {
     });
     const v = await valuations("b1");
     expect(v.marketValue).toBeNull();
-    expect(v.irrUnavailable).toMatch(/Waiting on a current price/);
+    expect(v.irrUnavailable).toMatch(/Add an average cost/);
     expect(v.estimated).toEqual([]);
   });
 

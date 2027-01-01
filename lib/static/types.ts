@@ -2,6 +2,7 @@
 
 import type { EstimatedPrice } from "@/lib/portfolio/estimated-price";
 import type { FundClosure } from "@/lib/portfolio/fund-closure";
+import type { CostCoverage } from "@/lib/portfolio/lots";
 import type { TargetRules } from "@/lib/portfolio/target-rules";
 
 export type AssetClass = "equity" | "bond" | "mixed" | "alternative" | "cash" | "unknown";
@@ -167,8 +168,12 @@ export interface Portfolio {
   series: SeriesPoint[];
   /** Cumulative external money in (the chart's contribution line), same dates as `series`. Absent in static placeholder data. */
   netInvested?: SeriesPoint[];
-  /** Contribution line for the time-weighted return (full proceeds at a walk-away sale). Absent in static placeholder data. */
+  /** Flow line for the time-weighted return, every move at market value. Absent in static placeholder data. */
   netInvestedForReturn?: SeriesPoint[];
+  /** Value of the funds in `series` whose cost is unknown, same dates. Absent in static placeholder data. */
+  noCostValue?: SeriesPoint[];
+  /** Which funds a return on cost covers. Absent until the value series loads. */
+  costCoverage?: CostCoverage;
   /** Cash decomposition for the return-mode pill (#149). Absent in static placeholder data. */
   cashDecomp?: CashDecomp;
   holdings: Holding[];
@@ -185,8 +190,12 @@ export interface AggregatePortfolio {
   series: SeriesPoint[];
   /** Cumulative external money in (the chart's contribution line), same dates as `series`. Absent in static placeholder data. */
   netInvested?: SeriesPoint[];
-  /** Contribution line for the time-weighted return (full proceeds at a walk-away sale). Absent in static placeholder data. */
+  /** Flow line for the time-weighted return, every move at market value. Absent in static placeholder data. */
   netInvestedForReturn?: SeriesPoint[];
+  /** Value of the funds in `series` whose cost is unknown, same dates. Absent in static placeholder data. */
+  noCostValue?: SeriesPoint[];
+  /** Which funds a return on cost covers. Absent until the value series loads. */
+  costCoverage?: CostCoverage;
   /** Cash decomposition for the return-mode pill (#149). Absent in static placeholder data. */
   cashDecomp?: CashDecomp;
   target: { equity: number; bond: number; alternative: number; cash: number };

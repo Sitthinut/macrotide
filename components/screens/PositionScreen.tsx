@@ -321,13 +321,21 @@ function PositionScreenInner({
                   tone={irr == null ? "neutral" : irr >= 0 ? "up" : "down"}
                   caption={
                     irr != null
-                      ? "money-weighted"
+                      ? a?.noCostFunds.length
+                        ? "money-weighted. Leaves out units with no cost."
+                        : "money-weighted"
                       : (a?.irrUnavailable ?? "Return appears after about a month of activity.")
                   }
                 />
                 <Stat
                   label="INVESTED"
-                  value={<PrivateAmount>{fmtTHBClean(a?.costBasisTotal ?? 0)}</PrivateAmount>}
+                  value={
+                    pos && costBasis == null && !a?.costBasisTotal ? (
+                      "—"
+                    ) : (
+                      <PrivateAmount>{fmtTHBClean(a?.costBasisTotal ?? 0)}</PrivateAmount>
+                    )
+                  }
                   caption="cost basis"
                 />
                 <Stat
@@ -372,7 +380,7 @@ function PositionScreenInner({
             <div style={{ padding: "0 4px" }}>
               <NavChart
                 data={valueData}
-                investedData={isCash ? [] : costData}
+                investedData={isCash || !vs?.costKnown ? [] : costData}
                 height={NAV_CHART_HEIGHT}
                 seriesLabel={isCash ? "Balance" : "Value"}
                 valuesHidden={valuesHidden}

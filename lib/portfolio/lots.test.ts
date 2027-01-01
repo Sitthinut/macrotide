@@ -486,7 +486,9 @@ describe.each(METHODS)("reduceLots — rules shared by both methods (%s)", (meth
       { id: 3, kind: "dividend", amount: 5 },
       { id: 4, kind: "fee", amount: -2 },
     );
-    expect(r).toEqual({
+    const { returnEntries, ...rest } = r;
+    expect(returnEntries.map((e) => [e.leftOut, e.costAdded])).toEqual(Array(4).fill([false, 0]));
+    expect(rest).toEqual({
       method,
       positions: [{ ticker: A, units: 6, costBasis: 60, avgCost: 10 }],
       positionsByBucket: [{ bucketId: "", ticker: A, units: 6, costBasis: 60, avgCost: 10 }],
@@ -524,6 +526,7 @@ describe.each(METHODS)("reduceLots — rules shared by both methods (%s)", (meth
           ],
         ],
       ]),
+      costCoverage: { noCostFunds: [], hasKnownCost: true },
     });
   });
 

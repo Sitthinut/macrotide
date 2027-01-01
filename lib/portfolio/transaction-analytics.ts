@@ -25,6 +25,7 @@ import {
   reduceLots,
   type TxnKind,
 } from "./lots";
+import { ADD_COST_NOTE } from "./return-view";
 import { cashContributionFlows } from "./settlement-cash";
 import { isTxnKind } from "./txn-import";
 import { type CashFlow, txnsToCashFlows, xirr } from "./xirr";
@@ -57,10 +58,15 @@ export interface TransactionAnalytics {
   costBasisTotal: number;
   /** Current market value of still-held units in THB, or null if unpriced. */
   marketValue: number | null;
-  /** Money-weighted (annualized) return as a decimal, or null when undefined. */
+  /**
+   * Money-weighted (annualized) return as a decimal, or null when undefined. Leaves out
+   * the funds in `noCostFunds`, both their value and their flows.
+   */
   irr: number | null;
   /** Why IRR is null, for the UI empty state (null when irr is present). */
   irrUnavailable: string | null;
+  /** Codes of the funds `irr` leaves out because their cost was never given. */
+  noCostFunds: string[];
   /** Currencies whose FX rate couldn't be resolved (terminal value degraded). */
   missingFx: string[];
   /**
@@ -180,6 +186,8 @@ export async function computeTransactionAnalytics(
   let marketValue: number | null = null;
   let irr: number | null = null;
   let irrUnavailable: string | null = null;
+  const { noCostFunds, hasKnownCost } = lots.costCoverage;
+  const nothingToMeasure = noCostFunds.length > 0 && !hasKnownCost;
   const missingFx: string[] = [];
   const estimatedPrices: EstimatedPrice[] = [];
 
@@ -207,7 +215,9 @@ export async function computeTransactionAnalytics(
     let total = 0;
     let cashValue = 0; // THB value of ALL cash positions — dropped from the RETURN terminal in mode B
     let reservedCashValue = 0; // reserved cash — ALWAYS dropped from the return terminal
+    let noCostValue = 0; // held at an unknown cost, ALWAYS dropped from the return terminal
     const unpriced = new Set<string>();
+    const unpricedInReturn = new Set<string>();
     for (const p of held) {
       const source = sourceOf(p);
       // Cash is priced at 1.0 in its currency; manual uses the latest recorded
@@ -234,29 +244,33 @@ export async function computeTransactionAnalytics(
       const rate = fx.rateOn(currencyOf(p), opts.asOf);
       if (nav === undefined || rate === null) {
         unpriced.add(p.ticker);
+        if (p.costBasis !== null) unpricedInReturn.add(p.ticker);
         continue;
       }
       const thb = p.units * nav * rate;
       total += thb;
-      if (source === "cash") {
+      if (p.costBasis === null) {
+        noCostValue += thb;
+      } else if (source === "cash") {
         cashValue += thb;
         if (reservedAccounts?.has(cashAccountKey(p.bucketId, p.ticker))) reservedCashValue += thb;
       }
     }
 
-    if (unpriced.size > 0) {
-      // A missing price must NOT masquerade as a zero terminal value (that would
-      // read as a total loss). Refuse to compute rather than mislead.
-      marketValue = null;
+    // Net worth always includes cash and the funds with no cost. A missing price must
+    // NOT masquerade as a zero value (that would read as a total loss), so refuse to
+    // compute rather than mislead.
+    marketValue = unpriced.size > 0 ? null : total;
+    if (unpricedInReturn.size > 0) {
       irrUnavailable =
-        unpriced.size === 1
+        unpricedInReturn.size === 1
           ? "Waiting on a current price for 1 holding."
-          : `Waiting on current prices for ${unpriced.size} holdings.`;
+          : `Waiting on current prices for ${unpricedInReturn.size} holdings.`;
     } else {
-      // Net worth always includes cash; the RETURN terminal drops reserved cash always,
-      // and the rest of the cash too in mode B (sidecar).
-      marketValue = total;
-      const returnTerminal = total - (countUninvestedCash ? reservedCashValue : cashValue);
+      // The RETURN terminal drops reserved cash and funds with no cost always, and the
+      // rest of the cash too in mode B (sidecar).
+      const returnTerminal =
+        total - noCostValue - (countUninvestedCash ? reservedCashValue : cashValue);
       ({ irr, irrUnavailable } = solveIrr(
         txns,
         { date: opts.asOf, amount: returnTerminal },
@@ -264,6 +278,12 @@ export async function computeTransactionAnalytics(
         cashFlows,
       ));
     }
+  }
+
+  // Cash alone has no return worth stating, so without one fund of known cost there is none.
+  if (nothingToMeasure) {
+    irr = null;
+    irrUnavailable = `${ADD_COST_NOTE}.`;
   }
 
   return {
@@ -279,6 +299,7 @@ export async function computeTransactionAnalytics(
     marketValue,
     irr,
     irrUnavailable,
+    noCostFunds: [...new Set(noCostFunds.map((ticker) => codeOf({ ticker }).ticker))],
     missingFx,
     estimatedPrices: estimatedPrices.map(codeOf),
   };

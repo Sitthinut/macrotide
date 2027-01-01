@@ -50,6 +50,8 @@ A withdrawal removes only the proceeds' **cost basis** (return of capital), neve
 
 This cost-basis rule is right for the **money-weighted** contribution line, but the **time-weighted** return needs the opposite: a walk-away exit must strip the *full proceeds* (the market value that actually left) or the realized gain reads as a phantom market loss. So the fold emits a parallel `returnFlows` series — identical except expiries leave at full proceeds — that feeds TWR only (see the Picks table, *TWR walk-away*).
 
+> **Refined since:** a Balance is an external flow too. It moves the contribution line by its increase in cost basis, and `returnFlows` by the market value of the units it adds. A fund with no known cost is left out of the contribution line and of the value measured against it, so its sale is money in at face instead of capital coming back. See the Picks table, *A Balance enters the time-weighted return at market value* and *A fund with no known cost is left out of the returns on cost*.
+
 ### 5. Window-rebased chart, money-weighted return pill
 
 A **clipped** range (the series carries pre-window state) rebases both lines to the window start, so "1M" answers *"how did I do this month"*; **All** keeps absolute lifetime levels.

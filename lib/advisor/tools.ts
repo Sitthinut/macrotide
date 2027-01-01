@@ -439,6 +439,7 @@ async function buildReadout(
     income: round(a.incomeTotal),
     irrPct: a.irr == null ? null : round(a.irr * 100, 1),
     irrUnavailable: a.irrUnavailable,
+    ...(a.noCostFunds.length > 0 ? { noCostFunds: a.noCostFunds } : {}),
   });
 
   const ledger =
@@ -596,6 +597,7 @@ async function buildBucketSummary(
     realized: a ? round(a.realizedTotal) : null,
     irrPct: a?.irr == null ? null : round(a.irr * 100, 1),
     irrUnavailable: a?.irrUnavailable ?? null,
+    ...(a?.noCostFunds.length ? { noCostFunds: a.noCostFunds } : {}),
   };
 }
 
@@ -609,7 +611,8 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       "weighted) expense ratio, concentration (largest holding, top-3, HHI), " +
       "and cash drag. ALSO returns lifetime ledger analytics — money invested " +
       "(contributions), realized gains/losses, income (dividends), and the " +
-      "money-weighted (annualized) return — plus a flag for any custom, " +
+      "money-weighted (annualized) return (without the funds in `noCostFunds`, whose " +
+      "cost was never given: say so beside the figure) — plus a flag for any custom, " +
       "self-priced holdings. Use this before answering anything about how " +
       "they're doing, their mix, fees, concentration, realized/unrealized " +
       "gains, or rebalancing. Numbers are computed deterministically from the " +
@@ -770,7 +773,8 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       "period return is then scoped to just that portfolio, still compared to " +
       "the same indices.\n" +
       "The return is the one the app's chart shows: money added or taken out doesn't count " +
-      "as gain or loss, and cash the user reserved is left out. Never work a return out from " +
+      "as gain or loss, a fund added as a balance counts from its value that day, and cash " +
+      "the user reserved is left out. Never work a return out from " +
       "startValue and endValue, which include both. read_portfolio's is another figure: " +
       "money-weighted, a year, since the start.",
     inputSchema: z.object({
@@ -800,6 +804,10 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         asOf,
         cashDecomp,
         cashDecompByBucket,
+        noCostValue,
+        noCostValueByBucket,
+        costCoverage,
+        costCoverageByBucket,
       } = await getPortfolioSeries(r, {
         reservedAccounts: reservedAccountKeys(listEarmarks()),
       });
@@ -809,6 +817,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       let series = aggregate;
       let moneyIn = netInvestedForReturn;
       let decomp: typeof cashDecomp | undefined = cashDecomp;
+      let noCost = { value: noCostValue, funds: costCoverage.noCostFunds };
       let scope: { bucketId: string; name: string } | null = null;
       if (portfolio) {
         const bucket = resolveBucket(listBuckets(), portfolio);
@@ -823,6 +832,10 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         series = perBucket[bucket.id] ?? [];
         moneyIn = netInvestedForReturnByBucket[bucket.id] ?? [];
         decomp = cashDecompByBucket[bucket.id];
+        noCost = {
+          value: noCostValueByBucket[bucket.id] ?? [],
+          funds: costCoverageByBucket[bucket.id]?.noCostFunds ?? [],
+        };
         scope = { bucketId: bucket.id, name: bucket.name };
       }
 
@@ -896,6 +909,9 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         benchmarks,
         scope,
         ...(reservedCashLeftOut ? { reservedCashLeftOut } : {}),
+        ...(noCost.funds.length > 0 && noCost.value.some((p) => p.value > 0)
+          ? { noCostFunds: noCost.funds }
+          : {}),
         message:
           `${scope ? `"${scope.name}" portfolio` : "Portfolio"} ${fmt(periodReturnPct)} over ${r} ` +
           `(${first.date}→${last.date}). ` +

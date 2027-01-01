@@ -52,14 +52,7 @@ import { DetailStackProvider, useDetailStack } from "@/lib/nav/detail-stack";
 import { feeCreepKey } from "@/lib/portfolio/action-item-key";
 import { REASON_CHIPS, type ReasonChip } from "@/lib/portfolio/action-item-resurface";
 import { formatTooltipDate, NAV_CHART_HEIGHT, seriesReturnPct } from "@/lib/portfolio/adapter";
-import {
-  applyCashMode,
-  type CashMode,
-  returnValue as cashReturnValue,
-  excludedCashCost,
-  onlyExcludedCash,
-  uninvestedCash,
-} from "@/lib/portfolio/cash-mode";
+import { type CashMode, uninvestedCash } from "@/lib/portfolio/cash-mode";
 import { canLogScale } from "@/lib/portfolio/chart-scale";
 import { buildNamedChecks, type NamedCheck } from "@/lib/portfolio/checks";
 import { cashAccountKey } from "@/lib/portfolio/earmarks";
@@ -76,7 +69,7 @@ import {
   holdingKind,
 } from "@/lib/portfolio/holding-taxonomy";
 import { performanceDisclaimer } from "@/lib/portfolio/performance-disclaimer";
-import { heroReturn } from "@/lib/portfolio/returns-breakdown";
+import { ADD_COST_NOTE, noCostNote, portfolioReturn } from "@/lib/portfolio/return-view";
 import { holdingColor } from "@/lib/portfolio/risk-palette";
 import { symbolCode } from "@/lib/portfolio/symbol-label";
 import { viewTargetId } from "@/lib/portfolio/target-scope";
@@ -529,6 +522,8 @@ interface ViewPortfolio {
   series: { d: string; v: number }[];
   netInvested: { d: string; v: number }[];
   netInvestedForReturn: { d: string; v: number }[];
+  noCostValue?: Portfolio["noCostValue"];
+  costCoverage?: Portfolio["costCoverage"];
   cashDecomp?: Portfolio["cashDecomp"];
   totalValue: number;
   initialInvestment: number;
@@ -717,6 +712,8 @@ const TERM_DEFS = {
   mix: "How your money splits between invested funds and cash over time. The shares move with the market and your trades, not just decisions you made.",
   invested:
     "The dotted line is your net contributions: money in minus money out. The shaded gap to your value is your gain, or a loss when value falls below it.",
+  noCost:
+    "A gain is value minus cost, so a fund with no average cost is left out of this line. Your balance still counts it. Add its average cost to bring it in.",
 };
 
 // A jargon term in the chart caption: a dotted-underline word that opens its
@@ -981,6 +978,8 @@ function PortfolioScreenInner({
         series: aggregate.series,
         netInvested: aggregate.netInvested ?? [],
         netInvestedForReturn: aggregate.netInvestedForReturn ?? aggregate.netInvested ?? [],
+        noCostValue: aggregate.noCostValue,
+        costCoverage: aggregate.costCoverage,
         cashDecomp: aggregate.cashDecomp,
         totalValue: aggregate.totalValue,
         initialInvestment: aggregate.initialInvestment,
@@ -996,6 +995,8 @@ function PortfolioScreenInner({
       series: activePf.series,
       netInvested: activePf.netInvested ?? [],
       netInvestedForReturn: activePf.netInvestedForReturn ?? activePf.netInvested ?? [],
+      noCostValue: activePf.noCostValue,
+      costCoverage: activePf.costCoverage,
       cashDecomp: activePf.cashDecomp,
       totalValue: activePf.totalValue,
       initialInvestment: activePf.initialInvestment,
@@ -1221,23 +1222,22 @@ function PortfolioScreenInner({
   // Contribution-mode return view (#149): drop reserved cash always, and ALL cash
   // in "Funds only". The hero BALANCE (view.totalValue) stays full net worth; only
   // these return figures + the chart's value/contribution lines follow the mode.
-  const retView = applyCashMode(cashMode, view.series, view.netInvested, view.cashDecomp);
+  // Funds with no known cost come out of them too, except the time-weighted figures.
+  const ret = portfolioReturn(view, cashMode);
   // YTD = a 1Y fetch clipped to Jan 1 of the current year, applied to every dated
   // series the chart consumes so the value line, the TWR curve, the pill, and the
   // benchmark all share the same window.
   const ytdFrom = range === "YTD" ? `${new Date().getUTCFullYear()}-01-01` : null;
   const clipYtd = <T extends { d: string }>(s: T[]): T[] =>
     ytdFrom ? s.filter((p) => p.d >= ytdFrom) : s;
-  const retSeries = clipYtd(retView.series);
-  const retNetInvested = clipYtd(retView.netInvested);
-  // The TIME-WEIGHTED return uses the full-proceeds-at-walk-away contribution line
-  // (so a realized gain leaving the book isn't read as a phantom loss). Same cash
-  // slices removed; the value line + contribution line + hero P/L stay on
-  // `retNetInvested` (cost-basis, money-weighted).
-  const retNetInvestedForReturn = clipYtd(
-    applyCashMode(cashMode, view.series, view.netInvestedForReturn, view.cashDecomp).netInvested,
-  );
-  const retTotalValue = cashReturnValue(cashMode, view.totalValue, view.cashDecomp);
+  const retSeries = clipYtd(ret.money.series);
+  const retNetInvested = clipYtd(ret.money.netInvested);
+  // The TIME-WEIGHTED return has its own pair of lines: every fund, with or without a
+  // cost, and flows at market value. Same cash slices removed; the value line +
+  // contribution line + hero P/L stay on `retNetInvested` (cost-basis, money-weighted).
+  const twrValue = clipYtd(ret.timeWeighted.series);
+  const twrFlows = clipYtd(ret.timeWeighted.netInvested);
+  const retTotalValue = ret.value;
   // Whether the pill is worth showing: there's HELD cash the mode could move
   // (in-transit settlement float isn't removed by either mode, so it doesn't count).
   const cashInPlay = (view.cashDecomp?.heldCashValue.at(-1)?.v ?? 0) > 0.5;
@@ -1245,16 +1245,12 @@ function PortfolioScreenInner({
   const hasReserved = (view.cashDecomp?.reservedCashValue.at(-1)?.v ?? 0) > 0.5;
 
   const netContributed = retNetInvested.at(-1)?.v ?? null;
-  // Cost has to leave out the same cash as the value, or that cash reads as a loss.
-  const excludedCost = excludedCashCost(cashMode, view.holdings, view.cashDecomp);
-  const { pnl, pnlPct } = heroReturn(
-    retTotalValue,
-    netContributed,
-    view.initialInvestment - excludedCost,
-  );
-  // Only reserved cash (or only cash, in "Funds only"): there is no return to draw, so
-  // Value mode shows the plain balance.
-  const balanceOnly = onlyExcludedCash(view.series, retView);
+  const { excludedCost, hero, noCostFunds } = ret;
+  // Only reserved cash (or only cash, in "Funds only"), or no fund with a known cost:
+  // there is no return to draw, so Value mode shows the plain balance.
+  const { balanceOnly } = ret;
+  const costNote =
+    noCostFunds.length === 0 ? null : hero ? noCostNote(noCostFunds.length) : ADD_COST_NOTE;
 
   // Value mode plots ABSOLUTE wealth on every range (no window-start rebase): the
   // scale toggle (linear/log) must change only HOW the line is drawn, never what
@@ -1271,7 +1267,7 @@ function PortfolioScreenInner({
   // Performance mode: a running time-weighted return curve as a growth factor
   // (starts at 1, always positive). The endpoint equals the period pill; the
   // chart renders it as a % via the formatter below. Deposits don't move it.
-  const perfSeries = twrSeries(retSeries, retNetInvestedForReturn);
+  const perfSeries = twrSeries(twrValue, twrFlows);
 
   // Breakdown mode: funds vs cash over time. Uses the FULL net-worth series and
   // the cash decomposition (not the return-adjusted retSeries) so it shows the
@@ -1288,16 +1284,16 @@ function PortfolioScreenInner({
   // on the wealth held that day, netting external flows out via the contribution
   // line, so a big mid-window deposit rebases the next day rather than dividing a
   // window's gain by a tiny start base (the start-฿11k / +฿800k / 73% blowup). It
-  // reflects the active cash mode for free — retSeries/retNetInvested are already
+  // reflects the active cash mode for free — twrValue/twrFlows are already
   // mode-adjusted. Falls back to the price-ratio when net-invested data is absent
   // (static placeholder). This answers "how did this window perform"; the chart
   // tooltip's cumulative Gain % stays money-weighted ("gain on what I put in").
   const periodReturn =
-    retSeries.length === 0
+    twrValue.length === 0
       ? null
-      : retNetInvestedForReturn.length === 0
-        ? seriesReturnPct(retSeries)
-        : periodTwr(retSeries, retNetInvestedForReturn);
+      : twrFlows.length === 0
+        ? seriesReturnPct(twrValue)
+        : periodTwr(twrValue, twrFlows);
   // In-transit cash is reported for the whole book; per-portfolio views skip
   // the tooltip note rather than implying a per-bucket number we don't have. In
   // "Funds only" the cash is OUT of the value line, so the note would contradict
@@ -1318,7 +1314,7 @@ function PortfolioScreenInner({
   //  • Performance: the time-weighted pill return + the benchmark gap (a bare %
   //    isn't actionable; it earns its place next to a benchmark).
   const windowGain =
-    retSeries.length < 2
+    !hero || retSeries.length < 2
       ? null
       : retNetInvested.length >= 2
         ? retSeries[retSeries.length - 1].v -
@@ -1344,7 +1340,8 @@ function PortfolioScreenInner({
   };
 
   // Which scorecard rows render (single source of truth for the JSX below AND the
-  // chart-height math). Row 1 (all-time) is always present; the windowed row shows
+  // chart-height math). Row 1 (all-time) is always present; under it, the note on funds
+  // left out for want of a cost; the windowed row shows
   // in Return always / in Value off "All"; the benchmark row only in Return+Compare.
   const showWindowRow =
     (chartMode === "performance" && periodReturn != null) ||
@@ -1355,7 +1352,7 @@ function PortfolioScreenInner({
   // the slack so the scorecard + chart stays a constant height and the controls
   // below never move. scoreH() mirrors the CSS: each row is 18px with an equal 3px
   // gap between rows (see .score-row).
-  const scorecardRows = 1 + (showWindowRow ? 1 : 0) + (showBenchRow ? 1 : 0);
+  const scorecardRows = 1 + (costNote ? 1 : 0) + (showWindowRow ? 1 : 0) + (showBenchRow ? 1 : 0);
   const scoreH = (rows: number) => 18 * rows + 3 * Math.max(0, rows - 1);
   const chartHeight = NAV_CHART_HEIGHT + (scoreH(3) - scoreH(scorecardRows));
 
@@ -1503,16 +1500,24 @@ function PortfolioScreenInner({
           <button
             type="button"
             className="score-row score-row--tap"
-            data-down={pnl < 0 || undefined}
+            data-down={(hero && hero.pnl < 0) || undefined}
             onClick={() => setBreakdownOpen(true)}
             aria-label="See how this return breaks down"
             title="See how this return breaks down"
           >
-            <TrendCaret up={pnl >= 0} />
-            <span className="score-val">
-              <PrivateAmount>฿{Math.abs(Math.round(pnl)).toLocaleString("en-US")}</PrivateAmount>
-            </span>
-            <span className="score-pct">· {fmtPct(Math.abs(pnlPct)).slice(1)}</span>
+            {hero ? (
+              <>
+                <TrendCaret up={hero.pnl >= 0} />
+                <span className="score-val">
+                  <PrivateAmount>
+                    ฿{Math.abs(Math.round(hero.pnl)).toLocaleString("en-US")}
+                  </PrivateAmount>
+                </span>
+                <span className="score-pct">· {fmtPct(Math.abs(hero.pnlPct)).slice(1)}</span>
+              </>
+            ) : (
+              <span className="score-ctx">—</span>
+            )}
             <span className="score-ctx">
               {/* Lead with the span ("all-time") so this row reads as the lifetime
                   headline vs the period rows below; keep the excluding-cash basis as
@@ -1521,6 +1526,11 @@ function PortfolioScreenInner({
               <Icon name="chevron-right" size={11} />
             </span>
           </button>
+          {costNote && (
+            <div className="score-row">
+              <span className="score-ctx">{costNote}</span>
+            </div>
+          )}
           {showWindowRow &&
             (chartMode === "performance"
               ? periodReturn != null && (
@@ -1730,6 +1740,8 @@ function PortfolioScreenInner({
                 How your money splits between <TermTip label="funds and cash" def={TERM_DEFS.mix} />{" "}
                 over time
               </>
+            ) : !hero ? (
+              "Your balance over time, since a gain needs an average cost"
             ) : balanceOnly ? (
               "Your balance over time, since cash left out of returns has no gain or loss"
             ) : (
@@ -1749,6 +1761,16 @@ function PortfolioScreenInner({
               node: (
                 <>
                   shown on a <TermTip label="log scale" def={TERM_DEFS.scale} />
+                </>
+              ),
+            });
+          if (chartMode === "value" && hero && noCostFunds.length > 0)
+            clauses.push({
+              k: "cost",
+              node: (
+                <>
+                  leaving out {noCostFunds.length} {noCostFunds.length === 1 ? "fund" : "funds"}{" "}
+                  with <TermTip label="no cost" def={TERM_DEFS.noCost} />
                 </>
               ),
             });
@@ -2646,6 +2668,9 @@ function PortfolioScreenInner({
         totalValue={retTotalValue}
         netContributed={netContributed}
         excludedCost={excludedCost}
+        cashInTransit={ret.inTransit}
+        noCostFunds={noCostFunds}
+        hasReturn={hero !== null}
         cashMode={cashMode}
         onCashModeChange={setCashMode}
         showCashToggle={cashInPlay}

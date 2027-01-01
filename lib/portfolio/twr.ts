@@ -8,8 +8,9 @@
 // just rebases the next day rather than inflating the whole window.
 //
 // EXTERNAL vs INTERNAL is already classified for us: `netInvested` (cumulative
-// contributions) moves ONLY on external flows — cash deposit/withdraw, a
-// Set-balance delta, a buy's un-funded shortfall. Internal moves (buy/sell funds,
+// contributions) moves ONLY on external flows: cash deposit/withdraw, a
+// Set-balance delta, a buy's un-funded shortfall, and a fund Balance at the market
+// value of the units it adds. Internal moves (buy/sell funds,
 // cash↔fund) leave total wealth unchanged and never touch it. So the day-over-day
 // change in `netInvested` IS the external flow to strip out.
 

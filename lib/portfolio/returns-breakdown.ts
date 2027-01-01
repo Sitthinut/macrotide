@@ -48,8 +48,10 @@ export function heroReturn(
 }
 
 export interface ReturnsBreakdownInput {
-  /** Total wealth incl. in-transit cash — the hero balance (THB). */
+  /** Total wealth the return covers, in-transit cash included (THB). */
   totalValue: number;
+  /** The in-transit cash in `totalValue` (THB): it has no cost basis among the holdings. */
+  cashInTransit?: number;
   /** Net external money contributed (deposits − withdrawals), or null if unknown. */
   netContributed: number | null;
   /** Σ remaining cost basis of still-held units (THB). */
@@ -92,7 +94,7 @@ export function summarizeReturns(input: ReturnsBreakdownInput): ReturnsBreakdown
   const totalReturnAbs = usesContribution ? totalValue - (netContributed as number) : null;
   const totalReturnPct =
     totalReturnAbs != null ? (totalReturnAbs / (netContributed as number)) * 100 : null;
-  const unrealizedAbs = totalValue - costBasisTotal;
+  const unrealizedAbs = totalValue - (input.cashInTransit ?? 0) - costBasisTotal;
   const unrealizedPct = costBasisTotal > 0 ? (unrealizedAbs / costBasisTotal) * 100 : null;
   return {
     totalValue,

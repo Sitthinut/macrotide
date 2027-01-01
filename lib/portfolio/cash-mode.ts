@@ -44,7 +44,7 @@ function excludedContrib(mode: CashMode, decomp: CashDecomp): SeriesPoint[] {
 }
 
 /** Subtract `b`'s value at each date from `a` (a's dates win; missing b = 0). */
-function subtractByDate(a: SeriesPoint[], b: SeriesPoint[]): SeriesPoint[] {
+export function subtractByDate(a: SeriesPoint[], b: SeriesPoint[]): SeriesPoint[] {
   if (b.length === 0) return a;
   const sub = new Map(b.map((p) => [p.d, p.v]));
   return a.map((p) => ({ d: p.d, v: p.v - (sub.get(p.d) ?? 0) }));
@@ -105,6 +105,15 @@ export function excludedCashCost(
  */
 export function onlyExcludedCash(full: readonly SeriesPoint[], view: ReturnView): boolean {
   return full.some((p) => !isFullyOut(p.v)) && view.series.every((p) => isFullyOut(p.v));
+}
+
+/**
+ * Latest in-transit settlement cash in THB: sale proceeds waiting to be put back to
+ * work. Every return keeps it, though it is in no holding.
+ */
+export function cashInTransit(decomp: CashDecomp | undefined): number {
+  if (!decomp) return 0;
+  return Math.max(0, (decomp.cashValue.at(-1)?.v ?? 0) - (decomp.heldCashValue.at(-1)?.v ?? 0));
 }
 
 /** Latest idle (non-reserved, held) cash in THB — for the pill's caption. Excludes

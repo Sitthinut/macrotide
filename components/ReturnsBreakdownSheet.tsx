@@ -20,6 +20,7 @@ import { Modal } from "@/components/Modal";
 import { PrivateAmount } from "@/components/PrivateAmount";
 import { useResource } from "@/lib/fetchers/swr";
 import { fmtPct, fmtTHBClean } from "@/lib/format";
+import { ADD_COST_NOTE, noCostNote } from "@/lib/portfolio/return-view";
 import { summarizeReturns } from "@/lib/portfolio/returns-breakdown";
 import type { TransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
 
@@ -40,6 +41,9 @@ export function ReturnsBreakdownSheet({
   totalValue,
   netContributed,
   excludedCost = 0,
+  cashInTransit,
+  noCostFunds,
+  hasReturn,
   cashMode = "incl",
   onCashModeChange,
   showCashToggle = false,
@@ -59,6 +63,12 @@ export function ReturnsBreakdownSheet({
   netContributed: number | null;
   /** Cost basis (THB) of the cash `totalValue` leaves out, so the two compare like for like. */
   excludedCost?: number;
+  /** Sale proceeds in `totalValue` that aren't in a holding (THB). */
+  cashInTransit: number;
+  /** Codes of the funds the figures leave out because their cost was never given. */
+  noCostFunds: string[];
+  /** False when no fund has a known cost, so there is no return to show. */
+  hasReturn: boolean;
   /** Contribution mode (#149): "funds" excludes uninvested cash from the IRR. */
   cashMode?: "incl" | "funds";
   /** Flip the basis from inside the sheet — the sheet's own figures recompute, so
@@ -89,6 +99,9 @@ export function ReturnsBreakdownSheet({
             totalValue={totalValue}
             netContributed={netContributed}
             excludedCost={excludedCost}
+            cashInTransit={cashInTransit}
+            noCostFunds={noCostFunds}
+            hasReturn={hasReturn}
             cashMode={cashMode}
             onCashModeChange={onCashModeChange}
             showCashToggle={showCashToggle}
@@ -105,6 +118,9 @@ function ReturnsBreakdownBody({
   totalValue,
   netContributed,
   excludedCost,
+  cashInTransit,
+  noCostFunds,
+  hasReturn,
   cashMode,
   onCashModeChange,
   showCashToggle,
@@ -114,6 +130,9 @@ function ReturnsBreakdownBody({
   totalValue: number;
   netContributed: number | null;
   excludedCost: number;
+  cashInTransit: number;
+  noCostFunds: string[];
+  hasReturn: boolean;
   cashMode: "incl" | "funds";
   onCashModeChange?: (m: "incl" | "funds") => void;
   showCashToggle?: boolean;
@@ -132,6 +151,7 @@ function ReturnsBreakdownBody({
 
   const r = summarizeReturns({
     totalValue,
+    cashInTransit,
     netContributed,
     costBasisTotal: data.costBasisTotal - excludedCost,
     realizedTotal: data.realizedTotal,
@@ -139,6 +159,17 @@ function ReturnsBreakdownBody({
     expenseTotal: data.expenseTotal,
     irr: data.irr,
   });
+
+  if (!hasReturn)
+    return (
+      <div className="returns-breakdown">
+        <div className="rb-hero">
+          <div className="rb-hero-label">Total return</div>
+          <div className="rb-hero-value">—</div>
+          <div className="rb-hero-sub">{ADD_COST_NOTE}.</div>
+        </div>
+      </div>
+    );
 
   const gainColor = (n: number) => (n >= 0 ? "var(--gain)" : "var(--loss)");
 
@@ -166,6 +197,13 @@ function ReturnsBreakdownBody({
           <div className="rb-hero-sub">Needs a recorded contribution history.</div>
         )}
       </div>
+
+      {noCostFunds.length > 0 && (
+        <p className="rb-cash-mode-note">
+          {noCostNote(noCostFunds.length)}: {noCostFunds.join(", ")}. Add an average cost to count{" "}
+          {noCostFunds.length === 1 ? "it" : "them"}.
+        </p>
+      )}
 
       {/* Contribution-basis line (#149). The sheet's own figures are mode-dependent, so
           flipping here recomputes them in view — a contextual shortcut (the ⋯ menu on the
@@ -206,7 +244,11 @@ function ReturnsBreakdownBody({
 
       <section className="rb-group">
         <h4 className="rb-group-title">Summary</h4>
-        <Row label="Total value" value={r.totalValue} />
+        <Row
+          label="Total value"
+          hint={noCostFunds.length > 0 ? "of what has a cost" : undefined}
+          value={r.totalValue}
+        />
         {r.usesContribution && (
           <Row
             label="Money invested"

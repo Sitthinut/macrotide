@@ -11,6 +11,10 @@
 //   • buys / contributions / fees → NEGATIVE (cash out)
 //   • sells / cash dividends / withdrawals → POSITIVE (cash in)
 //   • reinvested (accumulating) dividends → EXCLUDED (internal, no external cash)
+//   • a Balance → NEGATIVE by the increase in cost basis it states, so a restatement
+//     at the same cost is no flow
+//   • a fund whose cost is unknown → EXCLUDED, all of its flows; the caller leaves
+//     its value out of the final flow too
 // To value a portfolio that is still partly held, the caller appends the current
 // market value (THB, priced today) as a final POSITIVE cash flow dated today —
 // WITHOUT that terminal flow an all-buys-still-holding series is single-signed
@@ -18,7 +22,7 @@
 // still-held position lacks a fresh quote it should pass nothing and show an
 // empty state, never let a missing price masquerade as a zero terminal value.
 
-import type { LedgerTxn } from "./lots";
+import { isBalanceKind, type LedgerTxn, reduceLots } from "./lots";
 
 const MS_PER_DAY = 86_400_000;
 const DAYS_PER_YEAR = 365;
@@ -31,33 +35,40 @@ export interface CashFlow {
 }
 
 /**
- * Map a transaction ledger to external cash flows for XIRR, applying the
- * exclusion rules: `reinvest`, `split`, `snapshot`, and ALL explicit-cash kinds
- * (`deposit` / `withdraw` / `cash_balance`) are dropped here. A snapshot/cash_balance is
- * a restatement, not a flow; the cash CONTRIBUTION flows are supplied separately by
- * `cashContributionFlows` (settlement-cash.ts) — the single shared definition — so a
- * Set balance's contribution reaches XIRR (it carries no `amount`, only an asserted
- * balance) and the three contribution paths can't diverge (#149). Everything else passes
- * through with its already-signed `amount` (buys/fees negative, sells/cash dividends
- * positive). A costed `opening` carries a negative `amount` (cash put to work) and is
- * included; an uncosted `opening` carries `amount` 0 and is a no-op. The caller appends
- * the cash contribution flows and the terminal market-value flow.
+ * Map a transaction ledger to external cash flows for XIRR.
+ *
+ * A Balance (`opening`/`snapshot`) is the money it put in: the increase in cost basis
+ * by `reduceLots`' rule (`costAdded`), not its stored `amount`, so a later Balance
+ * counts only what was added and a pure price update counts nothing. Every event of a
+ * fund held at an unknown cost is left out (`leftOut`): its sales and dividends would
+ * otherwise come in with no cost against them.
+ *
+ * `reinvest`, `split` and the explicit-cash kinds (`deposit` / `withdraw` /
+ * `cash_balance`) are dropped. Cash CONTRIBUTION flows come from
+ * `cashContributionFlows` (settlement-cash.ts), the single shared definition, so a Set
+ * balance reaches XIRR (it carries no `amount`, only an asserted balance) and the
+ * contribution paths can't diverge. Everything else passes through with its
+ * already-signed `amount` (buys/fees negative, sells/cash dividends positive). The
+ * caller appends the cash contribution flows and the terminal market-value flow.
  */
 export function txnsToCashFlows(txns: readonly LedgerTxn[]): CashFlow[] {
   const flows: CashFlow[] = [];
-  for (const txn of txns) {
+  for (const { txn, leftOut, costAdded } of reduceLots(txns).returnEntries) {
     if (
+      leftOut ||
       txn.kind === "reinvest" ||
       txn.kind === "split" ||
-      txn.kind === "snapshot" ||
       txn.kind === "deposit" ||
       txn.kind === "withdraw" ||
       txn.kind === "cash_balance"
     )
       continue;
+    if (isBalanceKind(txn.kind)) {
+      if (costAdded !== 0) flows.push({ date: txn.tradeDate, amount: -costAdded });
+      continue;
+    }
     flows.push({ date: txn.tradeDate, amount: txn.amount });
   }
-  flows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   return flows;
 }
 

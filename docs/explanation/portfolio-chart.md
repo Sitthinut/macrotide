@@ -1,6 +1,6 @@
 # Portfolio chart
 
-*Last updated: 2026-06-22*
+*Last updated: 2027-01-02*
 
 The big chart at the top of the Portfolio screen answers three everyday questions —
 *how much do I have, how well is it doing, and what is it made of?* — one per
@@ -54,7 +54,9 @@ The returns live in a **scorecard** above the chart, not in a pill on the toolba
 Each line is led by a gain/loss **▲/▼ caret**; the figure carries the colour and the
 trailing label is muted context. Reading down: your **total value**, then the **bold
 all-time** headline (money-weighted — what you made on what you put in; tap it for
-the full breakdown), then the period rows that track the window — the **฿ you made**
+the full breakdown), a line naming how many funds it
+[leaves out for want of a cost](./balances-and-history.md#the-rules-that-hold-everywhere)
+when there are any, then the period rows that track the window — the **฿ you made**
 in Value, the **time-weighted %** in Return, and (with a benchmark on) the gap, e.g.
 *"0.8pp vs −2.8% S&P 500"*. The period rows sit a touch lighter than the headline,
 so the set reads as one block with the all-time figure standing out. The ฿ windowed
@@ -74,12 +76,15 @@ cash* nudge, which appears when a benchmark is on and idle cash would skew the g
 A beginner only needs these three:
 
 1. **The solid line is your wealth** — the real money value of the portfolio at
-   each date, in baht.
+   each date, in baht. Two things in your total value are not in it, because the band
+   below couldn't measure a gain on them: cash you reserved, and a fund whose cost you
+   never gave. The caption says when a fund is missing. With nothing left to measure, the
+   chart draws your plain balance.
 2. **The faint dotted line is what you put in** — the running total of money you've
    contributed from outside (deposits in, withdrawals out). Buying and selling
    funds, or moving cash into a fund, doesn't move this line; only money crossing
-   the boundary of the portfolio does. (The precise definition, and why a fund
-   switch must *not* move it, is in [ADR 0005 §4](./decisions/0005-value-over-time-ledger-replay.md).)
+   the boundary of the portfolio does. A Balance counts its increase in cost. (The
+   precise definition, and why a fund switch must *not* move it, is in [ADR 0005 §4](./decisions/0005-value-over-time-ledger-replay.md).)
 3. **The shaded band between them is your gain** — green when your wealth is above
    what you put in, loss-red when it dips below. The gap *is* the gain, drawn to
    scale.
@@ -106,7 +111,9 @@ thing — your wealth — which is also what makes the Log scale possible at all
 Return mode plots a **time-weighted return (TWR)** curve. It chops the timeline at
 each deposit or withdrawal, measures each stretch's return on the money actually
 present, and chains them — so a deposit just starts a fresh stretch and **the curve
-doesn't jump** when you add money. The endpoint is exactly the time-weighted % in the
+doesn't jump** when you add money. A Balance is such a deposit, at the market value that
+day of the units it adds, so this return also covers funds with no cost on record. The
+endpoint is exactly the time-weighted % in the
 scorecard, and a benchmark you turn on is normalised to the same start-at-zero
 origin, so the gap between the two lines is genuine over/under-performance,
 apples-to-apples. The fill is **sign-aware**: green where the line is above its
@@ -234,6 +241,8 @@ claim here.
 - `twrSeries` in [`lib/portfolio/twr.ts`](../../lib/portfolio/twr.ts) builds the
   Return curve as a positive growth factor, reusing `periodTwr`'s flow-netting
   so the curve's endpoint equals the scorecard's time-weighted figure.
+- `portfolioReturn` in [`lib/portfolio/return-view.ts`](../../lib/portfolio/return-view.ts)
+  decides what the headline, the Value lines and the Return line each cover.
 - [`components/screens/PortfolioScreen.tsx`](../../components/screens/PortfolioScreen.tsx)
   owns the worded toolbar — period (YTD is a client-side clip of a 1Y fetch; 5Y is
   gated on inception), the mode switch, the `Log` toggle, the `Cash`

@@ -16,6 +16,7 @@
 
 import { accountChecksLine, type PortfolioCheck } from "../portfolio/account-check";
 import type { RuleState } from "../portfolio/evaluate-rules";
+import { noCostNote } from "../portfolio/return-view";
 import { UNREADABLE_TARGET } from "../portfolio/target-rules";
 
 const num = (
@@ -34,6 +35,7 @@ const num = (
  * `byBucket` list — the few figures a "review all my portfolios" answer turns
  * on, each scored against that portfolio's OWN target model. `irrPct` is the
  * money-weighted (annualized) return; null with `irrUnavailable` saying why.
+ * `noCostFunds` are the funds it leaves out, absent when there are none.
  */
 export interface BucketSummary {
   bucketId: string;
@@ -59,6 +61,7 @@ export interface BucketSummary {
   realized: number | null;
   irrPct: number | null;
   irrUnavailable: string | null;
+  noCostFunds?: string[];
 }
 
 /** Holdings with no published fee, and how much of the fund money the blended fee covers. */
@@ -206,12 +209,14 @@ export interface PortfolioOutput {
   // spoken answer matches what the user sees. null only when there are no
   // holdings. `irrPct` is the money-weighted (annualized) return in percent;
   // when it can't be computed `irrUnavailable` says why (and irrPct is null).
+  // `noCostFunds`: codes of the funds it leaves out because their cost was never given.
   ledger: {
     invested: number;
     realized: number;
     income: number;
     irrPct: number | null;
     irrUnavailable: string | null;
+    noCostFunds?: string[];
   } | null;
   // Holdings priced from the user's own last-entered price (quote_source
   // "manual"), not a live feed — the model must flag these as user-supplied.
@@ -225,6 +230,7 @@ export interface PortfolioOutput {
     income: number;
     irrPct: number | null;
     irrUnavailable: string | null;
+    noCostFunds?: string[];
     marketValue: number | null;
     units: number;
   } | null;
@@ -380,7 +386,7 @@ function byBucketLines(rows: BucketSummary[] | undefined): string | null {
   const lines = rows.map((b) => {
     const ret =
       b.irrPct != null
-        ? `${num(b.irrPct, { pct: true, sign: true })} money-weighted`
+        ? `${num(b.irrPct, { pct: true, sign: true })} money-weighted${leftOut(b.noCostFunds)}`
         : "return n/a";
     const cls = b.topClass ? `${b.topClass.label} ${b.topClass.pct}%` : "no allocation";
     const gap = b.noTarget
@@ -403,15 +409,25 @@ function byBucketLines(rows: BucketSummary[] | undefined): string | null {
 
 const baht = (n: number) => `฿${n.toLocaleString()}`;
 const bahtSigned = (n: number) => `${n < 0 ? "−" : "+"}฿${Math.abs(n).toLocaleString()}`;
-const mwReturn = (irrPct: number | null, why: string | null) =>
-  irrPct != null
-    ? `money-weighted return ${num(irrPct, { pct: true, sign: true })}`
-    : `money-weighted return n/a (${why ?? "unavailable"})`;
+/** The screen's note on funds with no cost, with their codes: " (leaves out 1 fund …)". */
+const leftOut = (funds: string[] | undefined): string => {
+  if (!funds?.length) return "";
+  const note = noCostNote(funds.length);
+  return ` (${note[0].toLowerCase()}${note.slice(1)}: ${funds.join(", ")})`;
+};
+const mwReturn = (l: {
+  irrPct: number | null;
+  irrUnavailable: string | null;
+  noCostFunds?: string[];
+}) =>
+  l.irrPct != null
+    ? `money-weighted return ${num(l.irrPct, { pct: true, sign: true })}${leftOut(l.noCostFunds)}`
+    : `money-weighted return n/a (${l.irrUnavailable ?? "unavailable"})`;
 
 /** Lifetime ledger figures (invested / realized / income / money-weighted return). */
 function ledgerLine(l: PortfolioOutput["ledger"]): string | null {
   if (!l) return null;
-  return `Lifetime ledger: invested ${baht(l.invested)} (cost basis), realized ${bahtSigned(l.realized)}, income ${baht(l.income)}, ${mwReturn(l.irrPct, l.irrUnavailable)}.`;
+  return `Lifetime ledger: invested ${baht(l.invested)} (cost basis), realized ${bahtSigned(l.realized)}, income ${baht(l.income)}, ${mwReturn(l)}.`;
 }
 
 /**
@@ -428,7 +444,7 @@ function customLine(custom: PortfolioOutput["customHoldings"]): string | null {
 function positionLine(p: PortfolioOutput["position"]): string | null {
   if (!p) return null;
   const value = p.marketValue == null ? "value unpriced" : `value ${baht(p.marketValue)}`;
-  return `Fund ${p.ticker}: invested ${baht(p.invested)}, realized ${bahtSigned(p.realized)}, income ${baht(p.income)}, ${mwReturn(p.irrPct, p.irrUnavailable)}; ${value} (${p.units} units).`;
+  return `Fund ${p.ticker}: invested ${baht(p.invested)}, realized ${bahtSigned(p.realized)}, income ${baht(p.income)}, ${mwReturn(p)}; ${value} (${p.units} units).`;
 }
 
 /** Underlying-exposure look-through line for the model — omitted when absent. */
@@ -473,6 +489,8 @@ export type PerformanceOutput =
       sharedCodes?: SharedCodeFund[];
       /** Reserved cash this return leaves out, in baht; absent when there was none. */
       reservedCashLeftOut?: { startValue: number; endValue: number };
+      /** Codes of the funds held in this range with no cost on record; absent when none. */
+      noCostFunds?: string[];
       message: string;
     };
 
@@ -494,6 +512,11 @@ export function performanceModelText(o: PerformanceOutput): string {
     }.`,
     o.reservedCashLeftOut
       ? `Reserved cash is left out of the return and the money added (${baht(o.reservedCashLeftOut.startValue)} at the start, ${baht(o.reservedCashLeftOut.endValue)} at the end), and is in both values.`
+      : null,
+    o.noCostFunds
+      ? o.noCostFunds.length === 1
+        ? `1 fund has no cost on record (${o.noCostFunds[0]}). This return counts it from its value on the day it was recorded; the money-weighted return in read_portfolio leaves it out.`
+        : `${o.noCostFunds.length} funds have no cost on record (${o.noCostFunds.join(", ")}). This return counts each from its value on the day it was recorded; the money-weighted return in read_portfolio leaves them out.`
       : null,
     sharedCodesLine(o.sharedCodes),
   ]
