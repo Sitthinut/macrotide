@@ -32,6 +32,7 @@ import { fmtRatioPct, fmtTHBClean, fmtTHBSigned } from "@/lib/format";
 import { inPosition, type QuoteSource, tickerKey } from "@/lib/market/sources";
 import type { TxnKind } from "@/lib/portfolio/lots";
 import { rowFundChoice } from "@/lib/portfolio/reused-code";
+import { symbolLabels } from "@/lib/portfolio/symbol-label";
 import type { TransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
 import { TXN_KIND_HELP, typeSelectOptions } from "@/lib/portfolio/txn-display";
 import {
@@ -225,6 +226,9 @@ export function HistoryList({
     () => (ticker ? (allTxns ?? []).filter((t) => inPosition(t, ticker)) : (allTxns ?? [])),
     [allTxns, ticker],
   );
+
+  // From the whole ledger, so a stock already sold still tells two codes apart.
+  const labels = useMemo(() => symbolLabels(allTxns ?? []), [allTxns]);
 
   const realizedById = useMemo(() => {
     const m = new Map<number, number>();
@@ -439,7 +443,7 @@ export function HistoryList({
       refresh();
       setEditing(null);
     } catch {
-      setRowError(`Couldn't delete ${t.ticker}. Try again.`);
+      setRowError(`Couldn't delete ${labels.label(t.ticker)}. Try again.`);
     }
   }
   function remove(t: Transaction) {
@@ -578,6 +582,7 @@ export function HistoryList({
                   txn={t}
                   onOpen={() => startEdit(t)}
                   hideTicker={!!ticker}
+                  labelOf={labels.label}
                   hideVerb
                 />
               ) : (
@@ -587,6 +592,7 @@ export function HistoryList({
                   realized={realizedById.get(t.id)}
                   onOpen={() => startEdit(t)}
                   hideTicker={!!ticker}
+                  labelOf={labels.label}
                 />
               ),
             )}
@@ -599,7 +605,7 @@ export function HistoryList({
         title="Delete this balance?"
         message={
           pendingDelete
-            ? `This is the foundation of your ${pendingDelete.ticker} record. Removing it recomputes ${downstreamCount(pendingDelete)} later event${downstreamCount(pendingDelete) === 1 ? "" : "s"} — units, average cost, and any realized gains may change.`
+            ? `This is the foundation of your ${labels.label(pendingDelete.ticker)} record. Removing it recomputes ${downstreamCount(pendingDelete)} later event${downstreamCount(pendingDelete) === 1 ? "" : "s"} — units, average cost, and any realized gains may change.`
             : undefined
         }
         confirmLabel="Delete and recompute"

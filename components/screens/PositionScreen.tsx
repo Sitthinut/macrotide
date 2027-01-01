@@ -29,6 +29,7 @@ import { DetailStackProvider, useDetailStack } from "@/lib/nav/detail-stack";
 import { NAV_CHART_HEIGHT } from "@/lib/portfolio/adapter";
 import { holdingReviewNote } from "@/lib/portfolio/fund-closure";
 import { sumPositions } from "@/lib/portfolio/lots";
+import { symbolLabels } from "@/lib/portfolio/symbol-label";
 import type { TransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
 import { usePrivacy } from "@/lib/stores/privacy";
 
@@ -77,6 +78,7 @@ function PositionScreenInner({
   // cross-links push a Thai fund on top, and one host renders the top with Back/✕.
   const detailStack = useDetailStack();
   const { data: holdings } = useHoldings();
+  const labels = symbolLabels(holdings ?? []);
   const { data: a } = useResource<AnalyticsResponse>(
     `/api/transactions/analytics?ticker=${encodeURIComponent(position)}`,
   );
@@ -233,7 +235,7 @@ function PositionScreenInner({
                 lineHeight: 1.2,
               }}
             >
-              {isCash ? holding?.englishName || ticker : ticker}
+              {isCash ? holding?.englishName || ticker : labels.label(ticker)}
             </div>
             {estimateNote && (
               <MiniTag label="Estimated" color="var(--muted)" bg="var(--card-soft)" />

@@ -59,11 +59,11 @@ As you type a symbol, the field autocompletes against the **real fund catalog**
 (plus the funds you already hold). The catalog is the single authority for
 known-fund names, asset class, region, category, TER, and the row's **price
 source** badge: a symbol the catalog knows reads as a Thai fund, a US stock or ETF, or
-a stock listed in Thailand (**SET**); anything it doesn't is a **custom** (self-priced)
+a stock listed in Thailand (**Thai**); anything it doesn't is a **custom** (self-priced)
 asset. There's no shape guessing and no hard-coded list.
 
-For a stock listed in Thailand, type its plain code (`PTT`). It is saved as `PTT.BK` and
-priced in baht. Some codes are also a US ticker or a Thai fund (`TOP`, for one): pick
+For a stock listed in Thailand, type its plain code (`PTT`). It is priced in baht
+and stored as `PTT.BK`, though the app shows `PTT`. Some codes are also a US ticker or a Thai fund (`TOP`, for one): pick
 the one you mean from the list, or the row isn't saved.
 Duplicate symbols are de-duped into the existing row for review rather than
 creating a second row. To save a Balance you give it **either a unit count or a

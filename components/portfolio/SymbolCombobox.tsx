@@ -19,6 +19,7 @@ import { useResource } from "@/lib/fetchers/swr";
 import { isSetTicker, setCodeOf } from "@/lib/market/set-symbols";
 import type { QuoteSource } from "@/lib/market/sources";
 import { cleanUsSecurityName } from "@/lib/market/us-security-name";
+import { symbolCode } from "@/lib/portfolio/symbol-label";
 
 // Short labels for the in-input price-source badge — the asset class, not the
 // provider. "Fund" reads clearer than "TH" for a Thai mutual fund. `market` covers
@@ -39,7 +40,7 @@ interface SymbolSuggestion {
   quoteSource: QuoteSource;
   fromHoldings?: boolean;
   distributionPolicy?: string | null;
-  securityType?: "stock" | "etf";
+  securityType?: "stock" | "etf" | "reit" | "dr";
   /** The catalog the row came from; absent for the user's own holdings. */
   listedOn?: ListedOn;
 }
@@ -84,7 +85,7 @@ export function SymbolCombobox({
     const t = setTimeout(() => setDebounced(value), 120);
     return () => clearTimeout(t);
   }, [value]);
-  const query = debounced.trim();
+  const query = symbolCode(debounced.trim());
 
   const local = useMemo(() => (query ? filterKnownTickers(pool, query) : []), [pool, query]);
 
@@ -146,7 +147,13 @@ export function SymbolCombobox({
     for (const s of setCatalog?.items ?? []) {
       if (seen.has(s.ticker)) continue;
       seen.add(s.ticker);
-      out.push({ ticker: s.ticker, name: s.name, quoteSource: "market", listedOn: "SET" });
+      out.push({
+        ticker: s.ticker,
+        name: s.name,
+        quoteSource: "market",
+        securityType: s.securityType,
+        listedOn: "SET",
+      });
     }
     // Everything spelled exactly as typed comes first, so a code that more than one
     // security uses shows them together.
@@ -168,7 +175,7 @@ export function SymbolCombobox({
   const badgeCode =
     effective === "market"
       ? isSetTicker(value) || isSetCode(value)
-        ? "SET"
+        ? "Thai"
         : usType === "etf"
           ? "ETF"
           : usType === "stock"
@@ -178,7 +185,7 @@ export function SymbolCombobox({
 
   return (
     <Combobox<SymbolSuggestion>
-      value={value}
+      value={symbolCode(value)}
       onChange={onChange}
       onPick={(s) =>
         onPick({
@@ -220,7 +227,7 @@ export function SymbolCombobox({
       renderItem={(s) => (
         <>
           <div className="combobox__option-ticker">
-            {s.ticker}
+            {symbolCode(s.ticker)}
             {s.fromHoldings && (
               <span className="combobox__option-tag" data-tone="muted">
                 · YOURS
@@ -236,19 +243,19 @@ export function SymbolCombobox({
                 · DIV
               </span>
             )}
-            {s.listedOn === "SET" && (
-              <span className="combobox__option-tag" data-tone="muted">
-                · SET
-              </span>
-            )}
-            {s.securityType === "etf" && (
-              <span className="combobox__option-tag" data-tone="accent">
-                · ETF
-              </span>
-            )}
-            {s.securityType === "stock" && (
-              <span className="combobox__option-tag" data-tone="muted">
-                · STOCK
+            {s.quoteSource === "market" && (s.securityType || isSetTicker(s.ticker)) && (
+              <span
+                className="combobox__option-tag"
+                data-tone={s.securityType === "etf" ? "accent" : "muted"}
+              >
+                · {isSetTicker(s.ticker) ? "THAI" : "US"}{" "}
+                {s.securityType === "reit"
+                  ? "REIT"
+                  : s.securityType === "dr"
+                    ? "RECEIPT"
+                    : s.securityType === "etf"
+                      ? "ETF"
+                      : "STOCK"}
               </span>
             )}
           </div>

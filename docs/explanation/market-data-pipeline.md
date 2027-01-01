@@ -193,7 +193,10 @@ small catalog of their own (`set_securities`: code, name, type).
 
 - **The code.** People give the plain code (`PTT`); the ledger stores the code plus
   `.BK` (`PTT.BK`), the suffix the price feed uses. That keeps the currency (baht), the
-  price series and the position apart from a US ticker or Thai fund spelled the same.
+  price series and the position apart from a US ticker or Thai fund spelled the same. The
+  app shows the plain code, as a broker does, and adds which market only when the user
+  holds the same code twice ([`symbolLabels`](../../lib/portfolio/symbol-label.ts));
+  connected apps get the stored ticker.
 - **Shared codes.** About 200 SET codes are also US tickers (`TOP`, `AP`), and a few are
   Thai fund codes. [`resolveListings`](../../lib/db/queries/listed-codes.ts) settles one
   by the position the portfolio already holds, what the caller says, or the foreign

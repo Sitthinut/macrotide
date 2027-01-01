@@ -13,6 +13,7 @@ import {
   usePortfolioView,
   useSelectedModelId,
 } from "@/lib/fetchers/legacy";
+import { useSymbolLabels } from "@/lib/fetchers/portfolio";
 import { invalidate } from "@/lib/fetchers/swr";
 import { computeHealth, summarizeHealth } from "@/lib/portfolio/health";
 import type { Portfolio } from "@/lib/static/types";
@@ -271,6 +272,7 @@ export function PlanPanel({
   const { models } = useModelPortfoliosView();
   const selectedModelId = useSelectedModelId();
   const targetModel = models?.find((m) => m.id === selectedModelId) ?? null;
+  const labels = useSymbolLabels();
 
   const health = aggregate
     ? computeHealth(
@@ -297,7 +299,7 @@ export function PlanPanel({
     );
   }
 
-  const headline = summarizeHealth(health, targetModel?.name ?? null);
+  const headline = summarizeHealth(health, targetModel?.name ?? null, labels.label);
   const metrics: { label: string; value: string }[] = [
     ...(targetModel
       ? [

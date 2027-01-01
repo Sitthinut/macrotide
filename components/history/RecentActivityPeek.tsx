@@ -10,6 +10,7 @@ import { EventLine } from "@/components/history/EventLine";
 import { Icon } from "@/components/Icon";
 import type { Transaction } from "@/lib/db/queries/transactions";
 import { useResource } from "@/lib/fetchers/swr";
+import { symbolLabels } from "@/lib/portfolio/symbol-label";
 import type { TransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
 
 type AnalyticsResponse = TransactionAnalytics & { transactionCount: number };
@@ -24,6 +25,8 @@ export function RecentActivityPeek({
 }) {
   const { data: txns } = useResource<Transaction[]>("/api/transactions");
   const { data: analytics } = useResource<AnalyticsResponse>("/api/transactions/analytics");
+
+  const labels = useMemo(() => symbolLabels(txns ?? []), [txns]);
 
   const realizedById = useMemo(() => {
     const m = new Map<number, number>();
@@ -49,7 +52,13 @@ export function RecentActivityPeek({
       </div>
       <div className="holdings-list">
         {recent.map((t) => (
-          <EventLine key={t.id} txn={t} realized={realizedById.get(t.id)} onOpen={onSeeAll} />
+          <EventLine
+            key={t.id}
+            txn={t}
+            realized={realizedById.get(t.id)}
+            onOpen={onSeeAll}
+            labelOf={labels.label}
+          />
         ))}
       </div>
     </div>

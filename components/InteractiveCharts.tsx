@@ -1029,12 +1029,15 @@ export function DriftBars({
   height = 150,
   tolerancePp = 1.5,
   maxRows = 6,
+  labelOf = (t) => t,
 }: {
   data: SleeveDrift[];
   height?: number;
   /** Drift within ±tolerance is treated as "on target" (green). */
   tolerancePp?: number;
   maxRows?: number;
+  /** How to write a row's symbol. */
+  labelOf?: (ticker: string) => string;
 }) {
   if (!data || data.length === 0) {
     return (
@@ -1064,7 +1067,7 @@ export function DriftBars({
     const sign = p.drift > 0 ? "+" : "";
     return (
       <div style={TOOLTIP_STYLE}>
-        <div style={TOOLTIP_LABEL}>{p.label}</div>
+        <div style={TOOLTIP_LABEL}>{p.label === p.ticker ? labelOf(p.ticker) : p.label}</div>
         <div
           style={{ color: colorFor(p.drift) || "var(--ink)", fontVariantNumeric: "tabular-nums" }}
         >
@@ -1080,7 +1083,7 @@ export function DriftBars({
         <XAxis type="number" domain={[-maxAbs, maxAbs]} hide />
         <YAxis
           type="category"
-          dataKey="ticker"
+          dataKey={(r: SleeveDrift) => labelOf(r.ticker)}
           tick={{ fontSize: 10, fill: "var(--muted)", fontFamily: "var(--font-mono)" }}
           tickLine={false}
           axisLine={false}

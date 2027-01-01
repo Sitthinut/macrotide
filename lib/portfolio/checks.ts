@@ -92,9 +92,12 @@ function feesCheck(health: HealthSignals): NamedCheck {
   };
 }
 
-function diversificationCheck(health: HealthSignals): NamedCheck {
+function diversificationCheck(
+  health: HealthSignals,
+  label?: (ticker: string) => string,
+): NamedCheck {
   const c = health.concentration;
-  const { status, reason } = assessConcentration(c);
+  const { status, reason } = assessConcentration(c, label);
   // Lead each clause with its percentage (like the other rows) so no two numbers
   // sit adjacent — "26% in top fund · 55% in top 3", not "top 3 55%". The top-3
   // clause only adds information once there are more than three holdings.
@@ -132,13 +135,18 @@ function cashCheck(health: HealthSignals): NamedCheck {
 /**
  * The four named checks in display order. Drift leads (the plan), then fees,
  * diversification, cash. Each is independently actionable; the worst-status one
- * is what the screen's headline already surfaces via summarizeHealth.
+ * is what the screen's headline already surfaces via summarizeHealth. `label` writes a
+ * symbol for the screen.
  */
-export function buildNamedChecks(health: HealthSignals, targetName: string | null): NamedCheck[] {
+export function buildNamedChecks(
+  health: HealthSignals,
+  targetName: string | null,
+  label?: (ticker: string) => string,
+): NamedCheck[] {
   return [
     driftCheck(health, targetName),
     feesCheck(health),
-    diversificationCheck(health),
+    diversificationCheck(health, label),
     cashCheck(health),
   ];
 }

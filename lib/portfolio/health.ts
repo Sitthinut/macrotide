@@ -362,7 +362,10 @@ function coveragePhrase(cov: number): string {
  * this reason carries the look-through story, always hedged ("at least", "the
  * ~X% we can see") because underlying data is a lower bound.
  */
-export function assessConcentration(c: ConcentrationSignal): ConcentrationAssessment {
+export function assessConcentration(
+  c: ConcentrationSignal,
+  label: (ticker: string) => string = (t) => t,
+): ConcentrationAssessment {
   let status: HealthTone = "good";
   let reason = "";
   const promote = (s: HealthTone, r: string) => {
@@ -377,7 +380,7 @@ export function assessConcentration(c: ConcentrationSignal): ConcentrationAssess
   if (bet && bet.pct >= SINGLE_BET_ACT_PCT) {
     promote(
       "action",
-      `${bet.ticker} is ${bet.pct.toFixed(0)}% of your book in a single alternative position — that concentrates risk in one bet.`,
+      `${label(bet.ticker)} is ${bet.pct.toFixed(0)}% of your book in a single alternative position — that concentrates risk in one bet.`,
     );
   }
 
@@ -529,8 +532,13 @@ export function rebalanceHint(drift: SleeveDrift[], tolerancePp = 1.5): Rebalanc
 /**
  * Pick the single most important thing to surface, from objective signals only.
  * Priority: large drift → concentration → cash drag → fees → on-track.
+ * `label` writes a symbol for the screen; without it the stored ticker is used.
  */
-export function summarizeHealth(health: HealthSignals, targetName: string | null): HealthHeadline {
+export function summarizeHealth(
+  health: HealthSignals,
+  targetName: string | null,
+  label: (ticker: string) => string = (t) => t,
+): HealthHeadline {
   const { trackingGapPp, topCounted: top, concentration: c, cashPct, drift } = health;
   const ter = health.blendedTer;
 
@@ -539,8 +547,8 @@ export function summarizeHealth(health: HealthSignals, targetName: string | null
     const gap = `${trackingGapPp.toFixed(1)}pp`;
     const { trim, add } = rebalanceHint(drift);
     const moves: string[] = [];
-    if (trim) moves.push(`trim ${trim.ticker} (+${trim.drift.toFixed(1)}pp)`);
-    if (add) moves.push(`add to ${add.ticker} (${Math.abs(add.drift).toFixed(1)}pp under)`);
+    if (trim) moves.push(`trim ${label(trim.ticker)} (+${trim.drift.toFixed(1)}pp)`);
+    if (add) moves.push(`add to ${label(add.ticker)} (${Math.abs(add.drift).toFixed(1)}pp under)`);
     const title = `Your mix is ${gap} off your ${targetName} target`;
     if (driftLevel === "action") {
       // Drift matches exact fund codes, so a near-identical fund can inflate the
@@ -565,7 +573,7 @@ export function summarizeHealth(health: HealthSignals, targetName: string | null
   if (top && top.pct >= 35) {
     return {
       tone: "action",
-      title: `${top.ticker} is ${top.pct.toFixed(0)}% of your book`,
+      title: `${label(top.ticker)} is ${top.pct.toFixed(0)}% of your book`,
       body: `A single fund driving this much of your portfolio concentrates risk. Your top 3 holdings are ${c.top3Pct.toFixed(0)}% combined.`,
     };
   }

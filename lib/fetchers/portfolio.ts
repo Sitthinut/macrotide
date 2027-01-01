@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import type { Bucket } from "@/lib/db/queries/buckets";
 import type { Earmark } from "@/lib/db/queries/earmarks";
 import type { Holding as DbHolding } from "@/lib/db/queries/holdings";
@@ -9,6 +10,7 @@ import type { Plan } from "@/lib/db/queries/plan";
 import type { FundQuote } from "@/lib/db/queries/quotes";
 import type { UsSecurityDetail } from "@/lib/db/queries/us-detail";
 import type { LookThrough } from "@/lib/portfolio/health";
+import { symbolLabels } from "@/lib/portfolio/symbol-label";
 import { invalidate, useResource } from "./swr";
 import { writeFetch } from "./write";
 
@@ -37,6 +39,12 @@ export function useBrokerConnectors() {
 export function useHoldings(bucketId?: string) {
   const key = bucketId ? `/api/holdings?bucket=${encodeURIComponent(bucketId)}` : "/api/holdings";
   return useResource<DbHolding[]>(key);
+}
+
+/** How to write a symbol on screen, given everything the user holds in any portfolio. */
+export function useSymbolLabels() {
+  const { data } = useHoldings();
+  return useMemo(() => symbolLabels(data ?? []), [data]);
 }
 
 export function useQuotes() {

@@ -50,6 +50,7 @@ import type { DerivedRow, ExtractedTxnRow, ImportDocType } from "@/lib/portfolio
 import type { FundLink } from "@/lib/portfolio/record-transactions";
 import { type FundChoice, fundChoice, UNIT_ADDING_KINDS } from "@/lib/portfolio/reused-code";
 import { type CashNudge, previewBalanceChange } from "@/lib/portfolio/settlement-cash";
+import { symbolCode } from "@/lib/portfolio/symbol-label";
 import { TXN_KIND_HELP, TXN_KIND_LABEL, typeSelectOptions } from "@/lib/portfolio/txn-display";
 import {
   isCashKind,
@@ -1354,7 +1355,7 @@ function DraftRow({
   // Filled rows read as a verb ("Bought K-EQUITY", "Balance · K-FIXED"); a blank
   // row just names its type ("Balance" / "Buy"), never the past-tense verb.
   const name = hasTicker
-    ? `${VERB[row.kind]}${anchor ? " · " : " "}${row.ticker}`
+    ? `${VERB[row.kind]}${anchor ? " · " : " "}${symbolCode(row.ticker)}`
     : TXN_KIND_LABEL[row.kind];
   const sub: string[] = [];
   if (row.tradeDate) sub.push(fmtDate(row.tradeDate));

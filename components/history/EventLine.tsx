@@ -11,6 +11,7 @@ import type { LedgerRow } from "@/lib/db/queries/fund-links";
 import type { Transaction } from "@/lib/db/queries/transactions";
 import { fmtDate, fmtTHBClean } from "@/lib/format";
 import type { TxnKind } from "@/lib/portfolio/lots";
+import { symbolCode } from "@/lib/portfolio/symbol-label";
 
 const VERB: Record<TxnKind, string> = {
   buy: "Bought",
@@ -81,6 +82,8 @@ export interface EventLineProps {
    * what these rows are, so the title shows just the fund (no "Balance ·" on
    * every anchor line). */
   hideVerb?: boolean;
+  /** How to write the symbol; a list passes one that tells two equal codes apart. */
+  labelOf?: (ticker: string) => string;
 }
 
 // The native holdings-row reset for a <button> acting as a grid row.
@@ -104,6 +107,7 @@ export function EventLine({
   onOpen,
   hideTicker = false,
   hideVerb = false,
+  labelOf = symbolCode,
 }: EventLineProps) {
   const kind = txn.kind as TxnKind;
   const anchor = isAnchor(kind);
@@ -111,8 +115,8 @@ export function EventLine({
   // With hideVerb the swatch already names the row, so the verb is redundant —
   // show just the fund (or, when the fund is implicit too, fall back to the verb).
   // Cash accounts carry their display NAME in englishName (the ticker is the
-  // upper-cased ledger identity); funds show their ticker symbol as-is.
-  const label = txn.quoteSource === "cash" ? (txn.englishName ?? txn.ticker) : txn.ticker;
+  // upper-cased ledger identity); everything else shows its symbol.
+  const label = txn.quoteSource === "cash" ? (txn.englishName ?? txn.ticker) : labelOf(txn.ticker);
   const name =
     anchor && hideVerb
       ? hideTicker

@@ -19,6 +19,7 @@ import { cachedQuoteSource, resolveQuoteSources } from "@/lib/fetchers/quote-sou
 import { writeFetch } from "@/lib/fetchers/write";
 import type { QuoteSource } from "@/lib/market/sources";
 import { isMixComplete, mixTotal } from "@/lib/portfolio/model-figures";
+import { symbolCode } from "@/lib/portfolio/symbol-label";
 import type { MixSlice, ModelPortfolio } from "@/lib/static/types";
 
 interface SleeveDraft {
@@ -66,7 +67,7 @@ function toMix(rows: SleeveDraft[]) {
   return rows
     .filter((r) => r.ticker.trim() || r.label.trim() || r.pct.trim())
     .map((r) => ({
-      label: r.label.trim() || r.ticker.trim(),
+      label: r.label.trim() || symbolCode(r.ticker.trim()),
       pct: Number(r.pct.replace(/[%\s]/g, "")) || 0,
       ...(r.ticker.trim() ? { ticker: r.ticker.trim() } : {}),
       ...(r.color ? { color: r.color } : {}),
@@ -324,7 +325,7 @@ export function TemplateSheet({ open, model, onClose, onSaved }: TemplateSheetPr
                           ticker: s.ticker,
                           assetClass: undefined,
                           quoteSource: s.quoteSource,
-                          ...(r.label.trim() ? {} : { label: s.name ?? s.ticker }),
+                          ...(r.label.trim() ? {} : { label: s.name ?? symbolCode(s.ticker) }),
                         })
                       }
                     />
@@ -334,7 +335,7 @@ export function TemplateSheet({ open, model, onClose, onSaved }: TemplateSheetPr
                     <input
                       value={r.label}
                       onChange={(e) => update(r.key, { label: e.target.value })}
-                      placeholder={r.ticker || "e.g. Global equity"}
+                      placeholder={symbolCode(r.ticker) || "e.g. Global equity"}
                       aria-label={`Sleeve ${idx + 1} label`}
                       maxLength={200}
                     />

@@ -13,6 +13,7 @@ import { invalidate } from "@/lib/fetchers/swr";
 import { writeFetch } from "@/lib/fetchers/write";
 import { fmtTHBClean } from "@/lib/format";
 import type { CashNudge } from "@/lib/portfolio/settlement-cash";
+import { symbolCode } from "@/lib/portfolio/symbol-label";
 
 export interface CashNudgeCardProps {
   bucketId: string;
@@ -65,7 +66,7 @@ export function CashNudgeCard({ bucketId, nudge, onResolve }: CashNudgeCardProps
               quoteSource: "cash",
               tradeCurrency: currency,
               fxToThb,
-              note: `Funded the ${nudge.buyTicker} buy`,
+              note: `Funded the ${symbolCode(nudge.buyTicker)} buy`,
             },
           ],
         }),
@@ -90,7 +91,7 @@ export function CashNudgeCard({ bucketId, nudge, onResolve }: CashNudgeCardProps
           <span>
             {error
               ? "Couldn't record the withdrawal. Try again."
-              : `Record a ${fmtTHBClean(nudge.shortfall)} withdrawal so the ${nudge.buyTicker} ` +
+              : `Record a ${fmtTHBClean(nudge.shortfall)} withdrawal so the ${symbolCode(nudge.buyTicker)} ` +
                 "buy isn't counted as new money."}
           </span>
         </span>

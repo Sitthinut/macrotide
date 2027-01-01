@@ -40,6 +40,7 @@ import {
   useFeeCreep,
   useHiddenActionItems,
   useLookThrough,
+  useSymbolLabels,
 } from "@/lib/fetchers/portfolio";
 import { invalidate } from "@/lib/fetchers/swr";
 import { writeFetch } from "@/lib/fetchers/write";
@@ -76,6 +77,7 @@ import {
 import { performanceDisclaimer } from "@/lib/portfolio/performance-disclaimer";
 import { heroReturn } from "@/lib/portfolio/returns-breakdown";
 import { holdingColor } from "@/lib/portfolio/risk-palette";
+import { symbolCode } from "@/lib/portfolio/symbol-label";
 import { targetSplit } from "@/lib/portfolio/target-split";
 import { periodTwr, twrSeries } from "@/lib/portfolio/twr";
 import type { AssetClass, Holding, Portfolio } from "@/lib/static/types";
@@ -1103,6 +1105,7 @@ function PortfolioScreenInner({
   // (needs market.db) and injected into the client health computation so the
   // diversification check reflects the real underlying concentration.
   const { data: lookThroughData } = useLookThrough(activePfId);
+  const labels = useSymbolLabels();
 
   // Real, computed health signals — drift vs target, blended fee, concentration
   // (incl. look-through), cash drag. No mock fixtures.
@@ -1352,7 +1355,7 @@ function PortfolioScreenInner({
   if (!health) return null;
 
   const hasHoldings = view.holdings.length > 0;
-  const headline = summarizeHealth(health, targetModel?.name ?? null);
+  const headline = summarizeHealth(health, targetModel?.name ?? null, labels.label);
   const { trim, add } = rebalanceHint(health.drift);
   const gapPp = health.trackingGapPp;
   const driftLevel = driftTone(gapPp ?? 0);
@@ -1375,7 +1378,7 @@ function PortfolioScreenInner({
 
   // The four named checks that replace the 0-100 grade (drift, fees,
   // diversification, cash) — each a value + status pill + reason.
-  const checks = buildNamedChecks(health, targetModel?.name ?? null);
+  const checks = buildNamedChecks(health, targetModel?.name ?? null, labels.label);
 
   return (
     <div className="screen">
@@ -1929,7 +1932,7 @@ function PortfolioScreenInner({
                           ? "Off target — consider a rebalance"
                           : "Significant gap — review before trading"}
                     </div>
-                    <DriftBars data={health.drift} height={150} />
+                    <DriftBars data={health.drift} height={150} labelOf={labels.label} />
                   </>
                 ) : (
                   <div
@@ -1981,7 +1984,7 @@ function PortfolioScreenInner({
               </div>
               <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 10 }}>
                 {health.concentration.top
-                  ? `Largest holding · ${health.concentration.top.ticker}`
+                  ? `Largest holding · ${labels.label(health.concentration.top.ticker)}`
                   : "No holdings"}
               </div>
               <div className="stack-sm" style={{ fontSize: 11 }}>
@@ -2052,7 +2055,7 @@ function PortfolioScreenInner({
               {trim && (
                 <div className="row between" style={{ padding: "3px 0", fontSize: 12.5 }}>
                   <span style={{ color: "var(--accent-ink)" }}>
-                    Trim <strong>{trim.ticker}</strong>
+                    Trim <strong>{labels.label(trim.ticker)}</strong>
                   </span>
                   <span className="num" style={{ color: "var(--accent-ink)" }}>
                     {trim.current.toFixed(0)}% → {trim.target.toFixed(0)}%
@@ -2062,7 +2065,7 @@ function PortfolioScreenInner({
               {add && (
                 <div className="row between" style={{ padding: "3px 0", fontSize: 12.5 }}>
                   <span style={{ color: "var(--accent-ink)" }}>
-                    Add to <strong>{add.ticker}</strong>
+                    Add to <strong>{labels.label(add.ticker)}</strong>
                   </span>
                   <span className="num" style={{ color: "var(--accent-ink)" }}>
                     {add.current.toFixed(0)}% → {add.target.toFixed(0)}%
@@ -2353,7 +2356,8 @@ function PortfolioScreenInner({
           // Cash earmark (#149): a set-aside account shows a lock marker next to the
           // Cash chip, plus its purpose on line 2. Resolve it once for the row.
           const mark = markByAccount.get(cashAccountKey(h.bucketId, h.ticker));
-          const kind = holdingKind(h);
+          const kind = labels.kind(h, holdingKind(h));
+          const code = symbolCode(h.ticker);
           const reservedCash = h.quoteSource === "cash" && mark?.role === "reserved";
           return (
             <div
@@ -2375,7 +2379,7 @@ function PortfolioScreenInner({
                   FundSelect row pattern. */}
               <button
                 type="button"
-                aria-label={`Open ${h.ticker} position${h.fundCheck ? ", fund needs picking" : ""}`}
+                aria-label={`Open ${labels.label(h.ticker)} position${h.fundCheck ? ", fund needs picking" : ""}`}
                 aria-describedby={statusId}
                 onClick={() =>
                   onOpenPosition ? onOpenPosition(positionRef(h)) : openHoldingDetail(h)
@@ -2406,7 +2410,7 @@ function PortfolioScreenInner({
                       <Icon name="archive" size={14} />
                     </span>
                   ) : (
-                    swatchAbbr(h.ticker)
+                    swatchAbbr(code)
                   )}
                 </div>
                 <div style={{ minWidth: 0 }}>
@@ -2414,7 +2418,7 @@ function PortfolioScreenInner({
                     <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
                       {/* Cash shows its account name in the user's case; the ticker stays
                           the upper-cased identity used everywhere else (#149). */}
-                      {h.quoteSource === "cash" ? h.name || h.ticker : h.ticker}
+                      {h.quoteSource === "cash" ? h.name || h.ticker : code}
                     </span>
                     {/* Type chip (Fund / ETF / Stock / Cash) so a mixed Thai + US + cash
                         list is scannable at a glance. Shared MiniTag in the SAME muted grey
@@ -2498,7 +2502,7 @@ function PortfolioScreenInner({
               {editable && (
                 <div style={{ marginLeft: 8, flexShrink: 0, alignSelf: "center" }}>
                   <KebabMenu
-                    label={`${h.ticker} actions`}
+                    label={`${labels.label(h.ticker)} actions`}
                     items={[
                       // Fund details don't apply to a cash account.
                       ...(h.quoteSource === "cash"

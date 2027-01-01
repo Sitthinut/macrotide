@@ -33,6 +33,7 @@ import { isSetTicker } from "@/lib/market/set-symbols";
 import { cleanUsSecurityName } from "@/lib/market/us-security-name";
 import type { DetailEntry } from "@/lib/nav/detail-stack";
 import { NAV_CHART_HEIGHT, seriesReturnPct } from "@/lib/portfolio/adapter";
+import { symbolCode } from "@/lib/portfolio/symbol-label";
 
 const NAV_RANGES: { lbl: string; range: SeriesRange }[] = [
   { lbl: "1M", range: "1mo" },
@@ -878,7 +879,7 @@ export function UsSecurityDetailSheet({
                   padding: "0 0 8px",
                 }}
               >
-                <Icon name="arrow-left" size={14} /> Back to {symbol}
+                <Icon name="arrow-left" size={14} /> Back to {symbolCode(symbol)}
               </button>
             )}
 
@@ -895,7 +896,7 @@ export function UsSecurityDetailSheet({
                     color: "var(--ink)",
                   }}
                 >
-                  {active}
+                  {symbolCode(active)}
                 </span>
                 {sec?.securityType === "etf" && sec.ter != null && <TerHeaderBadge ter={sec.ter} />}
                 {/* Stock: sector · exchange. ETF: exchange. The title names the type. */}
@@ -903,7 +904,7 @@ export function UsSecurityDetailSheet({
                   <span style={{ fontSize: 11.5, color: "var(--muted)" }}>{metaLine}</span>
                 )}
               </div>
-              {sec && cleanUsSecurityName(sec.name) !== active && (
+              {sec && cleanUsSecurityName(sec.name) !== symbolCode(active) && (
                 <div style={{ fontSize: 13, color: "var(--ink-soft)", marginTop: 2 }}>
                   {cleanUsSecurityName(sec.name)}
                 </div>

@@ -15,6 +15,7 @@ import { useResource } from "@/lib/fetchers/swr";
 import { fmtNum, fmtTHBClean } from "@/lib/format";
 import { QUOTE_SOURCE_LABELS, QUOTE_SOURCES, type QuoteSource } from "@/lib/market/sources";
 import { cleanUsSecurityName } from "@/lib/market/us-security-name";
+import { symbolCode } from "@/lib/portfolio/symbol-label";
 import type { AssetClass } from "@/lib/static/types";
 
 export interface HoldingFormValues {
@@ -319,7 +320,7 @@ export function HoldingSheet({
             ) : (
               <input
                 className="sheet-input"
-                value={values.ticker}
+                value={symbolCode(values.ticker)}
                 // Keep the typed case (#235): a cataloged fund is normalized to the
                 // official catalog case on save; a custom symbol keeps what you type.
                 onChange={(e) => update({ ticker: e.target.value })}
@@ -670,7 +671,7 @@ export function HoldingSheet({
       <ConfirmDialog
         open={confirmDelete}
         title="Delete holding?"
-        message={`Remove ${values.ticker || "this holding"} from this portfolio. This can't be undone.`}
+        message={`Remove ${symbolCode(values.ticker) || "this holding"} from this portfolio. This can't be undone.`}
         confirmLabel="Delete holding"
         busy={submitting}
         onConfirm={handleDelete}
