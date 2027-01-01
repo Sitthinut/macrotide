@@ -35,7 +35,7 @@ light/dark/system themes.
 - **Flexible import** — paste, a screenshot, CSV, or typed rows, all reviewed in one editable list before saving; symbol autocomplete; enter by units or value, in baht or a foreign currency
 - **Broker auto-sync** — connect a broker once and it imports your full order history and keeps it in sync, each account as its own portfolio
 - **Account checks** — compare any account with what your broker or bank shows, see what is missing before anything changes, and know when each one last matched
-- **Plan & journal** — a written investment plan your agents can read and add to, plus notes, decisions, questions, and a reading list
+- **Plan & journal** — a written investment plan your agents can read and add to, plus notes, decisions, questions, and saved articles
 
 **Funds & market data**
 

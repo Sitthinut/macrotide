@@ -237,6 +237,8 @@ export interface Note {
   source: string;
   date: string;
   tags: string[];
+  /** The web page it is about, when there is one. */
+  url: string | null;
 }
 
 export interface Commitment {
@@ -252,21 +254,9 @@ export interface JournalPlan {
   commitments: Commitment[];
 }
 
-export interface ReadingItem {
-  id: string;
-  title: string;
-  source: string;
-  url: string;
-  summary: string;
-  readTime: number;
-  status: "read" | "unread" | "in_progress";
-  savedDate: string;
-}
-
 export interface UserJournal {
   notes: Note[];
   plan: JournalPlan;
-  reading: ReadingItem[];
   savedModels: string[];
 }
 

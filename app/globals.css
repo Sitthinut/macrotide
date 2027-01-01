@@ -1209,33 +1209,6 @@ textarea.sheet-input {
   line-height: 1.45;
 }
 
-/* Status pip */
-.status-pip {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: 0.05em;
-  padding: 2px 6px;
-  border-radius: 4px;
-}
-.status-pip.read {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-.status-pip.unread {
-  background: var(--card-soft);
-  color: var(--muted);
-  border: 1px solid var(--line-soft);
-}
-.status-pip.in_progress,
-.status-pip.in-progress {
-  background: color-mix(in oklab, var(--amber) 16%, transparent);
-  color: var(--amber);
-}
-.status-pip.ongoing {
-  background: var(--card-soft);
-  color: var(--ink-soft);
-}
-
 /* ===== Sections & cards ===== */
 .section {
   padding: 0 16px;

@@ -172,29 +172,14 @@ async function main() {
   for (const n of USER_JOURNAL.notes) {
     db.insert(journalEntries)
       .values({
-        kind: "note",
+        kind: n.url ? "reading" : "note",
         title: n.title,
         body: n.body,
-        url: null,
+        url: n.url,
         source: n.source ?? null,
         tags: n.tags ?? null,
         pinned: false,
         createdAt: parseRelativeDate(n.date),
-        archivedAt: null,
-      })
-      .run();
-  }
-  for (const r of USER_JOURNAL.reading) {
-    db.insert(journalEntries)
-      .values({
-        kind: "reading",
-        title: r.title,
-        body: r.summary,
-        url: r.url,
-        source: r.source ?? null,
-        tags: null,
-        pinned: false,
-        createdAt: parseRelativeDate(r.savedDate),
         archivedAt: null,
       })
       .run();

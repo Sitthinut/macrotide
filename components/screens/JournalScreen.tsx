@@ -5,6 +5,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ModelDonut } from "@/components/charts";
 import { Icon } from "@/components/Icon";
 import { Modal } from "@/components/Modal";
+import { NoteLink } from "@/components/NoteLink";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import { authClient } from "@/lib/auth/client";
 import { useJournalView, useModelPortfoliosView, useSelectedModelId } from "@/lib/fetchers/legacy";
@@ -18,11 +19,11 @@ import {
   parsePlan,
   parseQuestions,
 } from "@/lib/portfolio/plan-parser";
-import type { ModelPortfolio, Note, ReadingItem } from "@/lib/static/types";
+import type { ModelPortfolio, Note } from "@/lib/static/types";
 import { onActivate } from "@/lib/ui-events";
 import { CONNECTED_APPS_KEY, type ConnectedAppsData } from "./ConnectedAppsScreen";
 
-type JournalTab = "plan" | "notes" | "models" | "reading";
+type JournalTab = "plan" | "notes" | "models";
 
 export interface JournalScreenProps {
   onOpenModels: () => void;
@@ -65,7 +66,6 @@ export function JournalScreen({
             { id: "plan", label: "Plan" },
             { id: "notes", label: "Notes" },
             { id: "models", label: "Templates" },
-            { id: "reading", label: "Reading" },
           ] as { id: JournalTab; label: string }[]
         ).map((t) => (
           <button key={t.id} data-active={tab === t.id} onClick={() => setTab(t.id)}>
@@ -84,7 +84,6 @@ export function JournalScreen({
       {tab === "models" && (
         <JournalModels saved={journal?.savedModels ?? []} onOpenModels={onOpenModels} />
       )}
-      {tab === "reading" && <JournalReading reading={journal?.reading ?? []} />}
     </div>
   );
 }
@@ -809,6 +808,7 @@ function JournalNotes({ notes }: { notes: Note[] }) {
             >
               {n.body}
             </div>
+            <NoteLink url={n.url} />
           </div>
         ))}
       </div>
@@ -912,49 +912,6 @@ function JournalModels({ saved, onOpenModels }: { saved: string[]; onOpenModels:
         <button className="btn ghost full" onClick={onOpenModels} style={{ marginTop: 8 }}>
           Browse all {all.length} templates →
         </button>
-      </div>
-    </div>
-  );
-}
-
-function JournalReading({ reading }: { reading: ReadingItem[] }) {
-  if (reading.length === 0) {
-    return (
-      <EmptyTab
-        title="No saved reading"
-        body="Articles and links that the agents you connect save for you land here for later."
-      />
-    );
-  }
-  return (
-    <div>
-      <div className="section" style={{ marginTop: 0 }}>
-        <p
-          style={{
-            fontSize: 12.5,
-            color: "var(--muted)",
-            margin: "0 4px 14px",
-            lineHeight: 1.5,
-          }}
-        >
-          Articles and links saved for you to read later.
-        </p>
-        {reading.map((r) => (
-          <div key={r.id} className="article-card">
-            <div className="meta-row">
-              <span>{r.source.toUpperCase()}</span>
-              <span>· {r.readTime} MIN READ</span>
-              <span style={{ marginLeft: "auto" }} className={`status-pip ${r.status}`}>
-                {r.status === "read" ? "✓ READ" : r.status === "in_progress" ? "READING" : "UNREAD"}
-              </span>
-            </div>
-            <div className="a-title">{r.title}</div>
-            <div className="a-blurb">{r.summary}</div>
-            <div style={{ marginTop: 8, fontSize: 11, color: "var(--muted)" }}>
-              Saved {r.savedDate}
-            </div>
-          </div>
-        ))}
       </div>
     </div>
   );

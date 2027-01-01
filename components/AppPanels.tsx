@@ -5,6 +5,7 @@ import { DragDropProvider } from "@dnd-kit/react";
 import { useSortable } from "@dnd-kit/react/sortable";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 import { Icon } from "@/components/Icon";
+import { NoteLink } from "@/components/NoteLink";
 import { SkeletonRows } from "@/components/ui/Skeleton";
 import {
   useJournalView,
@@ -415,6 +416,7 @@ export function NotesPanel({
             </div>
             <div className="a-title">{n.title}</div>
             {n.body && <div className="a-blurb">{n.body}</div>}
+            <NoteLink url={n.url} />
           </div>
         ))}
         {notes.length === 0 && (

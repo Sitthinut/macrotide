@@ -426,6 +426,7 @@ export const USER_JOURNAL: UserJournal = {
       source: "connected_app",
       date: "2 days ago",
       tags: ["rebalancing", "basics"],
+      url: null,
     },
     {
       id: "n2",
@@ -434,6 +435,7 @@ export const USER_JOURNAL: UserJournal = {
       source: "analysis",
       date: "2 days ago",
       tags: ["concentration"],
+      url: null,
     },
     {
       id: "n3",
@@ -442,6 +444,16 @@ export const USER_JOURNAL: UserJournal = {
       source: "connected_app",
       date: "5 days ago",
       tags: ["dca", "basics"],
+      url: null,
+    },
+    {
+      id: "n4",
+      title: "The Bogleheads' Guide to the Three-Fund Portfolio",
+      body: "Classic primer: total US market + international + total bond. Why simplicity beats complexity for most investors.",
+      source: "connected_app",
+      date: "5 days ago",
+      tags: [],
+      url: "https://www.bogleheads.org/wiki/Three-fund_portfolio",
     },
   ],
   plan: {
@@ -467,51 +479,6 @@ export const USER_JOURNAL: UserJournal = {
       { text: "Review portfolio in 90 days, not weekly", status: "ongoing", date: "10 May 2026" },
     ],
   },
-  reading: [
-    {
-      id: "r1",
-      title: "The Bogleheads' Guide to the Three-Fund Portfolio",
-      source: "bogleheads.org",
-      url: "https://bogleheads.org/wiki/Three-fund_portfolio",
-      summary:
-        "Classic primer: total US market + international + total bond. Why simplicity beats complexity for most investors.",
-      readTime: 8,
-      status: "read",
-      savedDate: "5 days ago",
-    },
-    {
-      id: "r2",
-      title: "Why Low Fees Win Over Decades",
-      source: "Morningstar",
-      url: "#",
-      summary:
-        "A 1% fee difference compounds to ~25% less wealth over 30 years. The single biggest factor you actually control.",
-      readTime: 6,
-      status: "unread",
-      savedDate: "3 days ago",
-    },
-    {
-      id: "r3",
-      title: "Ray Dalio on the All-Weather Portfolio",
-      source: "Bridgewater",
-      url: "#",
-      summary: "Hedging across four economic regimes. Why it produces smoother rides.",
-      readTime: 12,
-      status: "in_progress",
-      savedDate: "1 week ago",
-    },
-    {
-      id: "r4",
-      title: "SET Index vs Global Equities: A 20-Year Look",
-      source: "Bangkok Post",
-      url: "#",
-      summary:
-        "Why home-bias may be hurting Thai retail investors. Global diversification arguments tailored to Thailand.",
-      readTime: 10,
-      status: "unread",
-      savedDate: "2 weeks ago",
-    },
-  ],
   savedModels: ["bogle3", "allweather"],
 };
 

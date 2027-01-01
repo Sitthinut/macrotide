@@ -18,7 +18,6 @@ import type {
   Note,
   Portfolio,
   PortfolioType,
-  ReadingItem,
   RiskBand,
   SeriesPoint,
   UserJournal,
@@ -483,34 +482,21 @@ function noteFromEntry(e: JournalEntry): Note {
     source: e.source ?? "manual",
     date: fmtRelativeDate(e.createdAt),
     tags: e.tags ?? [],
+    url: webUrl(e.url),
   };
 }
 
-function readingFromEntry(e: JournalEntry): ReadingItem {
-  return {
-    id: `j${e.id}`,
-    title: e.title ?? "",
-    source: e.source ?? "",
-    url: e.url ?? "#",
-    summary: e.body ?? "",
-    readTime: 0,
-    status: "unread",
-    savedDate: fmtRelativeDate(e.createdAt),
-  };
+/** Only a web address: an entry's link can come from a connected app, and this one gets clicked. */
+function webUrl(url: string | null): string | null {
+  if (!url || !URL.canParse(url)) return null;
+  return /^https?:$/.test(new URL(url).protocol) ? url : null;
 }
 
 // Synthesizes the legacy UserJournal shape from journal_entries. `plan` and
 // `savedModels` stay empty for now — the screens render the empty states fine.
 export function adaptJournal(entries: JournalEntry[]): UserJournal {
-  const notes: Note[] = [];
-  const reading: ReadingItem[] = [];
-  for (const e of entries) {
-    if (e.kind === "reading") reading.push(readingFromEntry(e));
-    else notes.push(noteFromEntry(e));
-  }
   return {
-    notes,
-    reading,
+    notes: entries.map(noteFromEntry),
     plan: { target: "", monthlyContribution: 0, nextRebalanceDate: "", commitments: [] },
     savedModels: [],
   };
