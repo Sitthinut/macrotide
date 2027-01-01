@@ -502,8 +502,61 @@ describe("a target made of rules", () => {
 
     await call(alice, "sort_target_holding", { holding: "Savings", group: null });
     expect(rulesOf(id)?.outside).toEqual([{ code: "Savings", bucketId: bucketOf(alice) }]);
+    const asStocks = { holding: "Savings", stocks: 60 };
+    expect(text(await call(alice, "sort_target_holding", asStocks))).toContain("is cash");
     await call(alice, "sort_target_holding", { holding: "Savings", group: "US" });
     expect(rulesOf(id)?.outside).toEqual([]);
+  });
+
+  it("asks which one when two portfolios share a name", async () => {
+    const id = await create();
+    const twin = randomUUID();
+    asUser(alice, () => {
+      const own = getBucket(bucketOf(alice));
+      createBucket({ ...own, id: twin, name: "alice-portfolio" } as Parameters<
+        typeof createBucket
+      >[0]);
+    });
+    const counted = (portfolio: string) => ({
+      model: id,
+      rules: { ...RULES, countAs: [{ portfolio, stocks: 50 }] },
+    });
+    const res = await call(alice, "edit_target_model", counted("Alice-Portfolio"));
+    expect(text(res)).toContain("More than one portfolio");
+    await call(alice, "edit_target_model", counted(twin));
+    expect(rulesOf(id)?.countAs).toEqual([{ portfolioId: twin, stocks: 50 }]);
+  });
+
+  it("takes a code for the security held now, not a cash account of that name", async () => {
+    const id = await create();
+    asUser(alice, () => {
+      upsertPlan({ markdown: "", selectedModelId: id });
+      hold("EXAMPLE-X", 100, "cash");
+    });
+    await call(alice, "sort_target_holding", { holding: "EXAMPLE-X", group: null });
+    asUser(alice, () => {
+      createBucket({
+        ...getBucket(bucketOf(alice)),
+        id: "second",
+        name: "Second",
+      } as Parameters<typeof createBucket>[0]);
+      createHoldingViaLedger({
+        bucketId: "second",
+        ticker: "EXAMPLE-X",
+        englishName: "A fund",
+        quoteSource: "market",
+        units: 1,
+        avgCost: 1,
+      });
+    });
+    const res = await call(alice, "sort_target_holding", {
+      holding: "EXAMPLE-X",
+      portfolio: "Second",
+      group: "US",
+    });
+    expect(isError(res)).toBe(false);
+    expect(rulesOf(id)?.parts[0].groups[0].funds).toContainEqual({ code: "EXAMPLE-X" });
+    expect(rulesOf(id)?.outside).toEqual([{ code: "EXAMPLE-X", bucketId: bucketOf(alice) }]);
   });
 
   it("counts a no-target portfolio as the share given, and puts nothing of it in a group", async () => {
@@ -518,6 +571,10 @@ describe("a target made of rules", () => {
     const marked = rulesOf(id);
     const grouped = { holding: "EXAMPLE-KEPT", group: "US" };
     expect(isError(await call(alice, "sort_target_holding", grouped))).toBe(true);
+    expect(rulesOf(id)).toEqual(marked);
+    // The same fund may count in another portfolio, where "no part" would take its group away.
+    const none = { holding: "EXAMPLE-KEPT", group: null };
+    expect(isError(await call(alice, "sort_target_holding", none))).toBe(true);
     expect(rulesOf(id)).toEqual(marked);
     expect(isError(await call(alice, "sort_target_holding", count))).toBe(false);
     expect(rulesOf(id)?.countAs).toEqual([{ portfolioId: bucketOf(alice), stocks: 60 }]);

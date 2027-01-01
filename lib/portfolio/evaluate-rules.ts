@@ -458,7 +458,8 @@ export function evaluateRules(target: TargetRules, holdings: readonly RuleHoldin
       else value += holdingParts({ ...h, noTargetBy: null }).reserved;
     }
     const { min } = target.reserve;
-    const met = value >= min - min * EPS;
+    // Float noise only, and never as much as a satang however large the reserve.
+    const met = value >= min - Math.min(min * EPS, 0.005);
     const state = met ? "inside" : missing ? "unknown" : "outside";
     rules.push({
       id: "reserve",
@@ -509,12 +510,16 @@ export function evaluateRules(target: TargetRules, holdings: readonly RuleHoldin
         ? "unknown"
         : "inside",
     toSort,
-    unpriced: money
-      .filter((m) => m.h.valueMissing)
-      .map((m) => ({
-        code: m.h.ticker,
-        name: m.h.name || m.h.ticker,
-        missing: m.h.valueMissing as "price" | "fx",
+    unpriced: holdings
+      .filter(
+        (h) =>
+          h.valueMissing &&
+          (money.some((m) => m.h === h) || (target.reserve && (h.reservedShare ?? 0) > 0)),
+      )
+      .map((h) => ({
+        code: h.ticker,
+        name: h.name || h.ticker,
+        missing: h.valueMissing as "price" | "fx",
       })),
     assigned: assignedFunds(money),
     base,

@@ -65,7 +65,7 @@ export const MCP_INSTRUCTIONS = [
   "Amounts are in Thai baht unless a field names another currency. Dates are ISO (YYYY-MM-DD).",
   "Start with read_portfolio and no arguments: it returns the whole book plus a per-portfolio breakdown. Pass `portfolio` (a name such as 'Tax') to focus one.",
   "A target is the template (model portfolio) drift is measured against: the plan's target for the whole book, or a portfolio's own. read_target_models lists them.",
-  "Some targets are made of rules instead of a list of funds: shares, limits and a cash reserve any fitting fund can meet. read_portfolio then says how each rule stands instead of drift. Never call such a target met unless it says 'On plan'.",
+  "Some targets are made of rules instead of a list of funds: shares, limits and a cash reserve any fitting fund can meet. read_portfolio then says how each rule stands instead of drift. Never call such a target met unless it says 'On plan'. It may count money marked \"no target\" in the stocks share, and it measures reserved cash by its own rule.",
   'Money the user marked "no target" and cash they reserved are outside the target: drift is measured on the rest. Never suggest buying or selling what is marked "no target", or investing reserved cash.',
   "Figures are computed from the user's own ledger. Quote them; never estimate a number a tool did not return.",
   `The ledger is only right if nothing is missing from it, so accounts are checked against the broker or bank with check_account. ${WHEN_TO_CHECK}`,

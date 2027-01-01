@@ -228,6 +228,8 @@ describe("sorting one holding", () => {
     expect(await groups(place(null))).toEqual([0, 0, 1]);
     expect(await groups(place(us))).toEqual([1, 0, 0]);
     expect((await place("gone")).status).toBe(400);
+    const mixed = { name: "Renamed", sort: { place: { fund: { code: "X" }, groupId: null } } };
+    expect((await send("PATCH", mixed, made.id)).status).toBe(400);
     const list = await (await send("POST", { name: "List", allocation: MIX })).json();
     const sort = { place: { fund: { code: "X" }, groupId: null } };
     expect((await send("PATCH", { sort }, list.id)).status).toBe(400);

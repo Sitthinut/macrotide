@@ -338,7 +338,7 @@ function setAsideLines(o: PortfolioOutput): string | null {
   const lines: string[] = [];
   if (o.withoutTarget) {
     lines.push(
-      `Marked "no target": ฿${o.withoutTarget.value.toLocaleString()} (${o.withoutTarget.pct}% of the total): ${o.withoutTarget.items.join(", ")}. The user keeps this outside the target; don't suggest buying or selling it.`,
+      `Marked "no target": ฿${o.withoutTarget.value.toLocaleString()} (${o.withoutTarget.pct}% of the total): ${o.withoutTarget.items.join(", ")}. ${o.targetKind === "rules" ? "It is in no group, and counts toward the stocks share only where the target says how" : "The user keeps this outside the target"}; don't suggest buying or selling it.`,
     );
   }
   if (o.reservedCash) {

@@ -325,6 +325,17 @@ describe("an account with no exchange rate", () => {
     expect(of(reserve, some, usd())).toBe("outside");
     expect(of(reserve, some, usd(0.5))).toBe("unknown");
   });
+
+  it("is named when a reserve waits for it", () => {
+    const r = evaluateRules(rules({ reserve: { min: 100 } }), [usd(1)]);
+    expect(r.unpriced.map((u) => u.code)).toEqual(["USD"]);
+    expect(rulesHeadline(r)).toBe("1 holding without a price");
+  });
+
+  it("leaves a large reserve no room to be a few satang short", () => {
+    const short = cash("THB", 99_999_999.95, { reservedValue: 99_999_999.95 });
+    expect(of({ reserve: { min: 100_000_000 } }, short)).toBe("outside");
+  });
 });
 
 describe("limits", () => {

@@ -138,7 +138,7 @@ export const modelCreateBody = modelFields.refine((m) => !m.allocation !== !m.ru
  * Request body for updating a model portfolio: any subset of the create fields.
  * `name`, `allocation` and `rules` can be changed but not cleared.
  */
-export const modelUpdateBody = modelFields.partial().extend({
+const modelPatch = modelFields.partial().extend({
   /** Sort one holding in a target made of rules, leaving the rest of it as it is. */
   sort: z
     .object({
@@ -154,6 +154,10 @@ export const modelUpdateBody = modelFields.partial().extend({
     })
     .optional(),
 });
+export const modelUpdateBody = modelPatch.refine(
+  (m) => !m.sort || Object.values(m).filter((v) => v !== undefined).length === 1,
+  { message: "Sort a holding on its own, not with other changes.", path: ["sort"] },
+);
 
 export type ModelSleeveInput = z.infer<typeof allocationSlice>;
 
@@ -235,9 +239,10 @@ export function prepareRules(input: TargetRulesInput, previous?: TargetRules | n
   const spelling = catalogSpellings(loose.map((f) => f.code));
   const pin = (f: FundRef): FundRef => {
     if (f.bucketId || f.projId) return f;
-    const was = meant(f);
-    if (was) return was;
     const mine = holdings.find((h) => refMatches(f, h));
+    const was = meant(f);
+    // A cash account's name that a security held now also has means the security.
+    if (was && !(was.bucketId && mine)) return was;
     if (mine) return refFor(mine);
     const accounts = holdings.filter(
       (h) => h.quoteSource === "cash" && tickerKey(h.ticker) === tickerKey(f.code),

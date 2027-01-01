@@ -617,7 +617,8 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       "Two kinds of money sit outside the target, reported as separate figures: " +
       '`withoutTarget` (a portfolio or holding the user marked "No target": they keep ' +
       "it as it is) and `reservedCash` (cash set aside for a purpose). Drift is measured " +
-      "on the rest, and `cashPct` leaves reserved cash out. `cashAccounts` lists each " +
+      "on the rest (a target made of rules may still count no-target money in its stocks " +
+      "share, and has its own rule for reserved cash), and `cashPct` leaves reserved cash out. `cashAccounts` lists each " +
       "cash account's role (investable or reserved) and label. Never suggest buying or " +
       "selling what is marked No target, or investing reserved cash.\n" +
       "`accountChecks` says when each portfolio, and each holding and cash account in it, last " +

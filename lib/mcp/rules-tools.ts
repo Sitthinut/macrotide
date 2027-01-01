@@ -120,6 +120,17 @@ export const agentRules = z
   );
 type AgentRules = z.infer<typeof agentRules>;
 
+/** The user's portfolio by id or name; an error when several share the name. */
+function onePortfolio(ref: string) {
+  const found = requirePortfolio(ref);
+  const same = listBuckets().filter((b) => b.name.toLowerCase() === found.name.toLowerCase());
+  if (same.length > 1 && found.id.toLowerCase() !== ref.trim().toLowerCase())
+    throw new ToolInputError(
+      `More than one portfolio is called "${found.name}". Give its id: ${same.map((b) => b.id).join(", ")}.`,
+    );
+  return found;
+}
+
 /** An agent's rules, ready to store. Call inside {@link refusable}. */
 export function toRules(given: AgentRules, previous?: TargetRules | null): TargetRules {
   const ref = (f: z.infer<typeof fund>): FundRef => {
@@ -127,7 +138,7 @@ export function toRules(given: AgentRules, previous?: TargetRules | null): Targe
     return {
       code: f.code,
       ...(f.projId ? { projId: f.projId } : {}),
-      ...(f.portfolio ? { bucketId: requirePortfolio(f.portfolio).id } : {}),
+      ...(f.portfolio ? { bucketId: onePortfolio(f.portfolio).id } : {}),
     };
   };
   return prepareRules(
@@ -140,7 +151,7 @@ export function toRules(given: AgentRules, previous?: TargetRules | null): Targe
       })),
       countAs: given.countAs?.map((c) => ({
         stocks: c.stocks,
-        ...(c.portfolio ? { portfolioId: requirePortfolio(c.portfolio).id } : {}),
+        ...(c.portfolio ? { portfolioId: onePortfolio(c.portfolio).id } : {}),
         ...(c.holding ? { fund: ref(c.holding) } : {}),
       })),
       outside: given.outside?.map(ref),
@@ -297,7 +308,7 @@ export function registerSortTool(server: McpServer, w: WriteContext): void {
           const rules = target.rules;
           if (!before || !rules) throw new ToolInputError(`"${target.name}" can't be changed.`);
 
-          const bucket = portfolio === undefined ? null : requirePortfolio(portfolio);
+          const bucket = portfolio === undefined ? null : onePortfolio(portfolio);
           const held = holding === undefined ? null : findHeld(holding, bucket?.id);
           if (!held && !bucket) throw new ToolInputError("Give `holding`, `portfolio` or both.");
           if (!held && group !== undefined)
@@ -308,14 +319,17 @@ export function registerSortTool(server: McpServer, w: WriteContext): void {
             );
           const home = held ? listBuckets().find((b) => b.id === held.bucketId) : bucket;
           const marked = held && (home?.noTarget || held.noTarget);
-          if (marked && group)
+          if (marked && group !== undefined)
             throw new ToolInputError(
-              `${held.ticker} is marked "no target", so it belongs to no group.`,
+              `${held.ticker} is marked "no target", so it is in no group already. Give \`stocks\` alone.`,
             );
           if (held && home?.noTarget)
             throw new ToolInputError(
               `The whole "${home.name}" portfolio is marked "no target". Omit \`holding\` to say how the portfolio counts.`,
             );
+
+          if (held && !marked && stocks != null && held.assetClass === "cash")
+            throw new ToolInputError(`${held.ticker} is cash, so none of it counts as stocks.`);
 
           const fundRef = held ? refFor(held) : undefined;
           step.editing(1);
