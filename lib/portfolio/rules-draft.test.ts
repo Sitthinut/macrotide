@@ -6,6 +6,7 @@ import {
   draftOf,
   rulesOfDraft,
   withStocks,
+  withTyped,
 } from "./rules-draft";
 import { completeRules } from "./target-rules";
 
@@ -60,24 +61,42 @@ describe("the target editor's form", () => {
     expect(problem({ parts: [blankPart()] })).toEqual({ problem: "Give part 1 a name." });
   });
 
-  it("keeps a fund and an index typed but not added yet", () => {
-    const part = {
+  it("keeps what is typed but not added yet", () => {
+    const part = (typed: string) => ({
       ...blankPart(),
       name: "Core",
       max: "40",
-      groups: [{ ...blankGroup(), fund: " EXAMPLE-A ", index: "S&P 500" }],
-    };
-    expect(rulesOfDraft({ ...blankDraft(), parts: [part], reserve: "1,000" })).toMatchObject({
+      groups: [{ ...blankGroup(), typed }],
+    });
+    const parts = [part(" EXAMPLE-A "), { ...part("s&p500"), name: "Index" }];
+    expect(rulesOfDraft({ ...blankDraft(), parts, reserve: "1,000" })).toMatchObject({
       rules: {
         reserve: { min: 1000 },
         parts: [
-          {
-            name: "Core",
-            max: 40,
-            groups: [{ funds: [{ code: "EXAMPLE-A" }], indexes: ["S&P 500"] }],
-          },
+          { max: 40, groups: [{ funds: [{ code: "EXAMPLE-A" }], indexes: [] }] },
+          { groups: [{ funds: [], indexes: ["S&P 500"] }] },
         ],
       },
     });
+  });
+
+  it("tells a fund's code from an index's name in the one field", () => {
+    const add = (typed: string, codes?: string[]) => {
+      const { funds, indexes } = withTyped({ ...blankGroup(), typed }, codes);
+      return [funds.map((f) => f.code), indexes];
+    };
+    expect(add("EXAMPLE-SET50-A")).toEqual([["EXAMPLE-SET50-A"], []]);
+    expect(add("sp500")).toEqual([[], ["S&P 500"]]);
+    expect(add("euro stoxx")).toEqual([[], ["EURO STOXX 50"]]);
+    expect(add("Some Small Cap Index")).toEqual([[], ["Some Small Cap Index"]]);
+    // A holding of the user's own can have a space in its code.
+    expect(add("Example Gold", ["EXAMPLE GOLD"])).toEqual([["Example Gold"], []]);
+    expect(add("  ")).toEqual([[], []]);
+    const twice = withTyped({
+      ...blankGroup(),
+      typed: "example-a",
+      funds: [{ code: "EXAMPLE-A" }],
+    });
+    expect(twice).toMatchObject({ typed: "", funds: [{ code: "EXAMPLE-A" }] });
   });
 });

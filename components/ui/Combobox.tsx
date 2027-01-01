@@ -36,6 +36,8 @@ export interface ComboboxProps<T> {
   inputStyle?: CSSProperties;
   onFocus?: () => void;
   onBlur?: () => void;
+  /** Enter with no suggestion highlighted: take what is typed. */
+  onEnter?: () => void;
 }
 
 export function Combobox<T>({
@@ -57,6 +59,7 @@ export function Combobox<T>({
   inputStyle,
   onFocus,
   onBlur,
+  onEnter,
 }: ComboboxProps<T>) {
   const [open, setOpen] = useState(false);
   // Measured fallback: if there isn't room below the input for the list, drop it
@@ -107,6 +110,9 @@ export function Combobox<T>({
       onPick(items[active]);
       setOpen(false);
       setActive(-1);
+    } else if (e.key === "Enter" && onEnter) {
+      e.preventDefault();
+      onEnter();
     } else if (e.key === "Escape" && show) {
       e.preventDefault();
       setOpen(false);

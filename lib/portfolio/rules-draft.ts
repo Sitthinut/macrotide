@@ -1,5 +1,6 @@
 // The target editor's form, as typed, and the rules it stands for. Pure.
 
+import { canonicalIndexName, isKnownIndex, sameIndex } from "@/lib/market/tracked-index";
 import {
   completeRules,
   type FundRef,
@@ -15,9 +16,8 @@ export interface GroupDraft {
   pct: string;
   funds: FundRef[];
   indexes: string[];
-  /** Text not added yet. */
-  fund: string;
-  index: string;
+  /** A fund code or an index, typed but not added yet. */
+  typed: string;
 }
 
 export interface PartDraft {
@@ -55,8 +55,7 @@ export const blankGroup = (): GroupDraft => ({
   pct: "",
   funds: [],
   indexes: [],
-  fund: "",
-  index: "",
+  typed: "",
 });
 
 export const blankPart = (): PartDraft => ({
@@ -118,6 +117,35 @@ export function withStocks(d: RulesDraft, stocks: string): RulesDraft {
   };
 }
 
+/**
+ * The group with a fund code or an index added, by what the text is: a code in `codes` is a
+ * fund, a known index's name is that index, and any other name of several words is an index,
+ * since a fund's code has no spaces.
+ */
+export function withTyped(g: GroupDraft, codes: readonly string[] = []): GroupDraft {
+  const typed = g.typed.trim();
+  const clear = { ...g, typed: "" };
+  if (!typed) return clear;
+  const isCode = codes.some((c) => c.toLowerCase() === typed.toLowerCase());
+  return !isCode && (isKnownIndex(typed) || /\s/.test(typed))
+    ? withIndex(clear, typed)
+    : withFund(clear, typed);
+}
+
+export const withFund = (g: GroupDraft, code: string): GroupDraft => ({
+  ...g,
+  typed: "",
+  funds: g.funds.some((f) => !f.bucketId && f.code.toLowerCase() === code.toLowerCase())
+    ? g.funds
+    : [...g.funds, { code }],
+});
+
+export function withIndex(g: GroupDraft, name: string): GroupDraft {
+  const index = canonicalIndexName(name);
+  const there = g.indexes.some((i) => sameIndex(i, index));
+  return { ...g, typed: "", indexes: there ? g.indexes : [...g.indexes, index] };
+}
+
 class DraftError extends Error {}
 
 function number(typed: string, what: string): number | undefined {
@@ -137,10 +165,12 @@ function share(typed: string, what: string): number | undefined {
 /**
  * The rules a draft stands for, or the first thing wrong with it in words. What the form
  * doesn't show (how holdings count, and those not in a group) is kept from `previous`.
+ * Text still in an add field counts as added; `codes` are the ones the user holds.
  */
 export function rulesOfDraft(
   d: RulesDraft,
   previous?: TargetRules | null,
+  codes?: readonly string[],
 ): { rules: TargetRulesInput } | { problem: string } {
   try {
     const stocks = share(d.stocks, "The stocks target");
@@ -167,14 +197,13 @@ export function rulesOfDraft(
           groups: p.groups.map((g, gi) => {
             const groupName = split ? g.name.trim() : name;
             if (!groupName) throw new DraftError(`${name}: give group ${gi + 1} a name.`);
-            const fund = g.fund.trim();
-            const index = g.index.trim();
+            const { funds, indexes } = withTyped(g, codes);
             return {
               ...(g.id ? { id: g.id } : {}),
               name: groupName,
               pct: split ? share(g.pct, `${name}: the share of ${groupName}`) : 100,
-              funds: fund ? [...g.funds, { code: fund }] : g.funds,
-              indexes: index ? [...g.indexes, index] : g.indexes,
+              funds,
+              indexes,
             };
           }),
         };

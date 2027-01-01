@@ -1,7 +1,7 @@
 // Which exact index a passive fund tracks: a variant is never taken for the plain index,
 // and a blend or an unknown index stays unknown.
 import { describe, expect, it } from "vitest";
-import { canonicalIndexName, readIndexName, trackedIndexOf } from "./tracked-index";
+import { canonicalIndexName, findIndexNames, readIndexName, trackedIndexOf } from "./tracked-index";
 
 const feeder = (master: string, managementStyle = "PN") =>
   trackedIndexOf({
@@ -115,5 +115,18 @@ describe("index names", () => {
     expect(canonicalIndexName("MSCI Emerging Markets")).toBe("MSCI EM");
     expect(canonicalIndexName("S&P 500 Momentum")).toBe("S&P 500 Momentum");
     expect(canonicalIndexName("Made-up Index")).toBe("Made-up Index");
+  });
+});
+
+describe("findIndexNames", () => {
+  it("stores every index it finds under its one name", () => {
+    for (const typed of ["sp500", "nasdaq100", "EURO STOXX"])
+      expect(findIndexNames(typed)).toContain(canonicalIndexName(typed));
+  });
+
+  it("finds an index however its name is punctuated, and nothing for one letter", () => {
+    expect(findIndexNames("sp500")).toContain("S&P 500");
+    expect(findIndexNames("euro stoxx")).toContain("EURO STOXX 50");
+    expect(findIndexNames("s")).toEqual([]);
   });
 });

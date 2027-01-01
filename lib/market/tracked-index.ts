@@ -264,11 +264,28 @@ export function sameIndex(a: string | null | undefined, b: string | null | undef
   return !!a && !!b && a.toLowerCase() === b.toLowerCase();
 }
 
+const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+/** Known indexes whose name holds the typed text, punctuation aside ("sp500"). */
+export function findIndexNames(typed: string, limit = 4): string[] {
+  const q = plain(typed);
+  if (q.length < 2) return [];
+  const alias = ALIASES[typed.trim().toLowerCase()];
+  const found = INDEXES.map((d) => d.name).filter((n) => n === alias || plain(n).includes(q));
+  return found.sort((a, b) => +!plain(a).startsWith(q) - +!plain(b).startsWith(q)).slice(0, limit);
+}
+
+/** Whether the typed text is exactly a known index's name, or another way to write it. */
+export function isKnownIndex(typed: string): boolean {
+  const t = typed.trim().replace(/\s+/g, " ");
+  return t.toLowerCase() in ALIASES || INDEXES.some((d) => plain(d.name) === plain(t));
+}
+
 /** The name used here for an index as a caller typed it. */
 export function canonicalIndexName(typed: string): string {
   const t = typed.trim().replace(/\s+/g, " ");
   const known =
-    INDEXES.find((d) => sameIndex(d.name, t))?.name ??
+    INDEXES.find((d) => plain(d.name) === plain(t))?.name ??
     ALIASES[t.toLowerCase()] ??
     readIndexName(t)?.name;
   return known ?? t;

@@ -18,6 +18,7 @@ import { isSetCode } from "@/lib/fetchers/quote-source";
 import { useResource } from "@/lib/fetchers/swr";
 import { isSetTicker, setCodeOf } from "@/lib/market/set-symbols";
 import type { QuoteSource } from "@/lib/market/sources";
+import { findIndexNames } from "@/lib/market/tracked-index";
 import { cleanUsSecurityName } from "@/lib/market/us-security-name";
 import { symbolCode } from "@/lib/portfolio/symbol-label";
 
@@ -43,6 +44,8 @@ interface SymbolSuggestion {
   securityType?: "stock" | "etf" | "reit" | "dr";
   /** The catalog the row came from; absent for the user's own holdings. */
   listedOn?: ListedOn;
+  /** An index rather than something to hold: `ticker` is its name. */
+  index?: boolean;
 }
 
 export interface SymbolPick {
@@ -67,6 +70,11 @@ export interface SymbolComboboxProps {
    *  shows the type: for a symbol whose price source doesn't apply. */
   onToggleSource?: () => void;
   openUp?: boolean;
+  /** Also suggests indexes, and hands a picked one here by name. */
+  onPickIndex?: (name: string) => void;
+  onEnter?: () => void;
+  label?: string;
+  placeholder?: string;
 }
 
 export function SymbolCombobox({
@@ -78,7 +86,12 @@ export function SymbolCombobox({
   onPick,
   onToggleSource,
   openUp,
+  onPickIndex,
+  onEnter,
+  label = "Symbol",
+  placeholder = "Symbol",
 }: SymbolComboboxProps) {
+  const withIndexes = onPickIndex != null;
   // Debounce the query so the filter + catalog fetch don't refire on every key.
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
@@ -160,8 +173,19 @@ export function SymbolCombobox({
     const typed = setCodeOf(query);
     const rank = (s: SymbolSuggestion) =>
       s.fromHoldings ? 0 : setCodeOf(s.ticker) === typed ? 1 : 2;
-    return out.sort((a, b) => rank(a) - rank(b));
-  }, [local, catalog, usCatalog, setCatalog, query]);
+    out.sort((a, b) => rank(a) - rank(b));
+    if (!withIndexes) return out;
+    const indexes = findIndexNames(debounced).map(
+      (name): SymbolSuggestion => ({
+        ticker: name,
+        name: "Any fund that tracks this index",
+        quoteSource: "market",
+        index: true,
+      }),
+    );
+    const own = out.filter((s) => rank(s) === 0).length;
+    return [...out.slice(0, own), ...indexes, ...out.slice(own)];
+  }, [local, catalog, usCatalog, setCatalog, query, debounced, withIndexes]);
 
   // Unknown until the catalog resolver confirms it — custom by default, no shape guess.
   const effective = quoteSource ?? "manual";
@@ -188,20 +212,23 @@ export function SymbolCombobox({
       value={symbolCode(value)}
       onChange={onChange}
       onPick={(s) =>
-        onPick({
-          ticker: s.ticker,
-          name: s.name,
-          quoteSource: s.quoteSource,
-          listedOn: s.listedOn,
-        })
+        s.index
+          ? onPickIndex?.(s.ticker)
+          : onPick({
+              ticker: s.ticker,
+              name: s.name,
+              quoteSource: s.quoteSource,
+              listedOn: s.listedOn,
+            })
       }
+      onEnter={onEnter}
       items={items}
-      getKey={(s) => `${s.quoteSource}:${s.ticker}`}
-      label="Symbol"
-      placeholder="Symbol"
+      getKey={(s) => `${s.index ? "index" : s.quoteSource}:${s.ticker}`}
+      label={label}
+      placeholder={placeholder}
       openUp={openUp}
       trailing={
-        hasTicker ? (
+        hasTicker && !withIndexes ? (
           <>
             <span className="field-fade" aria-hidden="true" />
             {onToggleSource ? (
@@ -227,7 +254,12 @@ export function SymbolCombobox({
       renderItem={(s) => (
         <>
           <div className="combobox__option-ticker">
-            {symbolCode(s.ticker)}
+            {s.index ? s.ticker : symbolCode(s.ticker)}
+            {s.index && (
+              <span className="combobox__option-tag" data-tone="accent">
+                · INDEX
+              </span>
+            )}
             {s.fromHoldings && (
               <span className="combobox__option-tag" data-tone="muted">
                 · YOURS
@@ -243,21 +275,23 @@ export function SymbolCombobox({
                 · DIV
               </span>
             )}
-            {s.quoteSource === "market" && (s.securityType || isSetTicker(s.ticker)) && (
-              <span
-                className="combobox__option-tag"
-                data-tone={s.securityType === "etf" ? "accent" : "muted"}
-              >
-                · {isSetTicker(s.ticker) ? "THAI" : "US"}{" "}
-                {s.securityType === "reit"
-                  ? "REIT"
-                  : s.securityType === "dr"
-                    ? "RECEIPT"
-                    : s.securityType === "etf"
-                      ? "ETF"
-                      : "STOCK"}
-              </span>
-            )}
+            {!s.index &&
+              s.quoteSource === "market" &&
+              (s.securityType || isSetTicker(s.ticker)) && (
+                <span
+                  className="combobox__option-tag"
+                  data-tone={s.securityType === "etf" ? "accent" : "muted"}
+                >
+                  · {isSetTicker(s.ticker) ? "THAI" : "US"}{" "}
+                  {s.securityType === "reit"
+                    ? "REIT"
+                    : s.securityType === "dr"
+                      ? "RECEIPT"
+                      : s.securityType === "etf"
+                        ? "ETF"
+                        : "STOCK"}
+                </span>
+              )}
           </div>
           <div className="combobox__option-name">{s.name}</div>
         </>

@@ -5,13 +5,13 @@
 // as needed. How single holdings are sorted and counted is set on the Portfolio screen and
 // kept here as it is.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Icon } from "@/components/Icon";
 import { Modal } from "@/components/Modal";
 import { SymbolCombobox } from "@/components/portfolio/SymbolCombobox";
 import { FormRow } from "@/components/ui/FormRow";
-import { mergeWithHoldings } from "@/lib/data/known-holdings";
+import { mergeWithHoldings, type TickerSuggestion } from "@/lib/data/known-holdings";
 import { useHoldings, usePortfolioNames } from "@/lib/fetchers/portfolio";
 import { writeFetch } from "@/lib/fetchers/write";
 import {
@@ -23,7 +23,10 @@ import {
   type PartDraft,
   type RulesDraft,
   rulesOfDraft,
+  withFund,
+  withIndex,
   withStocks,
+  withTyped,
 } from "@/lib/portfolio/rules-draft";
 import type { ModelPortfolio } from "@/lib/static/types";
 
@@ -90,6 +93,71 @@ function Members({
   );
 }
 
+/** One button that opens one field for a fund or an index, and closes again once it is added. */
+function AddMember({
+  group,
+  name,
+  pool,
+  codes,
+  onChange,
+}: {
+  group: GroupDraft;
+  name: string;
+  pool: TickerSuggestion[];
+  codes: readonly string[];
+  onChange: (next: GroupDraft) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const field = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (open) field.current?.querySelector("input")?.focus();
+    else if (wasOpen.current) button.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
+
+  if (!open)
+    return (
+      <button
+        ref={button}
+        type="button"
+        className="rec-add-row"
+        aria-label={`Add a fund or index to ${name}`}
+        onClick={() => setOpen(true)}
+      >
+        <Icon name="plus" size={13} /> Add fund or index
+      </button>
+    );
+  const add = (next: GroupDraft) => {
+    onChange(next);
+    setOpen(false);
+  };
+  const typed = group.typed.trim() !== "";
+  return (
+    <div ref={field} className="rule-add">
+      <SymbolCombobox
+        value={group.typed}
+        pool={pool}
+        label={`Fund code or index for ${name}`}
+        placeholder="Fund code or index name"
+        onChange={(text) => onChange({ ...group, typed: text })}
+        onPick={(s) => add(withFund(group, s.ticker))}
+        onPickIndex={(index) => add(withIndex(group, index))}
+        onEnter={() => add(withTyped(group, codes))}
+      />
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={typed ? `Add ${group.typed.trim()}` : "Close without adding"}
+        onClick={() => add(withTyped(group, codes))}
+      >
+        <Icon name={typed ? "check" : "close"} size={13} />
+      </button>
+    </div>
+  );
+}
+
 export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
   const [name, setName] = useState("");
   const [draft, setDraft] = useState<RulesDraft>(blankDraft);
@@ -124,6 +192,7 @@ export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
       ).slice(0, 200),
     [holdings],
   );
+  const codes = useMemo(() => pool.map((s) => s.ticker), [pool]);
   const dirty = open && JSON.stringify([name, draft]) !== initial;
 
   const setPart = (key: string, patch: Partial<PartDraft>) =>
@@ -147,7 +216,7 @@ export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
       setError("Give the template a name.");
       return;
     }
-    const made = rulesOfDraft(draft, model?.rules);
+    const made = rulesOfDraft(draft, model?.rules, codes);
     if ("problem" in made) {
       setError(made.problem);
       return;
@@ -306,29 +375,13 @@ export function RulesSheet({ open, model, onClose, onSaved }: RulesSheetProps) {
                           )
                         }
                       />
-                      <div className="rule-add">
-                        <SymbolCombobox
-                          value={g.fund}
-                          pool={pool}
-                          onChange={(text) => setGroup(p, g.key, { fund: text })}
-                          onPick={(s) =>
-                            setGroup(p, g.key, {
-                              fund: "",
-                              funds: g.funds.some((f) => f.code === s.ticker)
-                                ? g.funds
-                                : [...g.funds, { code: s.ticker }],
-                            })
-                          }
-                        />
-                        <input
-                          className="sheet-input"
-                          value={g.index}
-                          aria-label={`${groupName}: any fund tracking this index`}
-                          placeholder="Or an index, e.g. S&P 500"
-                          maxLength={120}
-                          onChange={(e) => setGroup(p, g.key, { index: e.target.value })}
-                        />
-                      </div>
+                      <AddMember
+                        group={g}
+                        name={groupName}
+                        pool={pool}
+                        codes={codes}
+                        onChange={(next) => setGroup(p, g.key, next)}
+                      />
                     </div>
                   );
                 })}
