@@ -1,5 +1,5 @@
 // How the Target card lays out a target made of rules: its rules under the part they belong to,
-// and the "Counted as stocks" list of money that counts as a stocks share the user gave. Pure.
+// and the money that counts toward the stocks share by the user's own estimate. Pure.
 
 import type { GroupResult, RuleResult, RulesResult } from "@/lib/portfolio/evaluate-rules";
 import { ruleName } from "@/lib/portfolio/rules-text";
@@ -15,8 +15,6 @@ import type { Holding } from "@/lib/static/types";
 /** One portfolio or holding with a say in how it counts toward the stocks share. */
 export interface Counted {
   name: string;
-  /** What it is, in a few words. */
-  detail?: string;
   portfolioId?: string;
   fund?: FundRef;
   /** The share given; null when it is left out, or not said yet. */
@@ -42,7 +40,6 @@ export function countedLines(
     if (h.noTargetBy === "portfolio" && where) {
       add(where, {
         name: names.portfolioName(where),
-        detail: "No target portfolio",
         portfolioId: where,
         stocks: share((c) => c.portfolioId === where && !c.fund),
         marked: true,
@@ -50,7 +47,6 @@ export function countedLines(
     } else if (h.noTargetBy && where) {
       add(`${where}:${h.ticker}`, {
         name: names.label(h.ticker),
-        detail: "No target holding",
         portfolioId: where,
         fund: refFor(h),
         stocks: share((c) => c.portfolioId === where && !!c.fund && refMatches(c.fund, h)),
@@ -61,7 +57,6 @@ export function countedLines(
       if (stocks != null)
         add(JSON.stringify(refFor(h)), {
           name: names.label(h.ticker),
-          detail: h.name && h.name !== h.ticker ? h.name : undefined,
           fund: refFor(h),
           stocks,
           marked: false,

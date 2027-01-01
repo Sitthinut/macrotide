@@ -179,13 +179,13 @@ moves the overall mix but is not in a group, and nothing suggests changing it.
 
 On the Portfolio screen such a target has its own Target section in place of the drift card:
 each rule under the part it belongs to ("Overall" for the mix, the reserve and a part's only
-rule), with where it is now, its limits and a thin bar (the
-allowed range, and a mark for now, left out while now is still a range), then, under
-"Counted as stocks", the share given for no-target portfolios and mixed funds. Holdings to
-sort share one row, which comes first while a rule waits on them. It opens one form that asks
-for each one's group and, for a mixed fund, its stocks share. Nothing changes until it is
-saved, all together or not at all, and what is left blank stays to sort. A row opens to its exact target and the holdings in it. Only a rule
-past its limits carries a dot, and it starts open.
+rule), with where it is now, its limits and a thin bar (the allowed range, and a mark for now,
+left out while now is still a range). Holdings to sort share one row, which comes first while
+a rule waits on them. It opens one form that asks for each one's group and, for a mixed fund,
+its stocks share. Nothing changes until it is saved, all together or not at all, and what is
+left blank stays to sort. A row opens to its exact target and the holdings in it; the Stocks
+row also lists the shares the user gave for no-target portfolios and mixed funds, each of
+which can be changed there. Only a rule past its limits carries a dot, and it starts open.
 
 What the user decides (which fund is in which group, how a fund counts) is stored inside
 the rules, so copying, undoing or deleting the target carries it. The rules have a version;

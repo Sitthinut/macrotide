@@ -73,12 +73,24 @@ function detailOf(line: RuleLine, result: RulesResult, label: (code: string) => 
   return [line.target, named].filter((x): x is string => !!x);
 }
 
-function Row({ line, detail }: { line: RuleLine; detail: string[] }) {
+function Row({
+  line,
+  detail,
+  estimates = [],
+  onEstimate,
+}: {
+  line: RuleLine;
+  detail: string[];
+  /** What the user said counts as stocks, on the row for the overall mix. */
+  estimates?: readonly (Counted & { key: string })[];
+  onEstimate: (c: Counted) => void;
+}) {
   // A rule past its limits says which holdings are behind it without a tap.
   const [toggled, setToggled] = useState<boolean | null>(null);
   const open = toggled ?? line.off;
   const { r } = line;
   const isRule = "kind" in r;
+  const opens = detail.length > 0 || estimates.length > 0;
   const now = nowText(r);
   const waiting = isRule ? missingText(r) : null;
   const face = (
@@ -90,7 +102,7 @@ function Row({ line, detail }: { line: RuleLine; detail: string[] }) {
         </span>
         <span className="rule-row__line">
           <PrivateText>{limitsShort(r)}</PrivateText>
-          {detail.length > 0 && <Icon name="chevron-right" size={12} />}
+          {opens && <Icon name="chevron-right" size={12} />}
         </span>
       </span>
       <Bar r={r} scale={isRule ? scaleOf(r) : 100} />
@@ -101,7 +113,7 @@ function Row({ line, detail }: { line: RuleLine; detail: string[] }) {
   );
   return (
     <div className="rule-item">
-      {detail.length > 0 ? (
+      {opens ? (
         <button
           type="button"
           className="rule-line"
@@ -114,11 +126,30 @@ function Row({ line, detail }: { line: RuleLine; detail: string[] }) {
         <div className="rule-line">{face}</div>
       )}
       {waiting && <div className="rule-row__line rule-line__more">{waiting}</div>}
-      {open && detail.length > 0 && (
+      {open && opens && (
         <div className="rule-row__line rule-line__more">
           {detail.map((d) => (
             <div key={d}>{d}</div>
           ))}
+          {estimates.length > 0 && (
+            <>
+              <div>Your estimates of how much is stocks:</div>
+              {estimates.map((c) => (
+                <button
+                  key={c.key}
+                  type="button"
+                  className="rule-estimate"
+                  onClick={() => onEstimate(c)}
+                >
+                  {c.name}
+                  <span>
+                    {c.stocks == null ? "Left out" : pct(c.stocks)}
+                    <Icon name="chevron-right" size={12} />
+                  </span>
+                </button>
+              ))}
+            </>
+          )}
         </div>
       )}
     </div>
@@ -212,7 +243,13 @@ export function TargetRulesCard({
                 <div className="rule-head">{s.heading}</div>
                 {open && <div className="rule-row__line">{open}</div>}
                 {s.lines.map((l) => (
-                  <Row key={l.key} line={l} detail={detailOf(l, result, label)} />
+                  <Row
+                    key={l.key}
+                    line={l}
+                    detail={detailOf(l, result, label)}
+                    estimates={"kind" in l.r && l.r.kind === "mix" ? counted : undefined}
+                    onEstimate={setCounting}
+                  />
                 ))}
               </div>
             );
@@ -221,30 +258,6 @@ export function TargetRulesCard({
       </div>
 
       {!first && waiting.length > 0 && toSort(<div className="rule-head">Needs sorting</div>)}
-
-      {counted.length > 0 && (
-        <>
-          <div className="rule-head">Counted as stocks</div>
-          <div className="rule-row__line">How much of each counts in the stocks share.</div>
-          {counted.map((c) => (
-            <div key={c.key} className="rule-row row between" style={{ gap: 10 }}>
-              <div style={{ minWidth: 0 }}>
-                <div className="rule-row__name">{c.name}</div>
-                {c.detail && <div className="rule-row__line">{c.detail}</div>}
-              </div>
-              <button
-                type="button"
-                className="link-btn"
-                aria-label={`${c.name}: change how much counts as stocks`}
-                onClick={() => setCounting(c)}
-              >
-                {c.stocks == null ? "Left out" : pct(c.stocks)}
-                <Icon name="chevron-right" size={12} />
-              </button>
-            </div>
-          ))}
-        </>
-      )}
 
       <SortSheet
         modelId={model.id}

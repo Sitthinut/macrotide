@@ -28,12 +28,10 @@ it("lists no-target money and given shares once each, and nothing without an ove
     held("X", { bucketId: "b", noTargetBy: "portfolio" }),
     held("Y", { bucketId: "b", noTargetBy: "portfolio" }),
   ];
-  expect(
-    countedLines(rules(true), holdings, names).map((l) => [l.name, l.detail, l.stocks]),
-  ).toEqual([
-    ["MIXED", undefined, 50],
-    ["KEPT", "No target holding", null],
-    ["Portfolio b", "No target portfolio", 60],
+  expect(countedLines(rules(true), holdings, names).map((l) => [l.name, l.stocks])).toEqual([
+    ["MIXED", 50],
+    ["KEPT", null],
+    ["Portfolio b", 60],
   ]);
   expect(countedLines(rules(false), holdings, names)).toEqual([]);
 });

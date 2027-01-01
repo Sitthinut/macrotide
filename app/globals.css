@@ -2613,6 +2613,28 @@ button.rule-line {
 .rule-line__more {
   padding-bottom: 5px;
 }
+.rule-estimate {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rule-estimate span {
+  flex: none;
+  color: var(--ink);
+  font-weight: 500;
+}
+.rule-estimate svg {
+  margin-left: 2px;
+  vertical-align: -2px;
+}
 /* One set of columns for the whole card, so the bars line up and end at the widest figure. */
 @container (min-width: 560px) {
   .rule-sections {
@@ -2645,12 +2667,6 @@ button.rule-line {
     text-align: right;
   }
 }
-.rule-row {
-  padding: 9px 0;
-}
-.rule-row.row {
-  padding: 5px 0;
-}
 .rule-row__name {
   display: inline-flex;
   align-items: baseline;
@@ -2676,12 +2692,6 @@ button.rule-line {
   line-height: 1.45;
   color: var(--muted);
   overflow-wrap: anywhere;
-}
-.rule-row .link-btn {
-  flex: none;
-  padding: 4px 0;
-  font-size: 12px;
-  font-weight: 500;
 }
 .rule-bar {
   position: relative;
