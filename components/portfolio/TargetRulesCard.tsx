@@ -10,7 +10,7 @@ import { PrivateAmount, PrivateText } from "@/components/PrivateAmount";
 import { CountSheet } from "@/components/portfolio/CountSheet";
 import { SortSheet } from "@/components/portfolio/SortSheet";
 import type { GroupResult, RuleResult, RulesResult, ToSort } from "@/lib/portfolio/evaluate-rules";
-import { limitsShort, nowText, openText, rulesTitle } from "@/lib/portfolio/rules-text";
+import { limitsShort, missingText, nowText, rulesTitle } from "@/lib/portfolio/rules-text";
 import {
   type Counted,
   countedLines,
@@ -80,7 +80,7 @@ function Row({ line, detail }: { line: RuleLine; detail: string[] }) {
   const { r } = line;
   const isRule = "kind" in r;
   const now = nowText(r);
-  const waiting = isRule ? openText(r) : null;
+  const waiting = isRule ? missingText(r) : null;
   const face = (
     <>
       <span className="rule-line__what">
@@ -171,6 +171,7 @@ export function TargetRulesCard({
         : undefined;
   const waiting = result.toSort;
   const shown = waiting.slice(0, SORT_NAMES).map((t) => label(t.code));
+  const ranges = result.rules.some((r) => r.waits && (r.waits.group > 0 || r.waits.stocks > 0));
   // One row however many there are; the window lists them.
   const toSort = (heading: ReactNode) => (
     <div className="row between" style={{ gap: 12 }}>
@@ -180,6 +181,7 @@ export function TargetRulesCard({
           {waiting.length > SORT_NAMES
             ? `${shown.join(", ")}, and ${waiting.length - SORT_NAMES} more`
             : shown.join(", ")}
+          {ranges && ". Some figures are ranges until then."}
         </div>
       </div>
       <button
@@ -204,7 +206,7 @@ export function TargetRulesCard({
       <div className="rule-list">
         <div className="rule-sections">
           {ruleSections(rules, result).map((s) => {
-            const open = s.split && openText(s.split);
+            const open = s.split && missingText(s.split);
             return (
               <div key={s.key} className="rule-section">
                 <div className="rule-head">{s.heading}</div>

@@ -4,6 +4,7 @@ import {
   breachText,
   limitsShort,
   limitsText,
+  missingText,
   nowText,
   openText,
   rulesHeadline,
@@ -269,6 +270,7 @@ describe("what isn't known", () => {
     expect(rulesHeadline(r)).toBe("1 holding without a price");
     expect(nowText(rule(r.rules, "mix"))).toBe("70% to 100%");
     expect(openText(rule(r.rules, "mix"))).toBe("A range until 1 holding has a price.");
+    expect(missingText(rule(r.rules, "mix"))).toBe("1 holding has no price.");
   });
 
   it("names what would settle a range, counting a fund held twice once", () => {
@@ -335,6 +337,15 @@ describe("what isn't known", () => {
       "inside",
     );
   });
+});
+
+it("leaves holdings to sort out of what the card says under a rule", () => {
+  const mix = rules({ mix: { stocks: 50, min: 40 } });
+  const mixed = held("MIXED", 20_000, { class: "mixed" });
+  const of = (...more: RuleHolding[]) =>
+    missingText(rule(evaluateRules(mix, [held("S", 50_000), mixed, ...more]).rules, "mix"));
+  expect(of()).toBeNull();
+  expect(of(cash("USD", 0, { valueMissing: "fx" }))).toBe("1 holding has no exchange rate.");
 });
 
 describe("an account with no exchange rate", () => {

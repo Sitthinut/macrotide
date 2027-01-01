@@ -32,8 +32,8 @@ it("lists no-target money and given shares once each, and nothing without an ove
     countedLines(rules(true), holdings, names).map((l) => [l.name, l.detail, l.stocks]),
   ).toEqual([
     ["MIXED", undefined, 50],
-    ["KEPT", "Holding marked No target", null],
-    ["Portfolio b", "Portfolio marked No target", 60],
+    ["KEPT", "No target holding", null],
+    ["Portfolio b", "No target portfolio", 60],
   ]);
   expect(countedLines(rules(false), holdings, names)).toEqual([]);
 });

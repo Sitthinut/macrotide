@@ -186,6 +186,19 @@ export function openText(r: RuleResult): string | null {
   return `${figure} until ${list}.`;
 }
 
+/**
+ * What the card says under a rule that isn't exact. Holdings to sort are left out: the card
+ * names them once, above every rule. A connected app reads one rule at a time, so it gets the
+ * whole of {@link openText}.
+ */
+export function missingText(r: RuleResult): string | null {
+  if (r.why.includes("empty")) return openText(r);
+  const { price = 0, fx = 0 } = r.waits ?? {};
+  const lacks = (n: number, what: string) =>
+    n > 0 ? [`${count(n, "holding")} ${n === 1 ? "has" : "have"} no ${what}.`] : [];
+  return [...lacks(price, "price"), ...lacks(fx, "exchange rate")].join(" ") || null;
+}
+
 /** What a holding needs before the rules can count it. */
 export function toSortText(t: ToSort): string {
   const group = t.candidates ? "fits more than one group" : "needs a group";

@@ -42,7 +42,7 @@ export function countedLines(
     if (h.noTargetBy === "portfolio" && where) {
       add(where, {
         name: names.portfolioName(where),
-        detail: "Portfolio marked No target",
+        detail: "No target portfolio",
         portfolioId: where,
         stocks: share((c) => c.portfolioId === where && !c.fund),
         marked: true,
@@ -50,7 +50,7 @@ export function countedLines(
     } else if (h.noTargetBy && where) {
       add(`${where}:${h.ticker}`, {
         name: names.label(h.ticker),
-        detail: "Holding marked No target",
+        detail: "No target holding",
         portfolioId: where,
         fund: refFor(h),
         stocks: share((c) => c.portfolioId === where && !!c.fund && refMatches(c.fund, h)),
