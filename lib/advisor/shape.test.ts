@@ -115,7 +115,7 @@ describe("portfolioModelText", () => {
       ...none,
       scope: { bucketId: "tax", name: "Tax", typeLabel: "SSF" },
     });
-    expect(scoped).toContain("Drift: not measured, no target is set for this portfolio.");
+    expect(scoped).toContain("Drift: not measured, this portfolio has no target of its own.");
     for (const t of [whole, scoped]) {
       expect(t).not.toMatch(/on target|gap/i);
     }
@@ -244,7 +244,7 @@ describe("portfolioModelText", () => {
     expect(t).toContain("Core (Free): ฿600,000 (60% of total), +9.2% money-weighted");
     expect(t).toContain("Tax (SSF): ฿400,000 (40% of total), +1.3% money-weighted");
     expect(t).toContain("Equity 90%, gap 2.1pp vs its Bogle 3-Fund (Global) target, fee 0.2%");
-    expect(t).toContain("Bond 80%, no target set, fee 0.5%");
+    expect(t).toContain("Bond 80%, no target of its own, fee 0.5%");
   });
 
   it("names the portfolio in the head when scoped to one", () => {

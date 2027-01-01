@@ -71,7 +71,7 @@ import {
   rulesHeadline,
   toSortText,
 } from "../portfolio/rules-text";
-import type { TargetScope } from "../portfolio/target-scope";
+import { type TargetScope, viewTargetId } from "../portfolio/target-scope";
 import { computeTransactionAnalytics } from "../portfolio/transaction-analytics";
 import { periodTwr } from "../portfolio/twr";
 import type { Holding as AdapterHolding, ModelPortfolio, Portfolio } from "../static/types";
@@ -261,8 +261,8 @@ function resolveBucket(buckets: Bucket[], ref: string): Bucket | null {
  * while the bucket is "No target", whatever target it keeps for later.
  */
 function bucketTarget(b: Bucket): ModelPortfolio | null {
-  if (b.noTarget || !b.targetModelId) return null;
-  const m = getModelPortfolio(b.targetModelId);
+  const id = viewTargetId(b, null);
+  const m = id ? getModelPortfolio(id) : undefined;
   return m ? adaptModelPortfolio(m) : null;
 }
 

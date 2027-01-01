@@ -15,7 +15,7 @@ export interface PortfolioFormValues {
   icon: string;
   color: string;
   notes: string;
-  /** This portfolio's own target template; "" = measured against the plan's target. */
+  /** This portfolio's own target template; "" = counts toward the plan's target. */
   targetModelId: string;
   /** "No target": drift leaves the portfolio out. `targetModelId` is kept for later. */
   noTarget: boolean;
@@ -247,8 +247,8 @@ export function PortfolioSheet({ open, initial, onClose, onSave, onDelete }: Por
                   value: "plan",
                   label: "Your plan",
                   hint: planTarget
-                    ? `Measured against ${planTarget.name}, the target in your plan.`
-                    : "Your plan has no target yet. Once you set one, this portfolio follows it.",
+                    ? `Counts toward ${planTarget.name}, which is checked across all your portfolios together.`
+                    : "Your plan has no target yet. Once you set one, this portfolio counts toward it.",
                 },
                 { value: "own", label: "Its own", control: ownTarget },
                 {

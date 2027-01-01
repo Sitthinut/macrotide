@@ -68,3 +68,16 @@ export function targetScope(holdings: readonly Splittable[], totalValue: number)
     nothingCounts,
   };
 }
+
+/**
+ * The template a view is measured against: a portfolio's own, or the plan's for every
+ * portfolio together (`null`). A portfolio with no target of its own isn't held to the
+ * plan's, since one that does one job would always look far off it.
+ */
+export function viewTargetId(
+  portfolio: { targetModelId: string | null; noTarget?: boolean | null } | null,
+  planTargetId: string | null,
+): string | null {
+  if (!portfolio) return planTargetId;
+  return portfolio.noTarget ? null : portfolio.targetModelId || null;
+}

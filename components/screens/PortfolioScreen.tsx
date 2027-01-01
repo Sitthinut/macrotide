@@ -79,6 +79,7 @@ import { performanceDisclaimer } from "@/lib/portfolio/performance-disclaimer";
 import { heroReturn } from "@/lib/portfolio/returns-breakdown";
 import { holdingColor } from "@/lib/portfolio/risk-palette";
 import { symbolCode } from "@/lib/portfolio/symbol-label";
+import { viewTargetId } from "@/lib/portfolio/target-scope";
 import { targetSplit } from "@/lib/portfolio/target-split";
 import { periodTwr, twrSeries } from "@/lib/portfolio/twr";
 import type { AssetClass, Holding, Portfolio } from "@/lib/static/types";
@@ -1044,10 +1045,8 @@ function PortfolioScreenInner({
   // Target model for plan/health drift — resolve before the early returns so
   // the health memo below can depend on it (hooks must run unconditionally).
   const targetModel = useMemo(() => {
-    // A no-target portfolio has no target, whatever template it keeps for later.
-    if (!models || activePf?.noTarget) return null;
-    if (activePf?.targetModelId) return models.find((m) => m.id === activePf.targetModelId) ?? null;
-    return models.find((m) => m.id === planSelectedModelId) ?? null;
+    const id = viewTargetId(activePf ?? null, planSelectedModelId);
+    return models?.find((m) => m.id === id) ?? null;
   }, [models, activePf, planSelectedModelId]);
 
   // Fee-creep findings scoped to the active view's holdings.
@@ -1373,6 +1372,12 @@ function PortfolioScreenInner({
   const driftLevel = driftTone(gapPp ?? 0);
   const { scope } = health;
   const portfolioNoTarget = !!activePf?.noTarget;
+  // No target of its own: it counts toward the plan's, which only the whole book is held to.
+  const checkedInAll =
+    !!activePf &&
+    !portfolioNoTarget &&
+    !activePf.targetModelId &&
+    !!models?.some((m) => m.id === planSelectedModelId);
   // Null where it says nothing: every portfolio at once, the only portfolio, a book worth 0.
   const bookSharePct =
     activePf && portfolios.length > 1 && aggregate && aggregate.totalValue > 0
@@ -1391,8 +1396,9 @@ function PortfolioScreenInner({
   // The four named checks that replace the 0-100 grade (drift, fees,
   // diversification, cash) — each a value + status pill + reason.
   // A target made of rules has its own card just below, so it isn't a check here as well.
+  // Nor is a target that is only checked with every portfolio together.
   const checks = buildNamedChecks(health, targetModel?.name ?? null, labels.label).filter(
-    (c) => c.key !== "drift" || !health.rules,
+    (c) => c.key !== "drift" || !(health.rules || checkedInAll),
   );
 
   return (
@@ -1825,7 +1831,11 @@ function PortfolioScreenInner({
             <h3>Health</h3>
             {portfolioNoTarget ? (
               <span style={{ fontSize: 12, color: "var(--muted)" }}>No target</span>
-            ) : health.rules ? null : (
+            ) : health.rules ? null : checkedInAll ? (
+              <button type="button" className="link" onClick={() => setActiveId("all")}>
+                Target is checked in All →
+              </button>
+            ) : (
               <button
                 type="button"
                 className="link"
@@ -1943,7 +1953,7 @@ function PortfolioScreenInner({
               </div>
             </div>
 
-            {!portfolioNoTarget && !health.rules && !health.unreadableTarget && (
+            {!portfolioNoTarget && !checkedInAll && !health.rules && !health.unreadableTarget && (
               <div className="chart-card">
                 <div className="h">
                   DRIFT FROM TARGET{targetModel ? ` · ${targetModel.name}` : ""}

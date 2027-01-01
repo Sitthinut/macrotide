@@ -3,7 +3,7 @@ import type { Holding, MixSlice } from "@/lib/static/types";
 import { buildNamedChecks } from "./checks";
 import { computeHealth, rebalanceHint, summarizeHealth } from "./health";
 import { scorePortfolio } from "./score";
-import { holdingParts, targetScope } from "./target-scope";
+import { holdingParts, targetScope, viewTargetId } from "./target-scope";
 
 function h(ticker: string, value: number, more: Partial<Holding> = {}): Holding {
   return {
@@ -224,4 +224,12 @@ describe("the cash check", () => {
   it("cash inside a no-target portfolio isn't cash to deploy", () => {
     expect(check([fund, cash("EXAMPLE-IDLE", 200, 0, { noTargetBy: "portfolio" })]).pct).toBe(0);
   });
+});
+
+it("holds a portfolio only to a target of its own, and the whole book to the plan's", () => {
+  expect(viewTargetId(null, "plan")).toBe("plan");
+  expect(viewTargetId(null, null)).toBeNull();
+  expect(viewTargetId({ targetModelId: "own" }, "plan")).toBe("own");
+  expect(viewTargetId({ targetModelId: null }, "plan")).toBeNull();
+  expect(viewTargetId({ targetModelId: "own", noTarget: true }, "plan")).toBeNull();
 });

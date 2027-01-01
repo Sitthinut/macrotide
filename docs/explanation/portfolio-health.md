@@ -92,6 +92,11 @@ as off target and can overstate the gap. That is why a large gap asks for a revi
 instead of presenting trades to place. The headline and the drift check read the
 same bands (`driftTone` in `lib/portfolio/health.ts`), so they can't disagree.
 
+The plan's target is measured on every portfolio together. One portfolio is measured only
+against a target of its own: one that does a single job, such as holding tax funds, would
+always look far off the plan's while the whole book is on it. Without one it shows no drift,
+and its Health header points to All. Connected apps are told the same.
+
 ### Money outside the target
 
 Some money isn't meant to follow a target: a managed portfolio

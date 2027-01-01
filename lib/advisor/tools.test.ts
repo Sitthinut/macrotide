@@ -280,7 +280,7 @@ describe("read tools — read_portfolio per-portfolio", () => {
       expect(out.byBucket?.map((b) => b.trackingGapPp)).toEqual([null, null]);
       expect(text).toContain("vs the plan's target (Half and Half)");
       expect(text).toContain("whole-portfolio tracking gap 50pp");
-      expect(text.match(/no target set/g)).toHaveLength(2);
+      expect(text.match(/no target of its own/g)).toHaveLength(2);
       expect(text).not.toMatch(/gap 0pp/);
     });
 
@@ -307,7 +307,7 @@ describe("read tools — read_portfolio per-portfolio", () => {
         const { out, text } = await read(() => {}, args);
         expect(out.trackingGapPp).toBeNull();
         for (const b of out.byBucket ?? []) expect(b.trackingGapPp).toBeNull();
-        expect(text).toMatch(/no target is set/);
+        expect(text).toMatch(/no target (is set|of its own)/);
         expect(text).not.toMatch(/on target|gap 0pp/i);
       }
     });

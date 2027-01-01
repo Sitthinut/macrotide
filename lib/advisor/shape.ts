@@ -286,7 +286,7 @@ function driftLine(o: PortfolioOutput): string {
   }
   if (!o.targetModel) {
     return o.scope
-      ? "Drift: not measured, no target is set for this portfolio."
+      ? "Drift: not measured, this portfolio has no target of its own. A target in the plan is measured on the whole book, not on one portfolio."
       : "Drift: not measured, no target is set in the plan.";
   }
   const sleeves =
@@ -386,7 +386,7 @@ function byBucketLines(rows: BucketSummary[] | undefined): string | null {
     const gap = b.noTarget
       ? ', marked "no target"'
       : !b.targetModel
-        ? ", no target set"
+        ? ", no target of its own"
         : b.targetKind
           ? `, ${b.targetModel} target: ${b.rules ?? "can't be read by this version"}`
           : b.trackingGapPp != null

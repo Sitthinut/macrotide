@@ -52,7 +52,7 @@ export interface HoldingSheetProps {
     id: string;
     name: string;
     noTarget?: boolean;
-    /** The target the portfolio is measured against: its own, or the plan's. */
+    /** The target the portfolio counts toward: its own, or the plan's. */
     targetName?: string;
   }[];
   onClose: () => void;
@@ -523,8 +523,8 @@ export function HoldingSheet({
                     value: "portfolio",
                     label: "Same as portfolio",
                     hint: bucket?.targetName
-                      ? `Measured against ${bucket.targetName}, like the rest of ${bucket.name}.`
-                      : "Measured with the rest of its portfolio.",
+                      ? `Counts toward ${bucket.targetName}, like the rest of ${bucket.name}.`
+                      : "Counted with the rest of its portfolio.",
                   },
                   {
                     value: "none",
