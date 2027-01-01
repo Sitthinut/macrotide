@@ -99,7 +99,7 @@ export function ruleSections(rules: TargetRules, result: RulesResult): RuleSecti
   for (const r of result.rules) {
     const off = r.state === "outside";
     if (r.kind === "mix" || r.kind === "reserve") {
-      const target = r.kind === "mix" ? `Target ${pct(r.target)}` : null;
+      const target = r.kind === "mix" ? pct(r.target) : null;
       overall.lines.push({ key: r.id, name: r.name, r, off, groupIds: null, target });
       continue;
     }
@@ -118,7 +118,7 @@ export function ruleSections(rules: TargetRules, result: RulesResult): RuleSecti
           r: g,
           off: g.low > g.max + 1e-9 || g.high < g.min - 1e-9,
           groupIds: [g.id],
-          target: `Target ${pct(g.target)} of ${r.name}`,
+          target: `${pct(g.target)} of ${r.name}`,
         });
     } else {
       const share = r.kind === "share";

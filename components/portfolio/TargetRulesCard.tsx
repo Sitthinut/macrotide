@@ -61,16 +61,20 @@ function heldIn(result: RulesResult, groupIds: string[], label: (code: string) =
     : held.join(", ");
 }
 
-/** What a row adds when opened: its exact target, and the holdings it is about. */
+/** What a row adds when opened, as a label and a value: its exact target, and its holdings. */
 function detailOf(line: RuleLine, result: RulesResult, label: (code: string) => string) {
   const { r } = line;
-  const named =
-    "kind" in r && r.kind === "holding"
-      ? (r.over.length > 0 ? r.over : r.largest ? [r.largest] : [])
-          .map((h) => label(h.code))
-          .join(", ")
-      : line.groupIds && heldIn(result, line.groupIds, label);
-  return [line.target, named].filter((x): x is string => !!x);
+  const list: [string, string][] = [];
+  if (line.target) list.push(["Target", line.target]);
+  if ("kind" in r && r.kind === "holding") {
+    const over = r.over.length > 0;
+    const named = (over ? r.over : r.largest ? [r.largest] : []).map((h) => label(h.code));
+    if (named.length > 0) list.push([over ? "Over the limit" : "Holding", named.join(", ")]);
+  } else {
+    const held = line.groupIds && heldIn(result, line.groupIds, label);
+    if (held) list.push(["Holds", held]);
+  }
+  return list;
 }
 
 function Row({
@@ -80,7 +84,7 @@ function Row({
   onEstimate,
 }: {
   line: RuleLine;
-  detail: string[];
+  detail: [string, string][];
   /** What the user said counts as stocks, on the row for the overall mix. */
   estimates?: readonly (Counted & { key: string })[];
   onEstimate: (c: Counted) => void;
@@ -127,30 +131,35 @@ function Row({
       )}
       {waiting && <div className="rule-row__line rule-line__more">{waiting}</div>}
       {open && opens && (
-        <div className="rule-row__line rule-line__more">
-          {detail.map((d) => (
-            <div key={d}>{d}</div>
+        <dl className="rule-facts rule-line__more">
+          {detail.map(([name, value]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{value}</dd>
+            </div>
           ))}
           {estimates.length > 0 && (
-            <>
-              <div>Your estimates of how much is stocks:</div>
-              {estimates.map((c) => (
-                <button
-                  key={c.key}
-                  type="button"
-                  className="rule-estimate"
-                  onClick={() => onEstimate(c)}
-                >
-                  {c.name}
-                  <span>
-                    {c.stocks == null ? "Left out" : pct(c.stocks)}
-                    <Icon name="chevron-right" size={12} />
-                  </span>
-                </button>
-              ))}
-            </>
+            <div>
+              <dt>Your estimates</dt>
+              <dd>
+                {estimates.map((c) => (
+                  <button
+                    key={c.key}
+                    type="button"
+                    className="rule-estimate"
+                    onClick={() => onEstimate(c)}
+                  >
+                    {c.name}
+                    <span>
+                      {c.stocks == null ? "Left out" : `${pct(c.stocks)} stocks`}
+                      <Icon name="chevron-right" size={12} />
+                    </span>
+                  </button>
+                ))}
+              </dd>
+            </div>
           )}
-        </div>
+        </dl>
       )}
     </div>
   );

@@ -2613,11 +2613,34 @@ button.rule-line {
 .rule-line__more {
   padding-bottom: 5px;
 }
+/* What a row opens to: a quiet label, then its value, set in from the row it belongs to. */
+.rule-facts {
+  display: grid;
+  gap: 4px;
+  margin: 2px 0 8px;
+  padding: 0 0 0 12px;
+  border-left: 2px solid var(--line-soft);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.rule-facts > div {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 12px;
+}
+.rule-facts dt {
+  color: var(--muted);
+}
+.rule-facts dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
 .rule-estimate {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 4px 0;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  padding: 0 0 4px;
   border: 0;
   background: none;
   color: inherit;
@@ -2626,9 +2649,10 @@ button.rule-line {
   text-align: left;
   cursor: pointer;
 }
+.rule-estimate:last-child {
+  padding-bottom: 0;
+}
 .rule-estimate span {
-  flex: none;
-  color: var(--ink);
   font-weight: 500;
 }
 .rule-estimate svg {
