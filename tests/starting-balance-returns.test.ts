@@ -249,6 +249,12 @@ describe("a starting balance in the returns", () => {
     expect((await history()).irr).toBeNull();
   });
 
+  it("units with their total cost: that total is the cost", async () => {
+    record(buyA(400), balanceB(200, null, { amount: -40_000 }));
+    expect(await screen()).toMatchObject({ gain: 396 + 35_927 - 40_000, leavesOut: [] });
+    expect((await history()).noCostFunds).toEqual([]);
+  });
+
   it("says how many funds it leaves out", () => {
     expect(noCostNote(1)).toBe("Leaves out 1 fund with no cost");
     expect(noCostNote(2)).toBe("Leaves out 2 funds with no cost");

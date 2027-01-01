@@ -220,6 +220,7 @@ or derived:
 | You provide | Units become | Avg cost | What you can see |
 |---|---|---|---|
 | **units** + avg cost | as entered | as entered | value, gains, and return |
+| **units** + invested ฿ total | as entered | *derived at the fold* from `cost total ÷ units` | value, gains, and return |
 | **units** only | as entered | — | held, but **cost-unknown**: gain blank, and left out of the returns on cost until you add one |
 | **value** only | `value ÷ NAV(date)` | — | held, cost-unknown |
 | **value** + avg cost | `value ÷ NAV(date)` | as entered | cost basis = units × avg cost; gains work |

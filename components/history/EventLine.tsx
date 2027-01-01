@@ -141,7 +141,8 @@ export function EventLine({
   if (kind === "cash_balance" && txn.reconcile) sub.push("no money moved");
   if (txn.source) sub.push(txn.source);
 
-  const costUnknown = anchor && txn.pricePerUnit == null;
+  // A Balance can give its cost per unit or in total.
+  const costUnknown = anchor && txn.pricePerUnit == null && !txn.amount;
   // A value-stated anchor (a `cash_balance`, or a value-only fund Balance) holds
   // its ฿ magnitude in `value` with `amount` 0 (no cash moved) — show the asserted
   // balance, not the zero flow. Every other kind shows its signed cash amount.

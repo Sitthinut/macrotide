@@ -12,6 +12,7 @@ import type { Transaction } from "./transactions";
 // turns the *missing* unit count into the fold's input WITHOUT writing it back:
 //   • a value-only Balance  → units = value ÷ NAV(tradeDate)
 //   • an amount-only trade  → units = amount ÷ (execution price ?? NAV(tradeDate))
+//   • a Balance with units and a total cost → cost per unit = total ÷ units
 // It runs on EVERY fold — every holdings rebuild AND every analytics read — so the
 // derived units self-correct the moment that date's NAV lands or is corrected;
 // nothing derived is ever frozen in the ledger. NAV(tradeDate) is preferred, the
@@ -42,7 +43,16 @@ export const needsUnits = (r: Transaction): boolean => {
 const needsTradeAmount = (r: Transaction): boolean =>
   DERIVABLE_TRADE.has(r.kind) && r.units != null && r.units > 0 && Math.abs(r.amount) === 0;
 
-const isDerivable = (r: Transaction): boolean => needsUnits(r) || needsTradeAmount(r);
+/** A Balance that gives its units and what they cost in total, but not the cost per unit. */
+const needsUnitCost = (r: Transaction): boolean =>
+  (r.kind === "opening" || r.kind === "snapshot") &&
+  r.units != null &&
+  r.units > 0 &&
+  !(r.pricePerUnit != null && r.pricePerUnit > 0) &&
+  Math.abs(r.amount) > 0;
+
+const isDerivable = (r: Transaction): boolean =>
+  needsUnits(r) || needsTradeAmount(r) || needsUnitCost(r);
 
 /** The ฿ money fact a row's units derive from: a Balance's value, else the trade amount. */
 const moneyTotal = (r: Transaction): number =>
@@ -67,6 +77,7 @@ export function resolveDerivedUnits<T extends Transaction>(rows: readonly T[]): 
 
   return rows.map((r) => {
     if (!isDerivable(r)) return r;
+    if (needsUnitCost(r)) return { ...r, pricePerUnit: Math.abs(r.amount) / (r.units as number) };
     const key = cacheKey(r);
     // Cash has no market NAV — it is priced at 1.0 in its own currency, so a
     // value-only cash_balance derives units = value ÷ 1 = the asserted balance
