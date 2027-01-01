@@ -1,7 +1,10 @@
-// Stand-in pricing for a held class whose own NAV isn't cached yet: its code was
-// taken by a different fund, so its series lives under an anchor-scoped key that
-// may still be empty until the next fetch. Pure (client-safe), shared by the
-// analytics and the holdings view so both value such a holding the same way.
+// Prices taken from the ledger itself. A custom asset has no feed, so its latest
+// recorded price is its current price. A held class whose code was taken by a
+// different fund has a series under an anchor-scoped key that may still be empty
+// until the next fetch, so it gets a stand-in. Pure (client-safe), shared by the
+// analytics, the holdings view and the charts so all value a holding the same way.
+
+import { tickerKey } from "@/lib/market/sources";
 
 /** One position valued at a stand-in price rather than its own NAV. */
 export interface EstimatedPrice {
@@ -38,4 +41,37 @@ export interface RecordedPriceRow {
  */
 export function isLaterRecordedPrice(a: RecordedPriceRow, b: RecordedPriceRow): boolean {
   return a.tradeDate > b.tradeDate || (a.tradeDate === b.tradeDate && a.id > b.id);
+}
+
+/** The fields of a ledger row that say which price it recorded, and for what. */
+export interface PricedRow extends RecordedPriceRow {
+  bucketId: string;
+  ticker: string;
+  marketPrice: number | null;
+}
+
+/**
+ * The rows that price a custom asset in one portfolio: those recording a positive
+ * market price (a Balance's current price, a trade's execution price) in its own
+ * ledger, or, when it has none, in the user's other portfolios.
+ */
+export function customPriceRows<T extends PricedRow>(
+  rows: readonly T[],
+  position: { bucketId: string; ticker: string },
+): T[] {
+  const key = tickerKey(position.ticker);
+  const any = rows.filter((r) => (r.marketPrice ?? 0) > 0 && tickerKey(r.ticker) === key);
+  const own = any.filter((r) => r.bucketId === position.bucketId);
+  return own.length > 0 ? own : any;
+}
+
+/** A custom asset's current price: the latest of its {@link customPriceRows}. */
+export function customAssetPrice(
+  rows: readonly PricedRow[],
+  position: { bucketId: string; ticker: string },
+): number | null {
+  let latest: PricedRow | null = null;
+  for (const r of customPriceRows(rows, position))
+    if (!latest || isLaterRecordedPrice(r, latest)) latest = r;
+  return latest?.marketPrice ?? null;
 }

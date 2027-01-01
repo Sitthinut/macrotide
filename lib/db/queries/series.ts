@@ -6,6 +6,7 @@ import { buildFxConverter, fxRatesForHoldings } from "@/lib/market/fx";
 import { quoteCacheKey, tickerKey } from "@/lib/market/sources";
 import { demoHoldingSeries } from "@/lib/mock/demo-history-read";
 import { cashAccountKey } from "@/lib/portfolio/earmarks";
+import { customPriceRows } from "@/lib/portfolio/estimated-price";
 import { type LedgerTxn, type PositionCheckpoint, reduceLots } from "@/lib/portfolio/lots";
 import {
   type CashPoint,
@@ -329,6 +330,33 @@ function priceKey(bucketId: string, quoteSource: string, navTicker: string): str
 }
 
 /**
+ * Price each custom position from the prices recorded for it, the rule its headline
+ * value and analytics total follow (`customPriceRows`). Implied prices keep only the
+ * dates before the first recorded one, so the line ends on the current price.
+ * `events` are date-ordered, so the later entry wins a date.
+ */
+function applyCustomPrices(
+  byKey: Map<string, Map<string, number>>,
+  events: readonly Transaction[],
+  positions: Iterable<{ key: string; quoteSource: string; bucketId: string; ticker: string }>,
+): void {
+  for (const p of positions) {
+    if (p.quoteSource !== "manual") continue;
+    const recorded = customPriceRows(events, p);
+    if (recorded.length === 0) continue;
+    const first = recorded[0].tradeDate;
+    const implied = [...(byKey.get(p.key) ?? [])].filter(([date]) => date < first);
+    byKey.set(
+      p.key,
+      new Map([
+        ...implied,
+        ...recorded.map((r): [string, number] => [r.tradeDate, r.marketPrice as number]),
+      ]),
+    );
+  }
+}
+
+/**
  * Pointer walker over a date-ascending point list: `at(d)` returns the last
  * point with date ≤ d. Queries MUST come in ascending date order (they do —
  * the axis is sorted); that makes the whole replay O(events + dates).
@@ -431,13 +459,13 @@ export async function getPortfolioSeries(
   // One cache key + currency per (bucket, ledger ticker) — the last row's
   // quote_source wins, matching how the holdings projection routes a ticker.
   const keyByBucketTicker = new Map<string, string>();
-  const keyMeta = new Map<string, { quoteSource: string; ticker: string }>();
+  const keyMeta = new Map<string, { quoteSource: string; bucketId: string; ticker: string }>();
   for (const r of events) {
     // Rows are keyed by fund: a row's ticker is the one its NAV is cached under.
     const navTicker = r.ticker;
     const key = priceKey(r.bucketId, r.quoteSource, navTicker);
     keyByBucketTicker.set(`${r.bucketId} ${tickerKey(r.ticker)}`, key);
-    keyMeta.set(key, { quoteSource: r.quoteSource, ticker: navTicker });
+    keyMeta.set(key, { quoteSource: r.quoteSource, bucketId: r.bucketId, ticker: navTicker });
   }
   const cacheKeys = Array.from(keyMeta.keys());
   // Cash carries its currency on its rows (the ticker is the account name, not a
@@ -471,6 +499,11 @@ export async function getPortfolioSeries(
     keyByBucketTicker.get(navTickerKey(r.bucketId, r.ticker)) ??
     quoteCacheKey(r.quoteSource, r.ticker);
   const rowsByKey = tradeImpliedPrices(events, currencyByKey, valuedUnder);
+  applyCustomPrices(
+    rowsByKey,
+    events,
+    [...keyMeta].map(([key, m]) => ({ key, ...m })),
+  );
   for (const r of navRows) {
     let m = rowsByKey.get(r.ticker);
     if (!m) {
@@ -842,6 +875,7 @@ export async function getHoldingValueSeries(
     const { positionTimeline, basisTimeline } = reduceLots(rows.map(toLedgerTxn));
     return {
       key: keyOf(last),
+      bucketId: last.bucketId,
       isCash: last.quoteSource === "cash",
       // Cash carries its currency on the ledger (tradeCurrency); the ticker is the
       // account name, so it can't be inferred from the symbol.
@@ -866,6 +900,11 @@ export async function getHoldingValueSeries(
   ).filter((r) => currencyByKey.has(r.ticker));
 
   const rowsByKey = tradeImpliedPrices(events, currencyByKey, keyOf);
+  applyCustomPrices(
+    rowsByKey,
+    events,
+    parts.map((p) => ({ key: p.key, bucketId: p.bucketId, ...p.navRef })),
+  );
   const firstCached = new Map<string, string>();
   for (const r of navRows) {
     const m = rowsByKey.get(r.ticker) ?? new Map<string, number>();

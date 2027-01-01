@@ -6,10 +6,15 @@ import { foldableEvents } from "@/lib/db/queries/resolve-derived-units";
 import type { Transaction } from "@/lib/db/queries/transactions";
 import { inferHoldingCurrency } from "@/lib/market/currency";
 import { buildFxConverter } from "@/lib/market/fx";
-import { parseRetiredClassTicker, quoteCacheKey, tickerKey } from "@/lib/market/sources";
+import { parseRetiredClassTicker, quoteCacheKey } from "@/lib/market/sources";
 import { type ContributionSummary, summarizeContributions } from "./contributions";
 import { cashAccountKey } from "./earmarks";
-import { type EstimatedPrice, isLaterRecordedPrice, retiredFallbackPrice } from "./estimated-price";
+import {
+  customAssetPrice,
+  type EstimatedPrice,
+  isLaterRecordedPrice,
+  retiredFallbackPrice,
+} from "./estimated-price";
 import {
   type BasisPoint,
   type BucketPosition,
@@ -90,9 +95,8 @@ export interface AnalyticsOptions {
 
 const MIN_IRR_DAYS = 28; // annualized XIRR over < ~1 month is meaningless
 
-// Latest positive market_price per `keyOf` (latest trade date, then latest entry) — the
-// current price for a holding with no live NAV (a "manual" / custom asset). Prices come
-// straight from the ledger: a Balance's current-price field, or a trade's execution price.
+// Latest positive market_price per `keyOf` (latest trade date, then latest entry), straight
+// from the ledger: a Balance's current-price field, or a trade's execution price.
 function latestMarketPriceBy(
   rows: readonly Transaction[],
   keyOf: (r: Transaction) => string,
@@ -196,7 +200,6 @@ export async function computeTransactionAnalytics(
     // a Balance, or a trade's execution price), else the latest from another of the
     // user's portfolios. Known funds never use this.
     const ownPrice = latestMarketPriceBy(rows, keyOf);
-    const anyPrice = latestMarketPriceBy(rows, (r) => tickerKey(r.ticker));
 
     const fx = await buildFxConverter(new Set(held.map(currencyOf)), "1mo", [opts.asOf]);
     for (const c of fx.missing) missingFx.push(c);
@@ -213,7 +216,7 @@ export async function computeTransactionAnalytics(
         source === "cash"
           ? 1
           : source === "manual"
-            ? (ownPrice.get(keyOf(p)) ?? anyPrice.get(tickerKey(p.ticker)))
+            ? (customAssetPrice(rows, p) ?? undefined)
             : navByKey.get(navKeyOf(source, p.ticker));
       // A class whose code a different fund took keeps its own NAV under its anchor
       // key, but until that series is fetched it may have none. Value it at its last

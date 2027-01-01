@@ -148,9 +148,9 @@ A third source, `manual`, has **no live provider**: it's a custom asset (crypto,
 a private fund, anything off-catalog) the user prices themselves. Its current
 price is the latest positive `transactions.market_price` recorded in its own
 ledger — a Balance's *current price* field, or a trade's execution price — read
-straight from app.db by the analytics layer
-([transaction-analytics.ts](../../lib/portfolio/transaction-analytics.ts)) rather
-than the registry. An unrecognized symbol infers `manual` rather than assuming a
+straight from app.db rather than the registry, by one rule
+([estimated-price.ts](../../lib/portfolio/estimated-price.ts) `customPriceRows`) that the
+holdings view, the charts and the analytics share. An unrecognized symbol infers `manual` rather than assuming a
 feed that returns nothing.
 
 **The fund catalog is ELT.** The SEC crawl

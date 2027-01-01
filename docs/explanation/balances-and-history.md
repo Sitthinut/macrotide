@@ -282,7 +282,9 @@ total loss. You supply its **current price** on a Balance, and the app values th
 holding from the **latest price recorded in its own ledger** — a Balance's current
 price, or a trade's execution price, whichever is most recent by date. In the
 all-portfolios total each portfolio uses its own latest price, and borrows another
-portfolio's only when it has none. Cost basis
+portfolio's only when it has none. The Portfolio screen, the charts and the return
+all use this one price. On a chart's earlier dates, before any price was recorded, the
+asset takes the price its trades imply. Cost basis
 still comes from what you paid; only the *current value* uses the price you set.
 There's deliberately no separate one-price-per-asset field — the ledger already
 holds that series.

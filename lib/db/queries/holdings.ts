@@ -3,12 +3,14 @@ import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { inferHoldingCurrency } from "@/lib/market/currency";
 import { quoteCacheKey, tickerKey } from "@/lib/market/sources";
 import { cashAccountKey, type EarmarkInput, resolveEarmarks } from "@/lib/portfolio/earmarks";
+import { customAssetPrice } from "@/lib/portfolio/estimated-price";
 import type { FundClosure } from "@/lib/portfolio/fund-closure";
 import type { ProjectedPosition } from "@/lib/portfolio/project-positions";
 import { getDb } from "../context";
 import { buckets, holdings, transactions } from "../schema";
 import { listBrokerConnections } from "./broker-connections";
 import { listEarmarks } from "./earmarks";
+import { keyByFund } from "./fund-positions";
 import { navTickerFor } from "./funds";
 import { enrichHoldingsWithCatalog } from "./holding-enrichment";
 import { projectBucket, rebuildHoldingsForBucket } from "./project-holdings";
@@ -68,9 +70,10 @@ export type Holding = HoldingRow & {
    */
   ledgerTicker?: string;
   /**
-   * The latest price recorded in this holding's own ledger, overlaid only with
-   * `navTicker`: the holdings view's first stand-in while that NAV isn't cached
-   * (see `retiredFallbackPrice`).
+   * The latest price recorded in the ledger, in baht. For a custom (`manual`) asset it
+   * is the current price (`customAssetPrice`, the rule the analytics follow); with
+   * `navTicker`, the first stand-in while that NAV isn't cached (see
+   * `retiredFallbackPrice`). Absent otherwise.
    */
   recordedPrice?: number;
   /**
@@ -146,6 +149,30 @@ export function setHoldingNoTarget(id: number, noTarget: boolean): void {
     .where(and(eq(holdings.id, id), inArray(holdings.bucketId, ownedBucketIds())))
     .run();
 }
+
+/** Overlay each custom asset's current price: it has no feed, only what the ledger records. */
+function withCustomPrices(list: Holding[]): Holding[] {
+  if (!list.some((h) => h.quoteSource === "manual")) return list;
+  const rows = keyByFund(
+    getDb()
+      .select()
+      .from(transactions)
+      .where(inArray(transactions.bucketId, ownedBucketIds()))
+      .all(),
+  );
+  return list.map((h) => {
+    if (h.quoteSource !== "manual") return h;
+    const price = customAssetPrice(rows, {
+      bucketId: h.bucketId,
+      ticker: h.positionKey ?? h.ticker,
+    });
+    return { ...h, recordedPrice: price ?? undefined };
+  });
+}
+
+/** Everything a folded holding gets on top of its position. */
+const overlayFacts = (list: Holding[]): Holding[] =>
+  withReserves(withCustomPrices(enrichHoldingsWithCatalog(list)));
 
 /** Overlay each cash account's reserved part, resolved against the user's earmarks. */
 function withReserves(list: Holding[]): Holding[] {
@@ -247,14 +274,14 @@ export function listHoldings(bucketId?: string): Holding[] {
   // their rows follow before the nightly reconcile does it.
   const stale = new Set<string>();
   const first = overlayLive(rows, stale);
-  if (stale.size === 0) return withReserves(enrichHoldingsWithCatalog(first));
+  if (stale.size === 0) return overlayFacts(first);
   for (const b of stale) rebuildHoldingsForBucket(b);
   const again = getDb()
     .select()
     .from(holdings)
     .where(bucketId ? and(eq(holdings.bucketId, bucketId), scope) : scope)
     .all();
-  return withReserves(enrichHoldingsWithCatalog(overlayLive(again)));
+  return overlayFacts(overlayLive(again));
 }
 
 /** The code a held position's ledger rows carry, and how that position is priced. */
@@ -309,11 +336,9 @@ export function getHolding(id: number): Holding | undefined {
   const syncedBroker =
     synced.get(p ? tickerKey(p.ticker) : (row.positionKey ?? tickerKey(row.ticker))) ?? null;
   const fundCheck = p ? fundCheckOf(toCheck.get(tickerKey(p.ticker))) : {};
-  return withReserves(
-    enrichHoldingsWithCatalog([
-      { ...row, ...fundCheck, units: p?.units ?? 0, avgCost: p?.avgCost ?? null, syncedBroker },
-    ]),
-  )[0];
+  return overlayFacts([
+    { ...row, ...fundCheck, units: p?.units ?? 0, avgCost: p?.avgCost ?? null, syncedBroker },
+  ])[0];
 }
 
 /**

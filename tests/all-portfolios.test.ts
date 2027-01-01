@@ -15,7 +15,8 @@ vi.mock("@/lib/api/with-db", () => ({ withDb: (fn: () => unknown) => fn() }));
 
 import { GET as getAnalytics } from "@/app/api/transactions/analytics/route";
 import { runWithDbContext } from "@/lib/db/context";
-import { createBucket } from "@/lib/db/queries/buckets";
+import { createBucket, listBuckets } from "@/lib/db/queries/buckets";
+import { getHolding, listHoldings } from "@/lib/db/queries/holdings";
 import { getHoldingValueSeries, getPortfolioSeries } from "@/lib/db/queries/series";
 import {
   insertTransactions,
@@ -25,6 +26,7 @@ import {
 } from "@/lib/db/queries/transactions";
 import { fundQuotes, navHistory } from "@/lib/db/schema";
 import { quoteCacheKey, tickerKey } from "@/lib/market/sources";
+import { adaptAggregate, adaptPortfolios } from "@/lib/portfolio/adapter";
 import type { CostBasisMethod } from "@/lib/portfolio/lots";
 import { computeTransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
 import { txnsToCashFlows, xirr } from "@/lib/portfolio/xirr";
@@ -311,6 +313,90 @@ describe("the same fund in two portfolios", () => {
     expect((await run(() => getHoldingValueSeries("My Gold", "3mo"))).value.at(-1)?.value).toBe(
       190,
     );
+  });
+
+  describe("values a custom asset at its current price everywhere", () => {
+    /** The book's value in the headline, the charts and the analytics. */
+    async function valuesOf(ticker: string) {
+      const last = (s: { value: number }[]) => s.at(-1)?.value;
+      const headline = run(() =>
+        adaptAggregate(adaptPortfolios(listBuckets(), listHoldings(), [])),
+      );
+      return {
+        headline: headline.totalValue,
+        bookChart: last((await run(() => getPortfolioSeries("3mo"))).aggregate),
+        positionChart: last((await run(() => getHoldingValueSeries(ticker, "3mo"))).value),
+        analytics: (await analyze(IDS)).marketValue,
+      };
+    }
+    const everywhere = (value: number) => ({
+      headline: value,
+      bookChart: value,
+      positionChart: value,
+      analytics: value,
+    });
+    const balance = (b: string, ago: number, rest: Partial<TransactionInsert>) =>
+      row(b, "My Gold", "opening", ago, {
+        quoteSource: "manual",
+        units: 10,
+        pricePerUnit: 5,
+        amount: -50,
+        ...rest,
+      });
+
+    it("with a price typed on a Balance", async () => {
+      run(() => insertTransactions([balance("p1", 60, { marketPrice: 9 })]));
+      expect(await valuesOf("My Gold")).toEqual(everywhere(90));
+      const [h] = run(() => listHoldings());
+      expect(run(() => getHolding(h.id))?.recordedPrice).toBe(9);
+    });
+
+    it("with a typed price that differs from the value the Balance states", async () => {
+      run(() => insertTransactions([balance("p1", 60, { value: 80, marketPrice: 9 })]));
+      expect(await valuesOf("My Gold")).toEqual(everywhere(90));
+    });
+
+    it("with a later trade that records no price of its own", async () => {
+      run(() =>
+        insertTransactions([
+          balance("p1", 60, { marketPrice: 9 }),
+          row("p1", "MY GOLD", "buy", 30, { quoteSource: "manual", units: 10, amount: -70 }),
+        ]),
+      );
+      expect(await valuesOf("My Gold")).toEqual(everywhere(180));
+    });
+
+    it("with two prices on one day, by the later entry", async () => {
+      run(() =>
+        insertTransactions([
+          balance("p1", 60, { marketPrice: 9 }),
+          balance("p1", 60, { kind: "snapshot", amount: 0, marketPrice: 11 }),
+        ]),
+      );
+      expect(await valuesOf("My Gold")).toEqual(everywhere(110));
+    });
+
+    it("with a price only another portfolio recorded", async () => {
+      run(() =>
+        insertTransactions([
+          balance("p1", 60, { marketPrice: 9 }),
+          row("p2", "My Gold", "buy", 50, { quoteSource: "manual", units: 10, amount: -70 }),
+        ]),
+      );
+      expect(await valuesOf("My Gold")).toEqual(everywhere(180));
+    });
+
+    it("keeping what a trade implies for the dates before the first typed price", async () => {
+      run(() =>
+        insertTransactions([
+          row("p1", "My Gold", "buy", 60, { quoteSource: "manual", units: 10, amount: -70 }),
+          balance("p1", 30, { kind: "snapshot", amount: 0, marketPrice: 9 }),
+        ]),
+      );
+      const { aggregate } = await run(() => getPortfolioSeries("3mo"));
+      expect(aggregate[0].value).toBe(70);
+      expect(await valuesOf("My Gold")).toEqual(everywhere(90));
+    });
   });
 
   it("prices one name from a different source in each portfolio", async () => {

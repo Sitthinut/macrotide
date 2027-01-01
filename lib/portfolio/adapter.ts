@@ -61,21 +61,26 @@ function holdingFromDb(
   // existed.
   // A holding whose class gave up its code to a different fund prices under its
   // own anchor-scoped NAV ticker, never the code (now the other fund's).
-  const q = h.navTicker
-    ? quotes.get(quoteCacheKey(h.quoteSource, h.navTicker))
-    : (quotes.get(quoteCacheKey(h.quoteSource, h.ticker)) ?? quotes.get(h.ticker));
+  // A custom asset has no feed, so a quote found under its name is another asset's.
+  const isCustom = h.quoteSource === "manual";
+  const q = isCustom
+    ? undefined
+    : h.navTicker
+      ? quotes.get(quoteCacheKey(h.quoteSource, h.navTicker))
+      : (quotes.get(quoteCacheKey(h.quoteSource, h.ticker)) ?? quotes.get(h.ticker));
   // Cost basis is unknown for an uncosted opening/snapshot (ADR 0004). Keep
   // `cost` at 0 then, but flag it so gain figures degrade rather than mislead.
   // The ledger fold carries basis in THB (a trade's THB amount; a cash account's
   // native balance at its trade-date rate), so `cost` is baht for every holding.
   const costKnown = h.avgCost != null;
   const cost = (h.avgCost ?? 0) * h.units;
-  // Cash is priced at 1.0 in its own currency (no NAV); a quoted holding at its
+  // Cash is priced at 1.0 in its own currency (no NAV); a custom asset at the latest
+  // price recorded for it (in baht, like its analytics total); a quoted holding at its
   // NAV, which the provider reports in the holding's NATIVE currency. Either is
   // converted to baht at today's rate, like the All chart (getPortfolioSeries)
   // and the ledger analytics. Without a rate the value falls back to the THB
   // cost basis, never to the native figure read as baht.
-  const nativePrice = h.quoteSource === "cash" ? 1 : q?.nav;
+  const nativePrice = h.quoteSource === "cash" ? 1 : isCustom ? h.recordedPrice : q?.nav;
   let nav: number;
   let value: number;
   let priceEstimate: EstimatedPrice["basis"] | null = null;
