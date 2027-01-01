@@ -5,8 +5,6 @@ import { type KeyboardEvent, useId, useRef } from "react";
 export interface SegmentOption<T extends string> {
   value: T;
   label: string;
-  /** A word or two beside the label, such as "Suggested". */
-  note?: string;
   /** Ids of the text that explains this option, read out when it takes focus. */
   describedBy?: string;
 }
@@ -67,7 +65,6 @@ export function SegmentedControl<T extends string>({
           onKeyDown={(e) => move(e, i)}
         >
           {o.label}
-          {o.note && <span className="segment-note"> {o.note}</span>}
         </button>
       ))}
     </div>

@@ -6,7 +6,6 @@
 import { useEffect, useState } from "react";
 import { Modal } from "@/components/Modal";
 import { FormRow } from "@/components/ui/FormRow";
-import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { saveSort } from "@/lib/fetchers/sort-target";
 import type { ToSort } from "@/lib/portfolio/evaluate-rules";
 
@@ -76,34 +75,48 @@ export function SortSheet({
       variant="form"
       labelledBy="sort-title"
     >
-      <Modal.Header title={`Sort ${name}`} subtitle={detail} id="sort-title" />
+      <Modal.Header
+        title="Sort holding"
+        subtitle={detail ? `${name}, ${detail}` : name}
+        id="sort-title"
+      />
       <Modal.Body gap={14}>
         {asksGroup && (
-          <FormRow label="Which group is it in?">
-            <SegmentedControl
-              className="pick-list"
-              label="Which group is it in?"
-              options={[
-                ...[...groups]
-                  .sort((a, b) => Number(b.id === suggested) - Number(a.id === suggested))
-                  .map((g) => ({
-                    value: g.id,
-                    label: g.name,
-                    note: g.id === suggested ? "Suggested" : undefined,
-                  })),
-                { value: NONE, label: "Not in a group" },
-              ]}
-              selected={group}
-              onSelect={setGroup}
+          <FormRow
+            label="Group"
+            htmlFor="sort-group"
+            hint={
+              group === NONE
+                ? "It counts in the total, but in no group."
+                : suggested && group === suggested
+                  ? `Suggested from ${what?.suggestion?.because === "index" ? "the index it tracks" : "where it invests"}.`
+                  : undefined
+            }
+          >
+            <select
+              id="sort-group"
+              className="sheet-input"
+              value={group ?? ""}
+              onChange={(e) => setGroup(e.target.value)}
               disabled={saving}
-            />
+            >
+              <option value="" disabled>
+                Choose a group
+              </option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+              <option value={NONE}>Not in a group</option>
+            </select>
           </FormRow>
         )}
         {what?.needsStocks && (
           <FormRow
-            label="How much of it is stocks?"
+            label="Stocks %"
             htmlFor="sort-stocks"
-            hint={`In %. The fund's fact sheet says; for gold it is 0%.${asksGroup ? " You can leave it empty and add it later." : ""}`}
+            hint={`How much of it is in stocks. A fund's fact sheet says; for gold it is 0%.${asksGroup ? " You can add it later." : ""}`}
           >
             <input
               id="sort-stocks"
