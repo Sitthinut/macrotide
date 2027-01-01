@@ -183,10 +183,13 @@ export function rulesOutline(
   const portfolio = (id: string) => names.portfolioName(id) ?? "a deleted portfolio";
   const fund = (f: FundRef) =>
     f.bucketId ? `${f.code} in ${portfolio(f.bucketId)}` : names.label(f.code);
-  const takes = (g: RuleGroup) => [
-    ...(g.funds.length > 0 ? [g.funds.map(fund).join(", ")] : []),
-    ...g.indexes.map((i) => `Any fund tracking ${i}`),
-  ];
+  const takes = (g: RuleGroup) =>
+    g.funds.length + g.indexes.length === 0
+      ? ["Nothing in it yet"]
+      : [
+          ...(g.funds.length > 0 ? [g.funds.map(fund).join(", ")] : []),
+          ...g.indexes.map((i) => `Any fund tracking ${i}`),
+        ];
   const sections: OutlineSection[] = [];
   const add = (key: string, heading: string, rows: OutlineRow[], lines?: string[]) => {
     if (rows.length > 0 || lines?.length) sections.push({ key, heading, rows, lines });
@@ -228,7 +231,9 @@ export function rulesOutline(
     "Your estimates",
     rules.countAs.map((c) => {
       const where = c.portfolioId ? portfolio(c.portfolioId) : "";
-      const name = c.fund ? `${fund(c.fund)}${where && ` in ${where}`}` : where;
+      // A cash account already says which portfolio it is in.
+      const inside = where && !c.fund?.bucketId ? ` in ${where}` : "";
+      const name = c.fund ? `${fund(c.fund)}${inside}` : where;
       return row(JSON.stringify([c.portfolioId, c.fund]), name, `${pct(c.stocks)} stocks`);
     }),
   );

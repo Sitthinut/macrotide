@@ -107,7 +107,11 @@ it("writes the rules out by part, with what each takes and what the user decided
         },
       ],
       reserve: { min: 1000 },
-      countAs: [{ portfolioId: "b", stocks: 60 }],
+      countAs: [
+        { portfolioId: "b", stocks: 60 },
+        { portfolioId: "b", fund: { code: "M" }, stocks: 50 },
+        { portfolioId: "b", fund: { code: "USD", bucketId: "b" }, stocks: 0 },
+      ],
       outside: [{ code: "A" }, { code: "B" }],
     },
     () => `id${n++}`,
@@ -125,7 +129,7 @@ it("writes the rules out by part, with what each takes and what the user decided
     [
       "World",
       ["US", "97%, from 92% to 100%", "US", "Any fund tracking S&P 500"],
-      ["Rest", "3%, from 0% to 8%"],
+      ["Rest", "3%, from 0% to 8%", "Nothing in it yet"],
     ],
     [
       "Themes",
@@ -133,7 +137,12 @@ it("writes the rules out by part, with what each takes and what the user decided
       ["Largest holding", "Up to 2.5%"],
       ["Holds", "USD in Portfolio b"],
     ],
-    ["Your estimates", ["Portfolio b", "60% stocks"]],
+    [
+      "Your estimates",
+      ["Portfolio b", "60% stocks"],
+      ["M in Portfolio b", "50% stocks"],
+      ["USD in Portfolio b", "0% stocks"],
+    ],
     ["Not in a group", "A, B"],
   ]);
   expect(rulesGlance(target)).toBe("Stocks 80% · World · Themes · Reserved cash");
