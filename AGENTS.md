@@ -247,6 +247,9 @@ npm test           # vitest
 npm run smoke:sec -- <FUND-CODE>          # smoke-test Thai SEC provider (needs SEC_API_KEY)
 ```
 
+After changing anything a user or their agent sees, follow the
+[verify checklist](./.claude/skills/verify/SKILL.md) before calling it done.
+
 Pre-commit hook (simple-git-hooks + lint-staged) runs Biome on staged files.
 **Never** commit with `--no-verify` — if the hook fails, fix the issue.
 

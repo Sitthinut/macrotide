@@ -37,6 +37,7 @@ and the code that reads each one — is the env-var table in
 | `npm run db:generate` | Generate a Drizzle migration from schema changes |
 | `npm run db:drop:app` / `db:drop:market` | Drop a migration (dev: prefer drop + reseed over editing past migrations) |
 | `npm run db:studio:app` / `db:studio:market` | Drizzle Studio — browse app.db or market.db |
+| `npm run verify:data` / `verify:dev` / `verify:agent` | Made-up data with edge cases in `data/verify/`, the app running on it, and what a connected agent reads from it. See the [verify checklist](../../.claude/skills/verify/SKILL.md) |
 | `npm run smoke:sec -- <FUND-CODE>` | Smoke-test the Thai SEC provider (needs `SEC_API_KEY`) |
 | `npm run check:fund-fees` | Compare fund fees with the published factsheets (needs `pdftotext`; point `MARKET_DB_PATH` at a copy). See [market-data-pipeline.md](../explanation/market-data-pipeline.md#pipeline-1--the-fund-catalog-elt) |
 | `npm run market:refresh` | POST the local admin market-refresh endpoint |

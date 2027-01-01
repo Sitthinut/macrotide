@@ -40,6 +40,9 @@
     "refresh:demo-history": "tsx --tsconfig tsconfig.scripts.json --env-file=.env.local scripts/refresh-demo-history.ts",
     "eval:ocr": "tsx --tsconfig tsconfig.scripts.json scripts/eval/ocr.ts",
     "check:fund-fees": "tsx --tsconfig tsconfig.scripts.json scripts/check-fund-fees.ts",
+    "verify:data": "tsx --tsconfig tsconfig.scripts.json scripts/verify/sample-data.ts",
+    "verify:dev": "DB_PATH=data/verify/app.db MARKET_DB_PATH=data/verify/market.db next dev",
+    "verify:agent": "tsx --tsconfig tsconfig.scripts.json scripts/verify/agent-view.ts",
     "smoke:sec": "tsx --env-file=.env.local scripts/smoke-sec-thailand.ts",
     "prepare": "simple-git-hooks"
   },
