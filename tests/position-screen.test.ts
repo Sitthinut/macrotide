@@ -34,7 +34,9 @@ function pill(marketValue: number): { down: boolean; text: string | undefined } 
     }),
   );
   const [, cls, body] = html.match(/<span class="(delta-pill[^"]*)">(.*?unrealised)/s) ?? [];
-  return { down: cls?.includes("down") ?? false, text: body?.replace(/<[^>]*>/g, "") };
+  // The text between the tags, collected rather than left over from stripping them.
+  const text = body && Array.from(`>${body}`.matchAll(/>([^<>]+)/g), (m) => m[1]).join("");
+  return { down: cls?.includes("down") ?? false, text };
 }
 
 it("shows the unrealised gain as a percent of cost, signed like the baht amount", () => {
