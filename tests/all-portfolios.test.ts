@@ -16,7 +16,9 @@ vi.mock("@/lib/api/with-db", () => ({ withDb: (fn: () => unknown) => fn() }));
 import { GET as getAnalytics } from "@/app/api/transactions/analytics/route";
 import { runWithDbContext } from "@/lib/db/context";
 import { createBucket, listBuckets } from "@/lib/db/queries/buckets";
+import { listEarmarks, setAccountEarmark } from "@/lib/db/queries/earmarks";
 import { getHolding, listHoldings } from "@/lib/db/queries/holdings";
+import { deleteHoldingViaLedger, editHoldingViaLedger } from "@/lib/db/queries/project-holdings";
 import { getHoldingValueSeries, getPortfolioSeries } from "@/lib/db/queries/series";
 import {
   insertTransactions,
@@ -27,6 +29,7 @@ import {
 import { fundQuotes, navHistory } from "@/lib/db/schema";
 import { quoteCacheKey, tickerKey } from "@/lib/market/sources";
 import { adaptAggregate, adaptPortfolios } from "@/lib/portfolio/adapter";
+import { reservedAccountKeys } from "@/lib/portfolio/earmarks";
 import type { CostBasisMethod } from "@/lib/portfolio/lots";
 import { computeTransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
 import { txnsToCashFlows, xirr } from "@/lib/portfolio/xirr";
@@ -443,6 +446,76 @@ describe("the same fund in two portfolios", () => {
     );
     const body = await res.json();
     expect(body.positions).toMatchObject([{ units: 20, costBasis: 220 }]);
+  });
+});
+
+// ── Cash account names ───────────────────────────────────────────────────────
+
+describe("a cash account named in different capitals", () => {
+  const balance = (ticker: string, ago: number, units: number) =>
+    row("p1", ticker, "cash_balance", ago, { quoteSource: "cash", units });
+  const figures = async () => {
+    const reservedAccounts = run(() => reservedAccountKeys(listEarmarks()));
+    const last = (s: { value: number }[]) => s.at(-1)?.value;
+    const series = await run(() => getPortfolioSeries("3mo", { reservedAccounts }));
+    const analytics = await run(() =>
+      computeTransactionAnalytics(listTransactionsForBuckets(IDS), {
+        asOf: TODAY,
+        reservedAccounts,
+      }),
+    );
+    return {
+      value: last(series.aggregate),
+      contributed: last(series.netInvested),
+      reserved: last(series.cashDecomp.reservedCashValue),
+      reservedContributed: last(series.cashDecomp.reservedCashContrib),
+      invested: analytics.contributions.totalInvested,
+      total: analytics.marketValue,
+    };
+  };
+
+  it("gives the same figures as one spelling", async () => {
+    const fund = opening("p1", "SUM-FUND-A", 60, 10, 10);
+    const reserve = (ticker: string) =>
+      run(() => setAccountEarmark({ bucketId: "p1", ticker, role: "reserved", amount: null }));
+
+    run(() =>
+      insertTransactions([fund, balance("Épargne", 60, 1000), balance("Épargne", 40, 1200)]),
+    );
+    const counted = await figures();
+    reserve("Épargne");
+    const reserved = await figures();
+    expect(counted).toMatchObject({ value: 1350, contributed: 1200, total: 1350 });
+    expect(reserved).toMatchObject({ reserved: 1200, reservedContributed: 1200, invested: 0 });
+
+    ctx = newContext();
+    run(() =>
+      insertTransactions([fund, balance("Épargne", 60, 1000), balance("ÉPARGNE", 40, 1200)]),
+    );
+    expect(await figures()).toEqual(counted);
+    reserve("épargne");
+    expect(await figures()).toEqual(reserved);
+    // Shown as last written.
+    const names = run(() => listHoldings().map((h) => h.ticker));
+    expect(names).toContain("ÉPARGNE");
+  });
+
+  it("keeps one purpose, which follows a rename and a delete", () => {
+    run(() => insertTransactions([balance("Épargne", 60, 1000)]));
+    const mark = (ticker: string, role: "reserved" | "investable") =>
+      setAccountEarmark({ bucketId: "p1", ticker, role, amount: null, purpose: "Trip" });
+    const marks = () => run(() => listEarmarks().map((e) => [e.ticker, e.role]));
+    run(() => mark("épargne", "investable"));
+    run(() => mark("ÉPARGNE", "reserved"));
+    expect(marks()).toEqual([["épargne", "reserved"]]);
+
+    const id = run(() => listHoldings()[0].id);
+    run(() => editHoldingViaLedger(id, { ticker: "Rainy day" }));
+    expect(marks()).toEqual([["Rainy day", "reserved"]]);
+    run(() => editHoldingViaLedger(id, { ticker: "Épargne" }));
+    run(() => mark("ÉPARGNE", "reserved"));
+    run(() => deleteHoldingViaLedger(id));
+    expect(marks()).toEqual([]);
   });
 });
 

@@ -411,6 +411,18 @@ describe("cashContributionFlows (the shared cash-contribution definition)", () =
     ]);
   });
 
+  it("measures a Set balance against the same account in any capitals", () => {
+    const set = (ticker: string, units: number, tradeDate: string) =>
+      tx({ ticker, kind: "cash_balance", units, fxToThb: 1, amount: 0, tradeDate });
+    const rows = [set("Savings", 1000, "2024-01-01"), set("SAVINGS", 1200, "2024-02-01")];
+    expect(cashContributionFlows(rows)).toEqual([
+      { date: "2024-01-01", amount: 1000 },
+      { date: "2024-02-01", amount: 200 },
+    ]);
+    // One account, under the name it was last given.
+    expect([...cashBalancesAsOf(rows, "2024-03-01")]).toEqual([["SAVINGS", 1200]]);
+  });
+
   it("excludes a RESERVED account's rows entirely (#149 — its cash is out of the return)", () => {
     const flows = cashContributionFlows(
       [

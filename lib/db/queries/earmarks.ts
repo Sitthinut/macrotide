@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { tickerKey } from "@/lib/market/sources";
 import { cashAccountKey } from "@/lib/portfolio/earmarks";
 import { getDb } from "../context";
@@ -17,6 +17,21 @@ export type Earmark = typeof earmarks.$inferSelect;
 /** Every earmark the owner has set — fed to `resolveEarmarks` against the cash holdings. */
 export function listEarmarks(): Earmark[] {
   return getDb().select().from(earmarks).where(ownedBy(earmarks.userId)).all();
+}
+
+/**
+ * The earmarks on one cash account, whatever the capitals of either name. Matched here,
+ * not in SQL: SQLite's `upper` folds only A to Z, so "Épargne" would miss "épargne".
+ * The caller owns the bucket.
+ */
+export function earmarksOfAccount(bucketId: string, ticker: string): Earmark[] {
+  const key = tickerKey(ticker);
+  return getDb()
+    .select()
+    .from(earmarks)
+    .where(eq(earmarks.bucketId, bucketId))
+    .all()
+    .filter((e) => e.ticker !== null && tickerKey(e.ticker) === key);
 }
 
 export type EarmarkRole = "investable" | "reserved";
@@ -47,18 +62,7 @@ export function setAccountEarmark(input: SetEarmarkInput): Earmark {
   // the SAME account in a different case onto its existing row (don't fork). Reuse
   // the stored ticker as the conflict target; a brand-new account takes the
   // official/typed case.
-  const existing = db
-    .select()
-    .from(earmarks)
-    .where(
-      and(
-        ownedBy(earmarks.userId),
-        eq(earmarks.bucketId, input.bucketId),
-        eq(earmarks.scope, "account"),
-        sql`upper(${earmarks.ticker}) = ${tickerKey(input.ticker)}`,
-      ),
-    )
-    .get();
+  const existing = accountMarks(input.bucketId, input.ticker)[0];
   const ticker = existing?.ticker ?? canonicalTicker(input.ticker);
   // Saving it unchanged (the account form sends it with every edit) leaves the row alone,
   // so its time says when the purpose last changed.
@@ -129,16 +133,20 @@ export function reinstateEarmarks(rows: readonly Earmark[]): void {
   }
 }
 
+/** The current user's `account`-scope earmarks on one cash account. */
+const accountMarks = (bucketId: string, ticker: string): Earmark[] => {
+  const mine = new Set(listEarmarks().map((e) => e.id));
+  return earmarksOfAccount(bucketId, ticker).filter((e) => e.scope === "account" && mine.has(e.id));
+};
+
 /** Remove the `account`-scope earmark for a cash account (the whole balance is investable again). */
 export function deleteAccountEarmark(bucketId: string, ticker: string): void {
   getDb()
     .delete(earmarks)
     .where(
-      and(
-        ownedBy(earmarks.userId),
-        eq(earmarks.bucketId, bucketId),
-        eq(earmarks.scope, "account"),
-        sql`upper(${earmarks.ticker}) = ${tickerKey(ticker)}`,
+      inArray(
+        earmarks.id,
+        accountMarks(bucketId, ticker).map((e) => e.id),
       ),
     )
     .run();

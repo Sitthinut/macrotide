@@ -9,6 +9,7 @@ import {
 } from "@/lib/portfolio/project-positions";
 import { type AppDb, getDb } from "../context";
 import { earmarks, holdings, transactions } from "../schema";
+import { earmarksOfAccount } from "./earmarks";
 import { type KeyedTransaction, keyByFund } from "./fund-positions";
 import {
   type CatalogSymbol,
@@ -26,10 +27,15 @@ import { getUsSecurityFigi, resolveUsHolding, usSecuritiesByKey } from "./us-sec
 /** Case-insensitive ticker match for a WHERE clause (#235): tickers are stored in
  * official catalog case, so a cascade/lookup must fold case to stay correct even
  * if a row's case drifts (legacy data, custom mixed-case). */
-const tickerEqSql = (
-  col: typeof transactions.ticker | typeof earmarks.ticker | typeof holdings.ticker,
-  ticker: string,
-) => sql`upper(${col}) = ${tickerKey(ticker)}`;
+const tickerEqSql = (col: typeof transactions.ticker | typeof holdings.ticker, ticker: string) =>
+  sql`upper(${col}) = ${tickerKey(ticker)}`;
+
+/** The earmarks on one cash account, as a WHERE clause. */
+const onAccount = (bucketId: string, ticker: string): SQL =>
+  inArray(
+    earmarks.id,
+    earmarksOfAccount(bucketId, ticker).map((e) => e.id),
+  );
 
 // Holdings-as-projection orchestration (ADR 0004). The ledger (`transactions`)
 // is the source of truth for POSITIONS; `holdings` is a derived cache that this
@@ -787,7 +793,7 @@ export function editHoldingViaLedger(id: number, patch: EditHoldingPatch): Holdi
       // account's Investable/Reserved designation would orphan.
       db.update(earmarks)
         .set({ ticker: newTicker, updatedAt: now })
-        .where(and(eq(earmarks.bucketId, bucketId), tickerEqSql(earmarks.ticker, oldTicker)))
+        .where(onAccount(bucketId, oldTicker))
         .run();
     }
 
@@ -833,9 +839,7 @@ export function deleteHoldingViaLedger(id: number): boolean {
     // deleting the account must drop its earmark too — or it orphans and would
     // re-attach if the same name is re-added (mirrors editHoldingViaLedger's rename
     // cascade, which the delete path previously forgot).
-    db.delete(earmarks)
-      .where(and(eq(earmarks.bucketId, h.bucketId), tickerEqSql(earmarks.ticker, h.ticker)))
-      .run();
+    db.delete(earmarks).where(onAccount(h.bucketId, h.ticker)).run();
     rebuildHoldingsForBucket(h.bucketId);
     // Defensive: if the holding had no ledger events at all (legacy row), drop it.
     db.delete(holdings).where(eq(holdings.id, id)).run();

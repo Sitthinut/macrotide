@@ -72,7 +72,7 @@
 // path) are views over the same pass; they cannot disagree by construction.
 
 import { cashAccountKey } from "./earmarks";
-import { compareTxns, type LedgerTxn } from "./lots";
+import { compareTxns, foldTickerCase, type LedgerTxn } from "./lots";
 
 /** Days a sell's proceeds stay consumable by later buys before they count as withdrawn. */
 export const SETTLEMENT_WINDOW_DAYS = 30;
@@ -207,7 +207,9 @@ export function foldSettlementCash(
         return 5;
     }
   };
-  const sorted = [...txns].sort((a, b) => {
+  // One account however its name is capitalized, as in reduceLots: a balance set as
+  // "SAVINGS" is measured against the prior balance of "Savings".
+  const sorted = foldTickerCase(txns).sort((a, b) => {
     if (a.tradeDate !== b.tradeDate) return a.tradeDate < b.tradeDate ? -1 : 1;
     if (rankKind(a) !== rankKind(b)) return rankKind(a) - rankKind(b);
     return compareTxns(a, b);
