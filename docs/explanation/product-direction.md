@@ -1,6 +1,6 @@
 # Product direction
 
-*Last updated: 2026-12-31*
+*Last updated: 2027-01-02*
 
 Why Macrotide exists, who it's for, and what belongs in it. The build order lives
 on the [GitHub Project board](https://github.com/users/Sitthinut/projects/2), and
@@ -171,9 +171,11 @@ the one that covers more of what you own.
 
 **Product**
 
+- **No trading or moving money.**
 - **No chat, AI memory, market news or lessons in the app.** People's own agents do
-  these better.
-- **No stock picks, valuations or trading signals.**
+  these better. Decisions and research worth keeping do belong in the record.
+- **No stock picks, valuations or trading signals.** Splitting new money to follow the
+  target, and comparing a fund with its index, are fine: they are calculations.
 - **No spending or budget tracking.** Bank accounts are balances only.
 - **No tax filing or advice.** It can show facts such as a fund's tax wrapper and
   how long it must be held.
