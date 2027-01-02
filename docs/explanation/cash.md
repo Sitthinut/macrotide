@@ -252,6 +252,9 @@ comes into one portfolio after a sale in another uses up that sale first, the ru
 single portfolio follows. Money some portfolio paid out since the sale is used before
 that, so moving savings between accounts isn't read as the sale arriving. The amount
 comes off both the value and the money put in, so the gain and the returns don't change.
+After the 30 days, a sale that reached another portfolio keeps its profit in that view:
+it leaves the first portfolio at the full amount, not at cost, since nothing was taken
+out of the whole. What never arrived anywhere still counts as taken out.
 The ledger can't tell a transfer from new savings, so a purchase from your salary in
 another portfolio within the 30 days also uses up the sale.
 

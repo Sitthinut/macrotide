@@ -36,7 +36,9 @@ import { txnsToCashFlows, xirr } from "@/lib/portfolio/xirr";
 import { makeTestDbContext } from "@/tests/db-helpers";
 
 // The all-portfolios view is the sum of the single-portfolio views: a portfolio's
-// position never depends on what another portfolio recorded. Synthetic data only.
+// position never depends on what another portfolio recorded. The one exception is money
+// put in, when a sale's money reached another portfolio: together its profit never left.
+// Synthetic data only.
 
 const IDS = ["p1", "p2", "p3"];
 const FUNDS = ["SUM-FUND-A", "SUM-FUND-B"];
@@ -177,7 +179,18 @@ async function expectAllEqualsSum(method: CostBasisMethod) {
   const alone = await chartsAlone();
   for (const [i, p] of chart.aggregate.entries()) {
     close(p.value, sum(alone.map((c) => at(c.aggregate, p.date)?.value ?? 0)));
-    close(chart.netInvested[i].value, sum(alone.map((c) => at(c.netInvested, p.date)?.value ?? 0)));
+    close(
+      chart.netInvestedForReturn[i].value,
+      sum(alone.map((c) => at(c.netInvestedForReturn, p.date)?.value ?? 0)),
+    );
+    // Lower only by profit from sales made by then, and by no more than all of it.
+    const keptProfit =
+      sum(alone.map((c) => at(c.netInvested, p.date)?.value ?? 0)) - chart.netInvested[i].value;
+    const profit = sum(
+      all.realized.filter((e) => e.tradeDate <= p.date).map((e) => Math.max(0, e.realizedGain)),
+    );
+    expect(keptProfit).toBeGreaterThan(-1e-5);
+    expect(keptProfit).toBeLessThan(profit + 1e-5);
     close(chart.noCostValue[i].value, sum(alone.map((c) => at(c.noCostValue, p.date)?.value ?? 0)));
   }
   const held = await Promise.all(

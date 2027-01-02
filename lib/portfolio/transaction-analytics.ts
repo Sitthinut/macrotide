@@ -327,7 +327,7 @@ export function saleMoneyWaiting(
   const folds = new Map([...rows].map(([id, txns]) => [id, foldSettlementCash(txns, today)]));
   const all = [...folds.values()];
   const waiting = all.reduce((s, f) => s + f.terminalCash, 0);
-  const elsewhere = salesTakenInElsewhere(all).reduce((s, f) => s + f.amount, 0);
+  const elsewhere = salesTakenInElsewhere(all).reduce((s, f) => s + (f.waiting ? f.amount : 0), 0);
   return {
     total: Math.max(0, waiting - elsewhere),
     byBucket: new Map([...folds].map(([id, f]) => [id, f.terminalCash])),

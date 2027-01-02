@@ -827,19 +827,21 @@ export async function getPortfolioSeries(
 
   const plotted = dates.filter((d) => emittedDates.has(d));
 
-  // Sale money that arrived in another portfolio is in both of them. Together, count it
-  // once: off the value and off the money in, so the gain and the returns don't move.
-  for (const { date, amount } of salesTakenInElsewhere(cashFolds)) {
+  // Sale money that arrived in another portfolio. Until the sale expires it is in both:
+  // count it once, off the value and off the money in, so the gain and the returns don't
+  // move. Once expired it has left the first portfolio at cost. Together nothing was
+  // taken out, so it leaves at face, as it came back: the gain stays what it was.
+  for (const sale of salesTakenInElsewhere(cashFolds)) {
+    const [from, amount, lines] = sale.waiting
+      ? [
+          sale.arrivedOn,
+          sale.amount,
+          [aggregateByDate, investedByDate, investedForReturnByDate, cashByDate, cashValueByDate],
+        ]
+      : [sale.date, sale.amount - sale.cost, [investedByDate]];
     for (const d of plotted) {
-      if (d < date) continue;
-      for (const byDate of [
-        aggregateByDate,
-        investedByDate,
-        investedForReturnByDate,
-        cashByDate,
-        cashValueByDate,
-      ])
-        byDate.set(d, (byDate.get(d) ?? 0) - amount);
+      if (d < from) continue;
+      for (const byDate of lines) byDate.set(d, (byDate.get(d) ?? 0) - amount);
     }
   }
 

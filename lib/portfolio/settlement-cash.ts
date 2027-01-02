@@ -134,8 +134,10 @@ export interface SettlementCashResult {
   returnFlows: ExternalFlow[];
   /** Cash still in transit as of `today` (sells younger than the window). */
   terminalCash: number;
-  /** The sales `terminalCash` is from, oldest first, each at what is left of it. */
-  pendingSales: { date: string; amount: number }[];
+  /** Sales with money this portfolio never used or banked, each at what is left of it. */
+  unusedSales: UnusedSale[];
+  /** `returnFlows` without the expired sales: money seen moving in or out. */
+  moneyMoved: ExternalFlow[];
   /**
    * Per-buy UNCOVERED shortfall, keyed by txn id — the part of each buy the live
    * in-transit lots could not fund (exactly the external inflow it pushed). This is
@@ -168,6 +170,17 @@ export interface SettlementCashResult {
   landedSales: LandedSale[];
   /** Per-account running balance (THB) after the last folded event. */
   balancesByTicker: Map<string, number>;
+}
+
+export interface UnusedSale {
+  /** The sale's date. */
+  date: string;
+  /** THB of its proceeds nothing in the portfolio took in. */
+  amount: number;
+  /** The cost basis in `amount`, at most `amount`. */
+  cost: number;
+  /** Still in transit (part of `terminalCash`), rather than expired and counted as out. */
+  waiting: boolean;
 }
 
 export interface AccountFlow extends ExternalFlow {
@@ -272,10 +285,11 @@ export function foldSettlementCash(
   const queue: CashLot[] = []; // FIFO, oldest first
   const spans: CashSpan[] = [];
   const flows: ExternalFlow[] = [];
-  // The TWR variant — same as `flows` except an expired (walked-away) lot leaves
-  // at its full PROCEEDS, not just its cost basis (see SettlementCashResult).
-  const returnFlows: ExternalFlow[] = [];
-  // Explicit-cash boundary flows (also pushed into flows/returnFlows — cash moves at
+  // The TWR variant, before the expired lots join it: they leave at their full PROCEEDS,
+  // not just their cost basis (see SettlementCashResult.returnFlows).
+  const moneyMoved: ExternalFlow[] = [];
+  const unusedSales: UnusedSale[] = [];
+  // Explicit-cash boundary flows (also pushed into flows/moneyMoved — cash moves at
   // face, no gain to split, so the two series always agree on them).
   const cashEventFlows: ExternalFlow[] = [];
   const accountFlows: AccountFlow[] = [];
@@ -289,7 +303,7 @@ export function foldSettlementCash(
     accountFlows.push({ ...f, ticker });
     cashEventFlows.push(f);
     flows.push(f);
-    returnFlows.push(f);
+    moneyMoved.push(f);
   };
 
   // Drop every lot no longer consumable at `onDate`: its remainder was never
@@ -298,13 +312,9 @@ export function foldSettlementCash(
   // TWR withdrawal removes the lot's full proceeds (the realized gain also left).
   const expireBefore = (onDate: string): void => {
     while (queue.length > 0 && addDays(queue[0].date, windowDays) < onDate) {
-      const lot = queue.shift() as CashLot;
-      if (lot.costRemaining > CASH_EPSILON) {
-        flows.push({ date: lot.date, amount: -lot.costRemaining });
-      }
-      if (lot.remaining > CASH_EPSILON) {
-        returnFlows.push({ date: lot.date, amount: -lot.remaining });
-      }
+      const { date, remaining: amount, costRemaining: cost } = queue.shift() as CashLot;
+      if (cost > CASH_EPSILON) flows.push({ date, amount: -cost });
+      if (amount > CASH_EPSILON) unusedSales.push({ date, amount, cost, waiting: false });
     }
   };
 
@@ -436,7 +446,7 @@ export function foldSettlementCash(
           flows.push({ date: txn.tradeDate, amount: -costDrawn });
         if (shortfall > CASH_EPSILON) {
           if (!leftOut) flows.push({ date: txn.tradeDate, amount: shortfall });
-          returnFlows.push({ date: txn.tradeDate, amount: shortfall });
+          moneyMoved.push({ date: txn.tradeDate, amount: shortfall });
           if (txn.id != null) buyShortfallById.set(txn.id, shortfall);
         }
         break;
@@ -454,20 +464,13 @@ export function foldSettlementCash(
 
   // Terminal sweep: lots past the window expired (capital withdrawn at their sell
   // date); younger lots are genuinely in transit and stay on the chart.
+  expireBefore(today);
   let terminalCash = 0;
-  const pendingSales: { date: string; amount: number }[] = [];
-  for (const lot of queue) {
-    if (lot.remaining <= CASH_EPSILON) continue;
-    if (addDays(lot.date, windowDays) < today) {
-      if (lot.costRemaining > CASH_EPSILON) {
-        flows.push({ date: lot.date, amount: -lot.costRemaining });
-      }
-      returnFlows.push({ date: lot.date, amount: -lot.remaining });
-    } else {
-      spans.push({ from: lot.date, to: null, amount: lot.remaining });
-      terminalCash += lot.remaining;
-      pendingSales.push({ date: lot.date, amount: lot.remaining });
-    }
+  for (const { date, remaining: amount, costRemaining: cost } of queue) {
+    if (amount <= CASH_EPSILON) continue;
+    spans.push({ from: date, to: null, amount });
+    terminalCash += amount;
+    unusedSales.push({ date, amount, cost, waiting: true });
   }
 
   // Spans → step series: +amount at `from`, −amount at `to`, accumulated.
@@ -487,7 +490,12 @@ export function foldSettlementCash(
   const byDate = (a: ExternalFlow, b: ExternalFlow) =>
     a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
   flows.sort(byDate);
-  returnFlows.sort(byDate);
+  moneyMoved.sort(byDate);
+  const expired = unusedSales.filter((s) => !s.waiting);
+  const returnFlows = [
+    ...moneyMoved,
+    ...expired.map(({ date, amount }) => ({ date, amount: -amount })),
+  ].sort(byDate);
   cashEventFlows.sort(byDate);
 
   return {
@@ -495,7 +503,8 @@ export function foldSettlementCash(
     externalFlows: flows,
     returnFlows,
     terminalCash,
-    pendingSales,
+    unusedSales,
+    moneyMoved,
     buyShortfallById,
     absorbedByTxnId,
     cashEventFlows,
@@ -579,48 +588,68 @@ export function foldCashEvents(
   return { contributions, landedSales };
 }
 
+/** Part of an `UnusedSale`, and the date another portfolio took it in. */
+export interface SaleTakenInElsewhere extends UnusedSale {
+  arrivedOn: string;
+}
+
 /**
- * Sale money still in transit in one portfolio that another has since taken in, by the
- * date it arrived. Each portfolio is right on its own: the seller can't see where the
- * money went, and to the other it is new money. Together they hold it twice, so the
- * all-portfolios view takes these amounts off both its value and its money in.
+ * Sale money one portfolio never saw again that another took in within the window. Each
+ * portfolio is right on its own: the seller can't see where the money went, and to the
+ * other it is new money. Together they misread it, so the all-portfolios view corrects
+ * for it: while the sale is waiting, both hold the money; once it has expired, it left at
+ * cost and came back at face, which loses the profit it was sold at.
  *
  * The rule is the one a single portfolio follows: money coming in after a sale is the
  * sale's first. Money some portfolio paid out since the sale is used up before that, so
- * moving an account's own money around isn't read as the sale arriving.
+ * moving an account's own money around isn't read as the sale arriving. What matches
+ * depends only on the events, never on today, so nothing moves when a sale expires.
  */
 export function salesTakenInElsewhere(
-  portfolios: readonly Pick<SettlementCashResult, "pendingSales" | "returnFlows">[],
-): ExternalFlow[] {
+  portfolios: readonly Pick<SettlementCashResult, "unusedSales" | "moneyMoved">[],
+  windowDays: number = SETTLEMENT_WINDOW_DAYS,
+): SaleTakenInElsewhere[] {
   const sales = portfolios
-    .flatMap((p, from) => p.pendingSales.map((s) => ({ ...s, from })))
-    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    .flatMap((p, from) => p.unusedSales.map((sale) => ({ sale, from, left: sale.amount })))
+    .sort((a, b) => (a.sale.date < b.sale.date ? -1 : a.sale.date > b.sale.date ? 1 : 0));
   if (sales.length === 0) return [];
   const flows = portfolios
-    .flatMap((p, to) => p.returnFlows.map((f) => ({ ...f, to })))
-    .filter((f) => f.date >= sales[0].date)
+    .flatMap((p, to) => p.moneyMoved.map((f) => ({ ...f, to })))
+    .filter((f) => f.date >= sales[0].sale.date)
     .sort((a, b) => (a.date === b.date ? a.amount - b.amount : a.date < b.date ? -1 : 1));
 
-  const arrivals: ExternalFlow[] = [];
-  let paidOut = 0;
+  const taken: SaleTakenInElsewhere[] = [];
+  const paidOut: { date: string; left: number }[] = [];
   for (const { date, amount, to } of flows) {
     if (amount < 0) {
-      paidOut -= amount;
+      paidOut.push({ date, left: -amount });
       continue;
     }
-    const moved = Math.min(paidOut, amount);
-    paidOut -= moved;
-    let need = amount - moved;
-    for (const sale of sales) {
-      if (sale.from === to || sale.date > date) continue;
-      const take = Math.min(sale.amount, need);
-      if (take <= CASH_EPSILON) continue;
-      sale.amount -= take;
+    const open = sales.filter(
+      ({ sale, from, left }) =>
+        from !== to &&
+        left > CASH_EPSILON &&
+        sale.date <= date &&
+        addDays(sale.date, windowDays) >= date,
+    );
+    if (open.length === 0) continue;
+    let need = amount;
+    for (const out of paidOut) {
+      if (out.date < open[0].sale.date) continue;
+      const moved = Math.min(out.left, need);
+      out.left -= moved;
+      need -= moved;
+    }
+    for (const s of open) {
+      const take = Math.min(s.left, need);
+      if (take <= CASH_EPSILON) break;
+      s.left -= take;
       need -= take;
-      arrivals.push({ date, amount: take });
+      const cost = s.sale.cost * (take / s.sale.amount);
+      taken.push({ ...s.sale, amount: take, cost, arrivedOn: date });
     }
   }
-  return arrivals;
+  return taken;
 }
 
 /**

@@ -379,6 +379,75 @@ describe("money from a sale still waiting to be used", () => {
   });
 });
 
+describe("a sale's profit in All, once its money is in another portfolio", () => {
+  // Fund A cost ฿11,643 and sold for ฿11,800: ฿157 made. Fund B, still held, is up ฿3,587.
+  const inP2 = (r: TransactionInsert) => ({ ...r, bucketId: "p2" });
+  const sold = (ago: number, share = 1) =>
+    row(A, "sell", ago, { units: 1000 * share, amount: 11_800 * share });
+  const held = row(B, "buy", 200, { units: 1000, amount: -32_340 });
+  const buyB = (ago: number, amount: number) =>
+    row(B, "buy", ago, { units: amount / navOn(PATHS[B], ago), amount: -amount });
+  const invested = (ago: number, amount: number) =>
+    inP2(row("EXAMPLE-FUND-C", "buy", ago, { units: amount / 10, amount: -amount }));
+
+  for (const [what, rows] of [
+    ["in a cash account", (d: number) => [sold(d), inP2(bank(d - 5, 11_800))]],
+    ["in a fund", (d: number) => [sold(d), inP2(buyB(d - 5, 11_800))]],
+    ["in a fund with no cost", (d: number) => [sold(d), invested(d - 5, 11_800)]],
+    ["from two sales", (d: number) => [sold(d, 0.5), sold(d - 3, 0.5), inP2(bank(d - 5, 11_800))]],
+    ["among more money", (d: number) => [sold(d), inP2(bank(d - 5, 20_000))]],
+  ] as const)
+    it(`stays on day 31 and after: ${what}`, async () => {
+      const on: Awaited<ReturnType<typeof screen>>[] = [];
+      for (const day of [30, 31, 60]) {
+        newContext();
+        if (what.includes("no cost"))
+          record(inP2(row("EXAMPLE-FUND-C", "opening", 300, { units: 5, amount: 0 })));
+        record(buyA(400), held, ...rows(day));
+        const inAll = await screen();
+        // The same with the other portfolio's account left out of the return.
+        expect((await screen(undefined, "funds")).gain).toBe(inAll.gain);
+        expect((await agent("read_portfolio", {})).output.totalValue).toBeCloseTo(inAll.balance, 0);
+        on.push(inAll);
+      }
+      expect(on[1].gain).toBe(on[0].gain);
+      expect(on[1].gainPct).toBe(on[0].gainPct);
+      expect(on[1].balance).toBeCloseTo(on[0].balance, 6);
+      if (what !== "in a fund") expect(on.map((s) => s.gain)).toEqual([3744, 3744, 3744]);
+    });
+
+  it("is kept on the part that arrived; the rest counts as taken out", async () => {
+    record(buyA(400), held, sold(31), inP2(bank(26, 5000)));
+    expect(await screen()).toMatchObject({ gain: 3587 + Math.round((157 * 5000) / 11_800) });
+  });
+
+  it("is not claimed by money added before the sale, or moved between accounts", async () => {
+    const moved = row("Bank", "withdraw", 27, { quoteSource: "cash", units: 11_800 });
+    record(buyA(400), held, inP2(bank(40, 11_800)), sold(31));
+    expect(await screen()).toMatchObject({ gain: 3587 });
+    record(
+      inP2({ ...moved, amount: 11_800 }),
+      inP2(
+        row("Savings", "deposit", 26, {
+          quoteSource: "cash",
+          units: 11_800,
+          amount: -11_800,
+        }),
+      ),
+    );
+    expect(await screen()).toMatchObject({ gain: 3587 });
+  });
+
+  it("leaves a later sale's money alone when an older sale expires", async () => {
+    // Half sold, then the other half two days on; ฿5,900 arrived, and it was the first half.
+    for (const day of [30, 31]) {
+      newContext();
+      record(buyA(400), sold(day, 0.5), sold(day - 2, 0.5), inP2(bank(day - 5, 5900)));
+      expect(await screen()).toMatchObject({ balance: 11_800, inTransit: 5900, gain: 157 });
+    }
+  });
+});
+
 describe("money from a sale, recorded in a cash account", () => {
   const sellA = (ago: number, units = 1000) =>
     row(A, "sell", ago, { units, amount: units * navOn(PATHS[A], ago) });
