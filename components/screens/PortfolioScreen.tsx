@@ -713,9 +713,9 @@ const TERM_DEFS = {
   invested:
     "The dotted line is your net contributions: money in minus money out. The shaded gap to your value is your gain, or a loss when value falls below it.",
   recentSales:
-    "Money from sales in the last 30 days that isn't in a fund or cash account yet. After 30 days it counts as taken out. To keep it in your balance, add it to a cash account.",
+    "Money from sales that isn't in a fund or cash account yet. Add it to a cash account within 30 days, or it counts as taken out. Any fund it bought should be a Buy, not a Balance.",
   recentSalesHere:
-    "Money from sales in the last 30 days that isn't in a fund or cash account in this portfolio yet. After 30 days it counts as taken out of it. If you've already recorded it in another portfolio, there's nothing to do.",
+    "Money from sales that isn't in a fund or cash account here yet. After 30 days it counts as taken out. If it's already in another portfolio, there's nothing to do. Any fund it bought should be a Buy, not a Balance.",
   noCost:
     "A gain is value minus cost, so a fund with no average cost is left out of this line. Your balance still counts it. Add its average cost to bring it in.",
 };

@@ -244,6 +244,12 @@ then moves there, and the balance doesn't change. What nothing takes in counts a
 you took out on the day of the sale, so the balance drops by it on day 31. Recording it
 in a cash account keeps it.
 
+**A Buy uses this money up; a Balance doesn't.** A Balance says what you hold, not what
+paid for it: it may be a fund you've had for years and are only now adding. Sell one fund
+and record the next as a Balance, and the balance holds both the new fund and the sale
+money until the 30 days are up. Change the Balance to a Buy; the note's explanation says so.
+The gain is right either way until then.
+
 **Across portfolios, the money counts once.** Sell in one portfolio and buy in another,
 and each is right on its own: the first still has money waiting, the second has new
 money. The first can't see where it went, so viewed alone it says the money may already be

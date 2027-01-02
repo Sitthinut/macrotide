@@ -53,7 +53,8 @@
 // A fund Balance (`opening`/`snapshot`) never touches cash, but it states money put
 // in: its INCREASE in cost basis, by `reduceLots`' rule (`costAdded`), is an external
 // inflow. A restatement at the same cost adds ฿0, a lower basis is money out at cost.
-// It never draws on in-transit proceeds: it says what was held, not what paid for it.
+// It never draws on in-transit proceeds: it says what was held, not what paid for it. A
+// fund held all along and recorded late would otherwise swallow an unrelated sale.
 //
 // `dividend` (paid out), `fee` and `reinvest` (internal income) do not touch cash.
 //

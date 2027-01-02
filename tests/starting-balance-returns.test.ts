@@ -379,6 +379,35 @@ describe("money from a sale still waiting to be used", () => {
   });
 });
 
+describe("a fund Balance after a sale", () => {
+  const sellA = row(A, "sell", 10, { units: 1000, amount: 12_039 });
+  const inP2 = (r: TransactionInsert) => ({ ...r, bucketId: "p2" });
+
+  it("leaves the sale money alone: the fund may have been held all along", async () => {
+    for (const where of [(r: TransactionInsert) => r, inP2]) {
+      newContext();
+      record(buyA(400), sellA, where(balanceB(8, 32.34)));
+      const all = await screen();
+      expect(all).toMatchObject({ balance: 35_927 + 12_039, inTransit: 12_039, gain: 3983 });
+      expect((await agent("read_portfolio", {})).output).toMatchObject({
+        totalValue: 47_966,
+        recentSales: 12_039,
+      });
+    }
+  });
+
+  it("a Buy uses it up, with the same gain", async () => {
+    const units = 12_039 / 35.927;
+    record(buyA(400), sellA, balanceB(8, 35.927, { units, amount: -12_039 }));
+    expect(await screen()).toMatchObject({ gain: 396, inTransit: 12_039 });
+    newContext();
+    record(buyA(400), sellA, row(B, "buy", 8, { units, amount: -12_039 }));
+    const bought = await screen();
+    expect(bought).toMatchObject({ gain: 396, inTransit: 0 });
+    expect(bought.balance).toBeCloseTo(12_039, 6);
+  });
+});
+
 describe("a sale's profit in All, once its money is in another portfolio", () => {
   // Fund A cost ฿11,643 and sold for ฿11,800: ฿157 made. Fund B, still held, is up ฿3,587.
   const inP2 = (r: TransactionInsert) => ({ ...r, bucketId: "p2" });

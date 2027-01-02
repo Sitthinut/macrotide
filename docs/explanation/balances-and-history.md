@@ -193,6 +193,7 @@ gain        = current value − cost basis    ← value comes from the live NAV
 | **Later Balance — more units / higher avg cost** | Counts only the **increase** in cost basis = the money you added |
 | **Later Balance — price moved, avg cost unchanged** | Contributes **฿0** (a pure market move adds nothing to invested) |
 | **Later Balance — value only, no avg cost given** | Carries the prior average cost forward; extra units assumed bought at that cost |
+| **Balance for a fund you bought with a recent sale** | Counts as money added, and leaves the [sale money](./cash.md#sale-money-in-the-balance) waiting, so your balance holds both for up to 30 days. Log a Buy instead |
 | **Later Balance — lower basis** | Read as an at-cost withdrawal (a Balance can't see sale proceeds, so realized gain isn't recoverable — log a Sell if you want to track it) |
 | **Balance, then trades after it** | Trades move the position forward from the Balance's anchor |
 | **A buy, then a Balance** | The Balance lands on the existing position, so its basis carries — no double-count |

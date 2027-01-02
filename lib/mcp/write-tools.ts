@@ -351,7 +351,9 @@ export function registerWriteTools(server: McpServer, w: WriteContext): void {
       description:
         "Record ledger events in one of the user's portfolios: trades (buy, sell, dividend, ...), " +
         "position balances (opening = a starting balance, snapshot = a restatement), or cash " +
-        `events. Kinds: ${LEDGER_KINDS.join(", ")}. Tickers a broker connection already syncs ` +
+        `events. Kinds: ${LEDGER_KINDS.join(", ")}. A fund bought with money from a sale is a buy: ` +
+        "opening and snapshot don't use the sale money up, so it would be counted twice. " +
+        "Tickers a broker connection already syncs " +
         "into that portfolio are refused. Give only facts the user stated: `amount` is " +
         "the positive baht amount (the sign comes from the kind), plus `units` when known; never " +
         "derive units from a price yourself. Dates are YYYY-MM-DD. " +
