@@ -157,10 +157,22 @@ export interface SettlementCashResult {
    * sale, this slice when it reaches the account.
    */
   cashEventFlows: ExternalFlow[];
+  /**
+   * What moved into (+) or out of (−) each cash account, from anywhere: `cashEventFlows`,
+   * and the sale proceeds that landed in it. A return that leaves an account out takes
+   * these off the money put in when it takes the account's value off, so a sale that
+   * lands there reads as money moved out at face, not as a loss.
+   */
+  accountFlows: AccountFlow[];
   /** Sale proceeds a Set balance took into an account, one entry per sale drawn on. */
   landedSales: LandedSale[];
   /** Per-account running balance (THB) after the last folded event. */
   balancesByTicker: Map<string, number>;
+}
+
+export interface AccountFlow extends ExternalFlow {
+  /** The cash account's name in the ledger. */
+  ticker: string;
 }
 
 /**
@@ -266,13 +278,15 @@ export function foldSettlementCash(
   // Explicit-cash boundary flows (also pushed into flows/returnFlows — cash moves at
   // face, no gain to split, so the two series always agree on them).
   const cashEventFlows: ExternalFlow[] = [];
+  const accountFlows: AccountFlow[] = [];
   const buyShortfallById = new Map<number, number>();
   const absorbedByTxnId = new Map<number, number>();
   const landedSales: LandedSale[] = [];
   const balancesByTicker = new Map<string, number>();
 
-  const pushCashFlow = (date: string, amount: number): void => {
+  const pushCashFlow = ({ ticker, tradeDate: date }: LedgerTxn, amount: number): void => {
     const f = { date, amount };
+    accountFlows.push({ ...f, ticker });
     cashEventFlows.push(f);
     flows.push(f);
     returnFlows.push(f);
@@ -322,10 +336,11 @@ export function foldSettlementCash(
     return { drawn, costDrawn, taken };
   };
 
-  // Move up to `raise` of live proceeds into the account a Set balance raised on `onDate`.
-  // Returns how much moved.
-  const landSales = (raise: number, onDate: string): number => {
+  // Move up to `raise` of live proceeds into the account a Set balance raised. Returns how
+  // much moved.
+  const landSales = (raise: number, { ticker, tradeDate: onDate }: LedgerTxn): number => {
     const { drawn, taken } = drawCash(raise, onDate);
+    if (drawn > CASH_EPSILON) accountFlows.push({ date: onDate, amount: drawn, ticker });
     for (const { lot, amount } of taken) {
       const { date, leftOut } = lot;
       landedSales.push({ date, amount, landedOn: onDate, leftOut });
@@ -359,12 +374,12 @@ export function foldSettlementCash(
         break;
       }
       case "deposit": {
-        if (magnitude > CASH_EPSILON) pushCashFlow(txn.tradeDate, magnitude);
+        if (magnitude > CASH_EPSILON) pushCashFlow(txn, magnitude);
         balancesByTicker.set(txn.ticker, (balancesByTicker.get(txn.ticker) ?? 0) + magnitude);
         break;
       }
       case "withdraw": {
-        if (magnitude > CASH_EPSILON) pushCashFlow(txn.tradeDate, -magnitude);
+        if (magnitude > CASH_EPSILON) pushCashFlow(txn, -magnitude);
         balancesByTicker.set(
           txn.ticker,
           Math.max(0, (balancesByTicker.get(txn.ticker) ?? 0) - magnitude),
@@ -382,7 +397,7 @@ export function foldSettlementCash(
           // cash: close their spans and drop the lots, so the window heuristic can't
           // retroactively withdraw deliberately-parked proceeds. What the raise covers
           // did reach the account.
-          landSales(delta, txn.tradeDate);
+          landSales(delta, txn);
           for (const lot of queue) {
             if (lot.remaining > CASH_EPSILON) {
               spans.push({ from: lot.date, to: txn.tradeDate, amount: lot.remaining });
@@ -400,14 +415,14 @@ export function foldSettlementCash(
           // raise skips exactly the phantom expiry the untouched lot would have
           // pushed, so lifetime contribution converges either way.
           expireBefore(txn.tradeDate);
-          const drawn = landSales(delta, txn.tradeDate);
+          const drawn = landSales(delta, txn);
           if (drawn > CASH_EPSILON && txn.id != null) absorbedByTxnId.set(txn.id, drawn);
           const remainder = delta - drawn;
-          if (remainder > CASH_EPSILON) pushCashFlow(txn.tradeDate, remainder);
+          if (remainder > CASH_EPSILON) pushCashFlow(txn, remainder);
         } else if (delta < -CASH_EPSILON) {
           // A drop is money out at face. (A typo is fixed by editing the wrong row,
           // not by classifying a corrective assert.)
-          pushCashFlow(txn.tradeDate, delta);
+          pushCashFlow(txn, delta);
         }
         break;
       }
@@ -484,6 +499,7 @@ export function foldSettlementCash(
     buyShortfallById,
     absorbedByTxnId,
     cashEventFlows,
+    accountFlows,
     landedSales,
     balancesByTicker,
   };

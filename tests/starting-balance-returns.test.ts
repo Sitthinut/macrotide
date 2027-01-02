@@ -73,6 +73,20 @@ function newContext(paths: Record<string, Path> = PATHS) {
 }
 beforeEach(() => newContext());
 
+/** ฿34 to the dollar, on every date. */
+function seedDollars() {
+  const { marketDb } = ctx as unknown as { marketDb: typeof import("@/lib/db/client").marketDb };
+  const key = "market:THB=X";
+  marketDb
+    .insert(fundQuotes)
+    .values({ ticker: key, nav: 34, updatedAt: new Date().toISOString() })
+    .run();
+  marketDb
+    .insert(navHistory)
+    .values([420, 20, 0].map((n) => ({ ticker: key, date: daysAgo(n), nav: 34 })))
+    .run();
+}
+
 const row = (
   ticker: string,
   kind: string,
@@ -109,8 +123,12 @@ const bank = (ago: number, balance: number) =>
 const record = (...rows: TransactionInsert[]) => run(() => insertTransactions(rows));
 
 /** What the Portfolio screen shows, for every portfolio together or for one. */
-async function screen(bucketId?: string, mode: "incl" | "funds" = "incl") {
-  const s = await run(() => getPortfolioSeries("max"));
+async function screen(
+  bucketId?: string,
+  mode: "incl" | "funds" = "incl",
+  reservedAccounts?: ReadonlySet<string>,
+) {
+  const s = await run(() => getPortfolioSeries("max", { reservedAccounts }));
   const portfolios = run(() =>
     adaptPortfolios(listBuckets(), listHoldings(), listFundQuotes(listHeldQuoteKeys()), s),
   );
@@ -443,6 +461,63 @@ describe("money from a sale, recorded in a cash account", () => {
       returnOn([400, -11_643], [100, 11_800], [95, -11_800], [0, 11_800]),
       9,
     );
+  });
+
+  describe("with that account left out of the return, keeps the gain it was sold at", () => {
+    // Fund A was sold for a ฿396 gain. Fund B, still held, is up ฿3,587.
+    const held = row(B, "buy", 200, { units: 1000, amount: -32_340 });
+    const dollars = row("Dollars", "cash_balance", 5, {
+      quoteSource: "cash",
+      units: 12_039 / 34,
+      value: 12_039 / 34,
+      tradeCurrency: "USD",
+      fxToThb: 34,
+    });
+    const inP2 = (r: TransactionInsert) => ({ ...r, bucketId: "p2" });
+    const noMove = (r: TransactionInsert) => ({ ...r, reconcile: true }) as TransactionInsert;
+    const accounts = new Set(
+      ["p1", "p2"].flatMap((p) => ["Bank", "Dollars"].map((name) => cashAccountKey(p, name))),
+    );
+
+    for (const [what, rows] of [
+      ["the whole sale", [sellA(10), bank(5, 12_039)]],
+      ["part of it", [sellA(10), bank(5, 5000)]],
+      ["more than the sale", [sellA(10), bank(5, 20_000)]],
+      ["two sales", [sellA(12, 500), sellA(10, 500), bank(5, 12_039)]],
+      ["an account that had money before", [bank(50, 3000), sellA(10), bank(5, 15_039)]],
+      ["a foreign account", [sellA(10), dollars]],
+      ['an old "no money moved" row', [sellA(10), noMove(bank(5, 12_039))]],
+      ["an account in another portfolio", [sellA(10), inP2(bank(5, 12_039))]],
+    ] as const)
+      it(what, async () => {
+        seedDollars();
+        record(buyA(400), held, ...rows);
+        const on = await screen();
+        expect(on).toMatchObject({ gain: 3983 });
+        for (const out of [
+          await screen(undefined, "funds"),
+          await screen(undefined, "incl", accounts),
+        ]) {
+          expect(out).toMatchObject({ gain: 3983, balance: on.balance });
+          // The funds' own return: idle money no longer dilutes it.
+          expect(out.timeWeighted).toBeCloseTo(10.13, 1);
+        }
+      });
+
+    it("long after the sale", async () => {
+      record(buyA(400), held, sellA(100), bank(95, 11_800));
+      expect(await screen()).toMatchObject({ gain: 157 + 3587 });
+      expect(await screen(undefined, "funds")).toMatchObject({ gain: 157 + 3587, gainPct: 11.6 });
+    });
+
+    it("spent on another fund from there", async () => {
+      record(buyA(400), sellA(100), bank(95, 11_800));
+      record(row("Bank", "withdraw", 50, { quoteSource: "cash", units: 11_800, amount: 11_800 }));
+      record(row(B, "buy", 50, { units: 11_800 / 34, amount: -11_800 }));
+      const gain = Math.round(157 + (11_800 / 34) * 35.927 - 11_800);
+      expect(await screen()).toMatchObject({ gain });
+      expect(await screen(undefined, "funds")).toMatchObject({ gain });
+    });
   });
 
   describe('on a row saved as "no money moved"', () => {

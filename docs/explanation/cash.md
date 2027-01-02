@@ -276,6 +276,12 @@ removing it would re-introduce the very phantom drawdown the settlement heuristi
 exists to erase, so a routine rebalance draws no dip in either basis. (The Mix
 composition still shows the float as cash, because for those days it genuinely is.)
 
+**A sale that lands in an account left out keeps its gain.** When an account's value
+comes off, so does all the money that went into it, sale proceeds included. Selling a
+fund and recording the money in your bank reads as moving that money out on that day, so
+the gain is the same with cash counted or not. The same holds for a reserved account, and
+for an account in another portfolio.
+
 The control is a **`Cash` toggle** in the chart toolbar — the word reads plain when
 cash counts (the default) and struck through, green, when it's excluded — not a
 buried setting, so it suits the compare-and-flip use case. A first-click note
@@ -294,6 +300,7 @@ definition is literally one pass: `cashContributionFlows` is a view over the sam
 settlement-cash fold that drives the chart, so the discipline holds by
 construction, not by convention. `foldCashEvents` returns it together with the sale
 proceeds that landed in an account, for the two paths that count each sale as money out.
+What the chart takes off for an account left out (`accountFlows`) comes from that fold too.
 
 ## What's deferred
 

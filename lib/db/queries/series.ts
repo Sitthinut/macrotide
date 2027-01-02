@@ -18,7 +18,6 @@ import {
 } from "@/lib/portfolio/lots";
 import {
   type CashPoint,
-  cashContributionFlows,
   foldSettlementCash,
   type SettlementCashResult,
   salesTakenInElsewhere,
@@ -61,9 +60,9 @@ export interface CashDecomp {
   heldCashValue: SeriesPoint[];
   /** THB value of RESERVED held cash per date (always excluded from the return). */
   reservedCashValue: SeriesPoint[];
-  /** Cumulative contribution from ALL cash events (deposit/withdraw/Set-balance) per date. */
+  /** Cumulative money into ALL cash accounts per date, sales that landed in them included. */
   cashContrib: SeriesPoint[];
-  /** Cumulative contribution from RESERVED cash events per date. */
+  /** The same for RESERVED cash accounts only. */
   reservedCashContrib: SeriesPoint[];
 }
 
@@ -398,6 +397,19 @@ function stepWalker<T extends { date: string }>(points: readonly T[]): (d: strin
   };
 }
 
+/** The running total of date-ascending `flows`, as a `stepWalker`. */
+function cumulative(
+  flows: readonly { date: string; amount: number }[],
+): (d: string) => { date: string; value: number } | null {
+  let total = 0;
+  return stepWalker(
+    flows.map((f) => {
+      total += f.amount;
+      return { date: f.date, value: total };
+    }),
+  );
+}
+
 /**
  * Forward-fill one key's prices over the shared dates. Pre-window prices fold into
  * the seed value before the first axis date.
@@ -711,24 +723,14 @@ export async function getPortfolioSeries(
     const returnContribAt = stepWalker(returnContributions);
     let balancesIn = 0;
 
-    // Cumulative CASH-only contributions (deposit/withdraw/Set-balance) — the
-    // slice the pill removes in "Funds only", and reserved-only for "Incl. cash".
-    // Same SHARED definition as the fold/XIRR so the three can't diverge.
-    const cumulative = (flows: { date: string; amount: number }[]) => {
-      let acc = 0;
-      return stepWalker(
-        flows.map((f) => {
-          acc += f.amount;
-          return { date: f.date, value: acc };
-        }),
-      );
-    };
-    const cashContribAt = cumulative(cashContributionFlows(ledgerTxns));
+    // Money into the cash accounts, sales that landed in them included: the slice the
+    // pill removes in "Funds only", and reserved-only for "Incl. cash". From the same
+    // fold as the contribution line, so what comes off it is what it counted.
+    const { accountFlows } = cashFold;
+    const cashContribAt = cumulative(accountFlows);
     const reservedCashContribAt = reservedAccounts
       ? cumulative(
-          cashContributionFlows(
-            ledgerTxns.filter((t) => reservedAccounts.has(cashAccountKey(bucketId, t.ticker))),
-          ),
+          accountFlows.filter((f) => reservedAccounts.has(cashAccountKey(bucketId, f.ticker))),
         )
       : null;
 
