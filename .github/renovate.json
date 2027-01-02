@@ -22,6 +22,7 @@
     "enabled": true,
     "schedule": ["* 0-5 1 * *"]
   },
+  "postUpdateOptions": ["npmDedupe"],
   "packageRules": [
     {
       "description": "Nothing merges by itself: a maintainer lands each update after CI passes",
