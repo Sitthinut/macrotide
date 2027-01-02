@@ -1565,6 +1565,17 @@ button.private-amt:focus-visible {
    all three: a ▲/▼ caret + value carry the gain/loss color, a secondary % sits in
    parens, and the trailing context is muted. Left edges align into a caret column
    (no pill fill — flat, like the chart toolbar). */
+/* A note on the balance, set close to it and apart from the returns below. Its height and
+   the wider gap after it are in PortfolioScreen's chart-height math. */
+.hero-note {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
+}
+.hero-note + .scorecard {
+  margin-top: 12px;
+}
 .scorecard {
   display: flex;
   flex-direction: column;
@@ -1721,6 +1732,10 @@ button.score-row {
 .rb-hint {
   font-size: 11px;
   color: var(--muted);
+}
+/* A hint of more than one sentence gives each its own line. */
+.rb-hint > span {
+  display: block;
 }
 /* The value column: ฿ amount (one size, tabular, right-aligned) with an optional
    % on a smaller line directly under it — kept off the amount's right edge so the

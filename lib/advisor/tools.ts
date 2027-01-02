@@ -72,7 +72,7 @@ import {
   toSortText,
 } from "../portfolio/rules-text";
 import { type TargetScope, viewTargetId } from "../portfolio/target-scope";
-import { computeTransactionAnalytics } from "../portfolio/transaction-analytics";
+import { computeTransactionAnalytics, saleMoneyWaiting } from "../portfolio/transaction-analytics";
 import { periodTwr } from "../portfolio/twr";
 import type { Holding as AdapterHolding, ModelPortfolio, Portfolio } from "../static/types";
 import {
@@ -84,6 +84,7 @@ import {
   hedgingCostNote,
   type PerformanceOutput,
   type PortfolioOutput,
+  saleMoneyPlace,
   shapeForModel,
   type UsSecuritiesOutput,
 } from "./shape";
@@ -399,9 +400,13 @@ interface ReadoutArgs {
   cashAccounts?: CashAccount[];
   target: ModelPortfolio | null;
   txns: Transaction[];
+  /** Sale money in this scope that no holding has yet, in THB (`saleMoneyWaiting`). */
+  recentSales?: number;
   asOf: string;
   /** Tail of the `message` (e.g. how many buckets); the count prefix is shared. */
   scopeLabel: string;
+  /** One portfolio of several, not all of them. */
+  oneOfMany?: boolean;
   /** Optional held symbol → also return that one fund's ledger analytics. */
   ticker?: string;
 }
@@ -426,7 +431,10 @@ async function buildReadout(
     ticker,
     reservedAccounts,
   } = args;
+  // What the shares are of. The total given adds the sale money, as the app's balance does.
   const totalValue = allHoldings.reduce((s, h) => s + h.value, 0);
+  const sales = recentSalesOutput(args.recentSales);
+  const balance = totalValue + (sales.recentSales ?? 0);
 
   const lookThrough = computeLookThrough(allHoldings);
   const health = healthAgainst(target, allHoldings, totalValue, lookThrough);
@@ -489,7 +497,8 @@ async function buildReadout(
     ok: true as const,
     ...(sharedCodes.length > 0 ? { sharedCodes } : {}),
     hasHoldings: allHoldings.length > 0,
-    totalValue: round(totalValue),
+    totalValue: round(balance),
+    ...sales,
     baseCurrency: "THB",
     targetModel: target?.name ?? null,
     ...targetRulesOutput(health),
@@ -545,9 +554,17 @@ async function buildReadout(
     position,
     headline: { tone: headline.tone, title: headline.title, body: headline.body },
     message: allHoldings.length
-      ? `Read ${oncePerFund(allHoldings).length} holding(s) ${scopeLabel}; total ฿${round(totalValue).toLocaleString()}.${tickerNote}`
-      : "The user has no holdings yet — suggest adding some before analysis.",
+      ? `Read ${oncePerFund(allHoldings).length} holding(s) ${scopeLabel}; total ฿${round(balance).toLocaleString()}${sales.recentSales ? `, including ฿${sales.recentSales.toLocaleString()} from recent sales` : ""}.${tickerNote}`
+      : sales.recentSales
+        ? `Nothing is held now, but ฿${sales.recentSales.toLocaleString()} came from recent sales. ${saleMoneyPlace(args.oneOfMany ?? false)}`
+        : "The user has no holdings yet — suggest adding some before analysis.",
   };
+}
+
+/** Sale money as a tool reports it: absent when there is none. */
+function recentSalesOutput(thb = 0): { recentSales?: number } {
+  const recentSales = round(thb);
+  return recentSales > 0 ? { recentSales } : {};
 }
 
 /**
@@ -561,9 +578,11 @@ async function buildBucketSummary(
   holdings: AdapterHolding[],
   txns: Transaction[],
   grandTotal: number,
+  saleMoney: number,
   asOf: string,
   reservedAccounts: ReadonlySet<string>,
 ): Promise<BucketSummary> {
+  const sales = recentSalesOutput(saleMoney);
   const totalValue = holdings.reduce((s, h) => s + h.value, 0);
   const target = bucketTarget(bucket);
   const health = healthAgainst(target, holdings, totalValue);
@@ -575,7 +594,8 @@ async function buildBucketSummary(
     bucketId: bucket.id,
     name: bucket.name,
     typeLabel: bucket.typeLabel ?? null,
-    totalValue: round(totalValue),
+    totalValue: round(totalValue + (sales.recentSales ?? 0)),
+    ...sales,
     pctOfTotal: grandTotal > 0 ? round((totalValue / grandTotal) * 100, 1) : 0,
     targetModel: target?.name ?? null,
     ...(health.rules
@@ -617,6 +637,11 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       "they're doing, their mix, fees, concentration, realized/unrealized " +
       "gains, or rebalancing. Numbers are computed deterministically from the " +
       "ledger — never invent figures.\n" +
+      "`totalValue` includes `recentSales`: money from sales in the last 30 days that is in " +
+      "no fund or cash account yet. Every share, weight and drift is of the rest. After 30 " +
+      "days it counts as taken out, so if the user still has it, offer to record it in a " +
+      "cash account. With `portfolio`, it may already be in another portfolio: read all of " +
+      "them before offering.\n" +
       "Two kinds of money sit outside the target, reported as separate figures: " +
       '`withoutTarget` (a portfolio or holding the user marked "No target": they keep ' +
       "it as it is) and `reservedCash` (cash set aside for a purpose). Drift is measured " +
@@ -681,6 +706,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
       const allTxns = bucketIds.length > 0 ? listTransactionsForBuckets(bucketIds) : [];
       const earmarks = listEarmarks();
       const reservedAccounts = reservedAccountKeys(earmarks);
+      const saleMoney = saleMoneyWaiting(allTxns, asOf);
 
       // ── Single-portfolio scope ──────────────────────────────────────────
       if (portfolio) {
@@ -709,6 +735,8 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
           reservedAccounts,
           target: bucketTarget(bucket),
           txns: scopedTxns,
+          recentSales: saleMoney.byBucket.get(bucket.id),
+          oneOfMany: buckets.length > 1,
           asOf,
           ticker,
           scopeLabel: `in the "${bucket.name}" portfolio`,
@@ -735,6 +763,7 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
         reservedAccounts,
         target,
         txns: allTxns,
+        recentSales: saleMoney.total,
         asOf,
         ticker,
         scopeLabel: `across ${buckets.length} portfolio(s)`,
@@ -748,7 +777,15 @@ export function createAdvisorTools({ userId }: AdvisorToolOptions) {
               portfolios.map((p) => {
                 const b = buckets.find((x) => x.id === p.id) as Bucket;
                 const txns = allTxns.filter((t) => t.bucketId === p.id);
-                return buildBucketSummary(b, p.holdings, txns, grandTotal, asOf, reservedAccounts);
+                return buildBucketSummary(
+                  b,
+                  p.holdings,
+                  txns,
+                  grandTotal,
+                  saleMoney.byBucket.get(p.id) ?? 0,
+                  asOf,
+                  reservedAccounts,
+                );
               }),
             )
           : undefined;

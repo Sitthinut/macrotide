@@ -99,8 +99,8 @@ these are how it *behaves* — kept current here.)
   and a cash dividend count at their amount; a split and a reinvested dividend move no
   outside money.
 - **A fund with no cost is left out of those returns**, both its value and its flows, and
-  the app says so beside the figure ("Leaves out 1 fund with no cost"). With no cost there
-  is nothing to measure a gain against: counting its value would read as pure profit. Its
+  the app says so in the sentence under the Value chart, in the return's breakdown (which
+  names the funds) and beside History's return. With no cost there is nothing to measure a gain against: counting its value would read as pure profit. Its
   sale and dividends stay out too, and it joins on the day a Balance gives its cost. Your
   total value always includes it. When no fund in view has a cost, the return shows "—".
 - **The time-weighted return needs no cost.** It counts every fund, and a Balance brings

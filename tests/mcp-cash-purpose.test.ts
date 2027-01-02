@@ -528,6 +528,7 @@ describe("splitting a cash account over MCP", () => {
     const idle = book.drift.find((d) => d.ticker === "Main")?.current;
     return {
       total: book.totalValue,
+      held: book.totalValue - (book.recentSales ?? 0),
       costBasis: book.ledger?.invested,
       irr: book.ledger?.irrPct,
       chart: levels(s.aggregate.map((p) => p.value)),
@@ -579,8 +580,8 @@ describe("splitting a cash account over MCP", () => {
       const done = await figures();
       expect(money(done)).toEqual(money(before));
       expect(done.reserved).toBe(2000);
-      // 3,000 over the total without the reserve.
-      expect(done.idle).toBeCloseTo((3000 / (before.total - 2000)) * 100, 1);
+      // 3,000 over what is held without the reserve.
+      expect(done.idle).toBeCloseTo((3000 / (before.held - 2000)) * 100, 1);
       expect(done.accounts).toEqual([
         ["Emergency", 2000, "reserved"],
         ["Main", 3000, "investable"],

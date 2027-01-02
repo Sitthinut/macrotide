@@ -380,7 +380,7 @@ export function NavChart({
             row(benchmarkLabel ?? "Benchmark", gainText(benchGain, benchPct), "var(--benchmark)")}
           {p.cash > 0 && !valuesHidden && (
             <div style={{ color: "var(--muted)", marginTop: 3, fontSize: 11 }}>
-              incl. {fmtTHBClean(p.cash)} awaiting reinvestment
+              incl. {fmtTHBClean(p.cash)} from recent sales
             </div>
           )}
         </div>

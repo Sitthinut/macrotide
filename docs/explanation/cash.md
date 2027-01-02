@@ -230,6 +230,31 @@ the as-of date so the two cancel in the NPV. It's a read-time computation only â
 intact). Reserved cash leaves the Cash sleeve in the allocation donut and gets its
 own "Reserved" slice.
 
+## Sale money in the balance
+
+The balance at the top of the Portfolio screen, in the portfolio list and in the
+connector's `read_portfolio` is **your holdings plus the money from recent sales** that
+isn't in a fund or cash account yet. Selling a fund doesn't make you poorer, and the
+chart carries the same money, so the balance and the end of the chart agree. A line
+under the balance says how much it is: *"Includes à¸¿X from recent sales"*. Mix, drift,
+weights and the other shares are of your holdings only, since this money is in none.
+
+It stays for **30 days** after the sale. What a purchase or a cash account takes in by
+then moves there, and the balance doesn't change. What nothing takes in counts as money
+you took out on the day of the sale, so the balance drops by it on day 31. Recording it
+in a cash account keeps it.
+
+**Across portfolios, the money counts once.** Sell in one portfolio and buy in another,
+and each is right on its own: the first still has money waiting, the second has new
+money. The first can't see where it went, so viewed alone it says the money may already be
+in another portfolio, and an agent is told to read them all before recording it. Together they would hold it twice. So in the all-portfolios view, money that
+comes into one portfolio after a sale in another uses up that sale first, the rule a
+single portfolio follows. Money some portfolio paid out since the sale is used before
+that, so moving savings between accounts isn't read as the sale arriving. The amount
+comes off both the value and the money put in, so the gain and the returns don't change.
+The ledger can't tell a transfer from new savings, so a purchase from your salary in
+another portfolio within the 30 days also uses up the sale.
+
 ## Return basis: Include cash vs Funds only
 
 Reserved cash is out of the return either way. The **Return basis** control

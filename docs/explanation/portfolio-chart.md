@@ -52,11 +52,13 @@ when it's excluded — so it never looks like a remove button.
 
 The returns live in a **scorecard** above the chart, not in a pill on the toolbar.
 Each line is led by a gain/loss **▲/▼ caret**; the figure carries the colour and the
-trailing label is muted context. Reading down: your **total value**, then the **bold
-all-time** headline (money-weighted — what you made on what you put in; tap it for
-the full breakdown), a line naming how many funds it
-[leaves out for want of a cost](./balances-and-history.md#the-rules-that-hold-everywhere)
-when there are any, then the period rows that track the window — the **฿ you made**
+trailing label is muted context. Reading down: your **balance**, with a small note close
+to it saying how much is
+[money from recent sales](./cash.md#sale-money-in-the-balance) when there is some; then
+the **bold all-time** headline (money-weighted — what you made on what you put in; tap it
+for the full breakdown, which names any fund it
+[leaves out for want of a cost](./balances-and-history.md#the-rules-that-hold-everywhere));
+then the period rows that track the window — the **฿ you made**
 in Value, the **time-weighted %** in Return, and (with a benchmark on) the gap, e.g.
 *"0.8pp vs −2.8% S&P 500"*. The period rows sit a touch lighter than the headline,
 so the set reads as one block with the all-time figure standing out. The ฿ windowed
@@ -76,7 +78,7 @@ cash* nudge, which appears when a benchmark is on and idle cash would skew the g
 A beginner only needs these three:
 
 1. **The solid line is your wealth** — the real money value of the portfolio at
-   each date, in baht. Two things in your total value are not in it, because the band
+   each date, in baht. Two things in your balance are not in it, because the band
    below couldn't measure a gain on them: cash you reserved, and a fund whose cost you
    never gave. The caption says when a fund is missing. With nothing left to measure, the
    chart draws your plain balance.

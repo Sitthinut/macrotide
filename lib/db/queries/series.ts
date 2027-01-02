@@ -20,8 +20,10 @@ import {
   type CashPoint,
   cashContributionFlows,
   foldSettlementCash,
+  type SettlementCashResult,
+  salesTakenInElsewhere,
 } from "@/lib/portfolio/settlement-cash";
-import { toLedgerTxn } from "@/lib/portfolio/transaction-analytics";
+import { ledgerToday, toLedgerTxn } from "@/lib/portfolio/transaction-analytics";
 import { isAnchorKind } from "@/lib/portfolio/txn-import";
 import { getMarketDb, isDemoRequest, type MarketDb } from "../context";
 import { fundCatalog, navHistory } from "../schema";
@@ -451,10 +453,10 @@ export async function getPortfolioSeries(
   // `${quoteSource}:${ticker}` cache key.
   const marketDb = getMarketDb();
   const since = rangeStartDate(range);
-  const today = new Date().toISOString().slice(0, 10);
 
   const buckets = listBuckets();
   const ledger = listTransactionsForBuckets(buckets.map((b) => b.id));
+  const today = ledgerToday(ledger, new Date().toISOString().slice(0, 10));
   // Holdings are NOT the basket (exited positions must chart) — they supply the
   // distributing-fund flag and the demo fixture mapping only.
   const allHoldings = listHoldings();
@@ -592,6 +594,7 @@ export async function getPortfolioSeries(
   const estimatedByDate = new Map<string, number>();
   const emittedDates = new Set<string>();
   const unpriced = new Set<string>();
+  const cashFolds: SettlementCashResult[] = [];
 
   for (const [bucketId, bucketEvents] of byBucket) {
     const ledgerTxns: LedgerTxn[] = bucketEvents.map(toLedgerTxn);
@@ -605,7 +608,7 @@ export async function getPortfolioSeries(
     // otherwise cashing out at a profit drives the contribution line negative.
     const costBySellId = new Map<number, number>();
     for (const ev of realized) if (ev.id != null) costBySellId.set(ev.id, ev.costRemoved);
-    const { cashTimeline, externalFlows, returnFlows } = foldSettlementCash(
+    const cashFold = foldSettlementCash(
       ledgerTxns,
       today,
       undefined,
@@ -613,6 +616,8 @@ export async function getPortfolioSeries(
       undefined,
       lots,
     );
+    cashFolds.push(cashFold);
+    const { cashTimeline, externalFlows, returnFlows } = cashFold;
     const balancesByTicker = new Map<string, ReturnEntry[]>();
     for (const e of lots.returnEntries) {
       if (!isBalanceKind(e.txn.kind)) continue;
@@ -819,6 +824,22 @@ export async function getPortfolioSeries(
   }
 
   const plotted = dates.filter((d) => emittedDates.has(d));
+
+  // Sale money that arrived in another portfolio is in both of them. Together, count it
+  // once: off the value and off the money in, so the gain and the returns don't move.
+  for (const { date, amount } of salesTakenInElsewhere(cashFolds)) {
+    for (const d of plotted) {
+      if (d < date) continue;
+      for (const byDate of [
+        aggregateByDate,
+        investedByDate,
+        investedForReturnByDate,
+        cashByDate,
+        cashValueByDate,
+      ])
+        byDate.set(d, (byDate.get(d) ?? 0) - amount);
+    }
+  }
 
   // Latest date where estimate-priced positions are a MATERIAL share (>2%) of
   // the day's value. Gating by share (not "any position") stops a tiny

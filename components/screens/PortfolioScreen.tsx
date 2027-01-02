@@ -45,7 +45,7 @@ import {
 } from "@/lib/fetchers/portfolio";
 import { invalidate } from "@/lib/fetchers/swr";
 import { writeFetch } from "@/lib/fetchers/write";
-import { fmtPct } from "@/lib/format";
+import { fmtPct, fmtTHBClean } from "@/lib/format";
 import { BENCHMARK_TR_OPTIONS } from "@/lib/market/benchmark-options";
 import { DEFAULT_QUOTE_SOURCE, isQuoteSource, positionRef } from "@/lib/market/sources";
 import { DetailStackProvider, useDetailStack } from "@/lib/nav/detail-stack";
@@ -69,7 +69,7 @@ import {
   holdingKind,
 } from "@/lib/portfolio/holding-taxonomy";
 import { performanceDisclaimer } from "@/lib/portfolio/performance-disclaimer";
-import { ADD_COST_NOTE, noCostNote, portfolioReturn } from "@/lib/portfolio/return-view";
+import { ADD_COST_NOTE, portfolioReturn } from "@/lib/portfolio/return-view";
 import { holdingColor } from "@/lib/portfolio/risk-palette";
 import { symbolCode } from "@/lib/portfolio/symbol-label";
 import { viewTargetId } from "@/lib/portfolio/target-scope";
@@ -712,6 +712,10 @@ const TERM_DEFS = {
   mix: "How your money splits between invested funds and cash over time. The shares move with the market and your trades, not just decisions you made.",
   invested:
     "The dotted line is your net contributions: money in minus money out. The shaded gap to your value is your gain, or a loss when value falls below it.",
+  recentSales:
+    "Money from sales in the last 30 days that isn't in a fund or cash account yet. After 30 days it counts as taken out. To keep it in your balance, add it to a cash account.",
+  recentSalesHere:
+    "Money from sales in the last 30 days that isn't in a fund or cash account in this portfolio yet. After 30 days it counts as taken out of it. If you've already recorded it in another portfolio, there's nothing to do.",
   noCost:
     "A gain is value minus cost, so a fund with no average cost is left out of this line. Your balance still counts it. Add its average cost to bring it in.",
 };
@@ -1220,7 +1224,7 @@ function PortfolioScreenInner({
   // both so they can't drift apart. Falls back to cost basis when there's no
   // ledger-derived contribution series (static placeholder).
   // Contribution-mode return view (#149): drop reserved cash always, and ALL cash
-  // in "Funds only". The hero BALANCE (view.totalValue) stays full net worth; only
+  // in "Funds only". The hero BALANCE (ret.balance) stays full net worth; only
   // these return figures + the chart's value/contribution lines follow the mode.
   // Funds with no known cost come out of them too, except the time-weighted figures.
   const ret = portfolioReturn(view, cashMode);
@@ -1249,8 +1253,9 @@ function PortfolioScreenInner({
   // Only reserved cash (or only cash, in "Funds only"), or no fund with a known cost:
   // there is no return to draw, so Value mode shows the plain balance.
   const { balanceOnly } = ret;
-  const costNote =
-    noCostFunds.length === 0 ? null : hero ? noCostNote(noCostFunds.length) : ADD_COST_NOTE;
+  // With no return to show, say what would give one. Funds left out of a return are named
+  // in the caption under the chart and in the breakdown, not between the return rows.
+  const costNote = noCostFunds.length > 0 && !hero ? ADD_COST_NOTE : null;
 
   // Value mode plots ABSOLUTE wealth on every range (no window-start rebase): the
   // scale toggle (linear/log) must change only HOW the line is drawn, never what
@@ -1340,8 +1345,8 @@ function PortfolioScreenInner({
   };
 
   // Which scorecard rows render (single source of truth for the JSX below AND the
-  // chart-height math). Row 1 (all-time) is always present; under it, the note on funds
-  // left out for want of a cost; the windowed row shows
+  // chart-height math). Row 1 (all-time) is always present; under it, when it has
+  // no return to show, what would give one; the windowed row shows
   // in Return always / in Value off "All"; the benchmark row only in Return+Compare.
   const showWindowRow =
     (chartMode === "performance" && periodReturn != null) ||
@@ -1352,9 +1357,12 @@ function PortfolioScreenInner({
   // the slack so the scorecard + chart stays a constant height and the controls
   // below never move. scoreH() mirrors the CSS: each row is 18px with an equal 3px
   // gap between rows (see .score-row).
+  const showSales = ret.inTransit > 0.5;
   const scorecardRows = 1 + (costNote ? 1 : 0) + (showWindowRow ? 1 : 0) + (showBenchRow ? 1 : 0);
   const scoreH = (rows: number) => 18 * rows + 3 * Math.max(0, rows - 1);
-  const chartHeight = NAV_CHART_HEIGHT + (scoreH(3) - scoreH(scorecardRows));
+  // What .hero-note adds above the scorecard: its own box, and the wider gap after it.
+  const salesNoteH = showSales ? 26 : 0;
+  const chartHeight = NAV_CHART_HEIGHT + (scoreH(3) - scoreH(scorecardRows)) - salesNoteH;
 
   const showAnalysis = activePfId === "all" || activePf?.targetModelId || activePf?.noTarget;
 
@@ -1482,10 +1490,24 @@ function PortfolioScreenInner({
         </div>
         <div className="hero-value">
           <PrivateAmount wide>
-            ฿{Math.floor(view.totalValue).toLocaleString("en-US")}
-            <span className="cents">.{view.totalValue.toFixed(2).split(".")[1] || "00"}</span>
+            ฿{Math.floor(ret.balance).toLocaleString("en-US")}
+            <span className="cents">.{ret.balance.toFixed(2).split(".")[1] || "00"}</span>
           </PrivateAmount>
         </div>
+        {/* About the balance, not the returns, so it sits with the balance. */}
+        {showSales && (
+          <div className="hero-note">
+            Includes <PrivateAmount>{fmtTHBClean(ret.inTransit)}</PrivateAmount> from{" "}
+            <TermTip
+              label="recent sales"
+              def={
+                activePf && portfolios.length > 1
+                  ? TERM_DEFS.recentSalesHere
+                  : TERM_DEFS.recentSales
+              }
+            />
+          </div>
+        )}
         {/* Scorecard — three return rows in one consistent language: a gain/loss
             ▲/▼ caret leads each, the value carries the color, a secondary % sits in
             parens, and the context (period, metric, benchmark) trails muted. Left

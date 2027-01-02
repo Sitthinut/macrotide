@@ -41,7 +41,11 @@ export interface BucketSummary {
   bucketId: string;
   name: string;
   typeLabel: string | null;
+  /** What the app shows as the balance, `recentSales` included. */
   totalValue: number;
+  /** Sale money in no holding yet. Absent when there is none. */
+  recentSales?: number;
+  /** Share of what all portfolios hold, without `recentSales`. */
   pctOfTotal: number;
   targetModel: string | null;
   /** Absent for a target that is a list of funds. */
@@ -151,7 +155,10 @@ export interface PortfolioOutput {
   /** Holdings under a code more than one fund has carried, named by fund. */
   sharedCodes?: SharedCodeFund[];
   hasHoldings: boolean;
+  /** What the app shows as the balance, `recentSales` included. */
   totalValue: number;
+  /** Sale money in no holding yet, which no share below counts. Absent when there is none. */
+  recentSales?: number;
   baseCurrency: string;
   targetModel: string | null;
   /** Absent for a target that is a list of funds, which `drift` measures. */
@@ -250,7 +257,8 @@ export function portfolioModelText(o: PortfolioOutput): string {
   // A scoped readout names the one portfolio; the aggregate stays "Portfolio".
   const head = o.scope ? `"${o.scope.name}" portfolio` : "Portfolio";
   return [
-    `${head} ฿${o.totalValue.toLocaleString()} (${o.baseCurrency}); target model: ${o.targetModel ?? "none set"}.`,
+    `${head} ฿${o.totalValue.toLocaleString()} (${o.baseCurrency})${withSales(o)}; target model: ${o.targetModel ?? "none set"}.`,
+    o.recentSales ? `${saleMoneyPlace(!!o.scope)} Every share below is of the rest.` : null,
     `By class: ${o.byClass.map((c) => `${c.label} ${c.pct}%`).join(", ")}.`,
     `By region: ${o.byRegion.map((c) => `${c.label} ${c.pct}%`).join(", ")}.`,
     driftLine(o),
@@ -263,7 +271,7 @@ export function portfolioModelText(o: PortfolioOutput): string {
     ledgerLine(o.ledger),
     customLine(o.customHoldings),
     positionLine(o.position),
-    byBucketLines(o.byBucket),
+    byBucketLines(o.byBucket, o.recentSales),
     sharedCodesLine(o.sharedCodes),
     `${o.headline.title} — ${o.headline.body}`,
   ]
@@ -344,12 +352,12 @@ function setAsideLines(o: PortfolioOutput): string | null {
   const lines: string[] = [];
   if (o.withoutTarget) {
     lines.push(
-      `Marked "no target": ฿${o.withoutTarget.value.toLocaleString()} (${o.withoutTarget.pct}% of the total): ${o.withoutTarget.items.join(", ")}. ${o.targetKind === "rules" ? "It is in no group, and counts toward the stocks share only where the target says how" : "The user keeps this outside the target"}; don't suggest buying or selling it.`,
+      `Marked "no target": ฿${o.withoutTarget.value.toLocaleString()} (${o.withoutTarget.pct}% of ${shareOf(o)}): ${o.withoutTarget.items.join(", ")}. ${o.targetKind === "rules" ? "It is in no group, and counts toward the stocks share only where the target says how" : "The user keeps this outside the target"}; don't suggest buying or selling it.`,
     );
   }
   if (o.reservedCash) {
     lines.push(
-      `Reserved cash: ฿${o.reservedCash.value.toLocaleString()} (${o.reservedCash.pct}% of the total). Set aside for a purpose; don't suggest investing it.`,
+      `Reserved cash: ฿${o.reservedCash.value.toLocaleString()} (${o.reservedCash.pct}% of ${shareOf(o)}). Set aside for a purpose; don't suggest investing it.`,
     );
   }
   return lines.length > 0 ? lines.join("\n") : null;
@@ -381,7 +389,7 @@ const cashText = (o: {
  * a separate tool call each. Money-weighted return leads (it's what "low return"
  * questions turn on); drift/fee follow. Omitted when there's a single portfolio.
  */
-function byBucketLines(rows: BucketSummary[] | undefined): string | null {
+function byBucketLines(rows: BucketSummary[] | undefined, recentSales?: number): string | null {
   if (!rows || rows.length === 0) return null;
   const lines = rows.map((b) => {
     const ret =
@@ -402,12 +410,30 @@ function byBucketLines(rows: BucketSummary[] | undefined): string | null {
       b.withoutTarget && !b.noTarget ? `, marked "no target" ${b.withoutTarget.pct}%` : "",
       b.reservedCash ? `, reserved cash ${b.reservedCash.pct}%` : "",
     ].join("");
-    return `- ${b.name}${b.typeLabel ? ` (${b.typeLabel})` : ""}: ฿${b.totalValue.toLocaleString()} (${b.pctOfTotal}% of total), ${ret}; ${cls}${gap}, fee ${feeText(b)}, ${cashText(b)}${aside}.`;
+    return `- ${b.name}${b.typeLabel ? ` (${b.typeLabel})` : ""}: ฿${b.totalValue.toLocaleString()}${withSales(b)} (${b.pctOfTotal}% of ${recentSales ? "what is held" : "total"}), ${ret}; ${cls}${gap}, fee ${feeText(b)}, ${cashText(b)}${aside}.`;
   });
+  const sales = rows.reduce((s, b) => s + (b.recentSales ?? 0), 0);
+  const inTwo = Math.round(sales - (recentSales ?? 0));
+  // Each row is rounded to the satang, so a smaller gap is only that.
+  if (inTwo > 0)
+    lines.push(
+      `${baht(inTwo)} of sale money has arrived in another portfolio: it is in both lines, and once in the total.`,
+    );
   return `Per-portfolio breakdown:\n${lines.join("\n")}`;
 }
 
 const baht = (n: number) => `฿${n.toLocaleString()}`;
+/** ", including ฿12,000 from recent sales", or nothing. */
+const withSales = (o: { recentSales?: number }): string =>
+  o.recentSales ? `, including ${baht(o.recentSales)} from recent sales` : "";
+/** Where sale money is. One portfolio can't see that another has already taken it in. */
+export const saleMoneyPlace = (oneOfMany: boolean): string =>
+  oneOfMany
+    ? "That sale money is in no fund or cash account of this portfolio, but may already be in another: read all portfolios before recording it anywhere."
+    : "That sale money is in no fund or cash account yet.";
+/** What every share is of: the sale money in the total is in no holding. */
+const shareOf = (o: { recentSales?: number }): string =>
+  o.recentSales ? "what is held" : "the total";
 const bahtSigned = (n: number) => `${n < 0 ? "−" : "+"}฿${Math.abs(n).toLocaleString()}`;
 /** The screen's note on funds with no cost, with their codes: " (leaves out 1 fund …)". */
 const leftOut = (funds: string[] | undefined): string => {

@@ -15,12 +15,13 @@
 // pages use. Total value and money-in come from the portfolio series (props) so
 // they tie out exactly to the hero.
 
+import type { ReactNode } from "react";
 import { Icon } from "@/components/Icon";
 import { Modal } from "@/components/Modal";
 import { PrivateAmount } from "@/components/PrivateAmount";
 import { useResource } from "@/lib/fetchers/swr";
 import { fmtPct, fmtTHBClean } from "@/lib/format";
-import { ADD_COST_NOTE, noCostNote } from "@/lib/portfolio/return-view";
+import { ADD_COST_NOTE } from "@/lib/portfolio/return-view";
 import { summarizeReturns } from "@/lib/portfolio/returns-breakdown";
 import type { TransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
 
@@ -198,13 +199,6 @@ function ReturnsBreakdownBody({
         )}
       </div>
 
-      {noCostFunds.length > 0 && (
-        <p className="rb-cash-mode-note">
-          {noCostNote(noCostFunds.length)}: {noCostFunds.join(", ")}. Add an average cost to count{" "}
-          {noCostFunds.length === 1 ? "it" : "them"}.
-        </p>
-      )}
-
       {/* Contribution-basis line (#149). The sheet's own figures are mode-dependent, so
           flipping here recomputes them in view — a contextual shortcut (the ⋯ menu on the
           portfolio is the canonical control; both call the same setter). */}
@@ -246,7 +240,27 @@ function ReturnsBreakdownBody({
         <h4 className="rb-group-title">Summary</h4>
         <Row
           label="Total value"
-          hint={noCostFunds.length > 0 ? "of what has a cost" : undefined}
+          hint={
+            (cashInTransit > 0.5 || noCostFunds.length > 0) && (
+              <>
+                {cashInTransit > 0.5 && (
+                  <span>
+                    Includes <PrivateAmount>{fmtTHBClean(cashInTransit)}</PrivateAmount> from recent
+                    sales.
+                  </span>
+                )}
+                {noCostFunds.length > 0 && (
+                  <span>
+                    Leaves out {new Intl.ListFormat("en").format(noCostFunds)}. Add{" "}
+                    {noCostFunds.length === 1
+                      ? "its average cost to count it"
+                      : "their average costs to count them"}
+                    .
+                  </span>
+                )}
+              </>
+            )
+          }
           value={r.totalValue}
         />
         {r.usesContribution && (
@@ -298,7 +312,7 @@ function Row({
   signed = false,
 }: {
   label: string;
-  hint?: string;
+  hint?: ReactNode;
   value?: number;
   pct?: number | null;
   signed?: boolean;

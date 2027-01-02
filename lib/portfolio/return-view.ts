@@ -9,6 +9,7 @@
 import type { AggregatePortfolio, Portfolio, SeriesPoint } from "@/lib/static/types";
 import {
   applyCashMode,
+  balanceOf,
   type CashMode,
   cashInTransit,
   excludedCashCost,
@@ -42,13 +43,15 @@ type ReturnInput = Pick<
 >;
 
 export interface PortfolioReturn {
+  /** The balance: everything in view, `inTransit` included, in THB. */
+  balance: number;
   /** Value and contribution lines for the Value chart and the headline. */
   money: ReturnView;
   /** Value and flow lines for the time-weighted return, with every fund in it. */
   timeWeighted: ReturnView;
   /** Today's value of what the headline measures, in THB, `inTransit` included. */
   value: number;
-  /** Sale proceeds not yet put back to work, in THB: in the chart, but in no holding. */
+  /** Sale proceeds not yet put back to work, in THB: in the balance, but in no holding. */
   inTransit: number;
   /** Cost of the cash `value` leaves out, in THB (see `excludedCashCost`). */
   excludedCost: number;
@@ -86,10 +89,12 @@ export function portfolioReturn(view: ReturnInput, mode: CashMode): PortfolioRet
   // balance above it counted, at the same prices.
   const noCostValue = view.holdings.reduce((s, h) => (h.costKnown === false ? s + h.value : s), 0);
   const inTransit = cashInTransit(view.cashDecomp);
-  const value = returnValue(mode, view.totalValue - noCostValue + inTransit, view.cashDecomp);
+  const balance = balanceOf(view);
+  const value = returnValue(mode, balance - noCostValue, view.cashDecomp);
   const excludedCost = excludedCashCost(mode, view.holdings, view.cashDecomp);
 
   return {
+    balance,
     money,
     timeWeighted,
     value,

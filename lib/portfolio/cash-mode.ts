@@ -109,11 +109,21 @@ export function onlyExcludedCash(full: readonly SeriesPoint[], view: ReturnView)
 
 /**
  * Latest in-transit settlement cash in THB: sale proceeds waiting to be put back to
- * work. Every return keeps it, though it is in no holding.
+ * work. The balance and every return keep it, though it is in no holding.
  */
 export function cashInTransit(decomp: CashDecomp | undefined): number {
   if (!decomp) return 0;
-  return Math.max(0, (decomp.cashValue.at(-1)?.v ?? 0) - (decomp.heldCashValue.at(-1)?.v ?? 0));
+  const waiting = (decomp.cashValue.at(-1)?.v ?? 0) - (decomp.heldCashValue.at(-1)?.v ?? 0);
+  // To the satang: the subtraction leaves a remainder that can tip a shown baht.
+  return Math.max(0, Math.round(waiting * 100) / 100);
+}
+
+/**
+ * The balance to show, in THB: the holdings, and the sale money in no holding yet. What
+ * is measured as a share of the holdings (mix, drift, weights) divides by `totalValue`.
+ */
+export function balanceOf(view: { totalValue: number; cashDecomp?: CashDecomp }): number {
+  return view.totalValue + cashInTransit(view.cashDecomp);
 }
 
 /** Latest idle (non-reserved, held) cash in THB — for the pill's caption. Excludes

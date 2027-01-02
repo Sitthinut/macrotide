@@ -132,7 +132,9 @@ async function screen(bucketId?: string, mode: "incl" | "funds" = "incl") {
   if (r.hero?.usesContribution)
     expect(last(r.money.series) - last(r.money.netInvested)).toBeCloseTo(r.hero.pnl, 4);
   return {
-    balance: view.totalValue,
+    balance: r.balance,
+    inTransit: r.inTransit,
+    chartEnd: last(view.series),
     gain: r.hero && Math.round(r.hero.pnl),
     gainPct: r.hero && Number(r.hero.pnlPct.toFixed(1)),
     timeWeighted: periodTwr(r.timeWeighted.series, r.timeWeighted.netInvested),
@@ -267,9 +269,95 @@ describe("a starting balance in the returns", () => {
 });
 
 describe("money from a sale still waiting to be used", () => {
+  const sellA = (ago: number, bucketId = "p1") =>
+    row(A, "sell", ago, { units: 1000, amount: 12_039, bucketId });
+  const inP2 = (r: TransactionInsert) => ({ ...r, bucketId: "p2" });
+  const buyB = (ago: number, amount: number) =>
+    row(B, "buy", ago, { units: amount / 35.927, amount: -amount });
+  /** The balance and its sale money, checked against the chart's end and the agent. */
+  const balances = async (bucketId?: string) => {
+    const { balance, inTransit, chartEnd } = await screen(bucketId);
+    expect(chartEnd).toBeCloseTo(balance, 4);
+    const { output, text } = await agent("read_portfolio", bucketId ? { portfolio: bucketId } : {});
+    expect(output.totalValue).toBeCloseTo(balance, 0);
+    expect(output.recentSales ?? 0).toBeCloseTo(inTransit, 0);
+    expect(text.split("\n")[0].includes("from recent sales")).toBe(inTransit > 0);
+    return [Math.round(balance), Math.round(inTransit)];
+  };
+
   it("stays in the headline, as it does in the chart", async () => {
-    record(buyA(400), row(A, "sell", 10, { units: 1000, amount: 12_039 }));
+    record(buyA(400), sellA(10));
     expect(await screen()).toMatchObject({ gain: 396, gainPct: 3.4 });
+    expect(await balances()).toEqual([12_039, 12_039]);
+    expect(await balances("p1")).toEqual([12_039, 12_039]);
+  });
+
+  it("is in the balance for 30 days, then counts as taken out", async () => {
+    record(buyA(400), balanceB(200, 32.34), sellA(30));
+    expect(await balances()).toEqual([35_927 + 12_039, 12_039]);
+    newContext();
+    record(buyA(400), balanceB(200, 32.34), sellA(31));
+    expect(await balances()).toEqual([35_927, 0]);
+  });
+
+  it("moves to the account or fund that takes it in", async () => {
+    record(buyA(400), sellA(10), buyB(8, 5000));
+    expect(await balances()).toEqual([12_039, 7039]);
+    record(bank(5, 7039));
+    expect(await balances()).toEqual([12_039, 0]);
+  });
+
+  for (const [what, landing] of [
+    ["a bank account", bank(5, 12_039)],
+    ["a fund", buyB(5, 12_039)],
+    [
+      "a deposit",
+      row("Bank", "deposit", 5, { quoteSource: "cash", units: 12_039, amount: -12_039 }),
+    ],
+  ] as const)
+    it(`is counted once when it lands in another portfolio, in ${what}`, async () => {
+      record(buyA(400), sellA(10), inP2(landing));
+      expect(await balances()).toEqual([12_039, 0]);
+      expect(await screen()).toMatchObject({ gain: 396, gainPct: 3.4 });
+      expect((await screen()).timeWeighted).toBeCloseTo(3.4, 1);
+      expect((await agent("read_portfolio", {})).text).toContain(
+        "฿12,039 of sale money has arrived in another portfolio",
+      );
+      // An agent looking at one portfolio isn't led to record the money a second time.
+      expect((await agent("read_portfolio", { portfolio: "p1" })).text).toContain(
+        "may already be in another",
+      );
+      // Each portfolio alone still shows what it recorded.
+      expect(await balances("p1")).toEqual([12_039, 12_039]);
+      expect(await balances("p2")).toEqual([12_039, 0]);
+    });
+
+  // East of UTC, a trade recorded in the morning is dated a day ahead of the server.
+  it("is counted once when the trade that used it is dated tomorrow in UTC", async () => {
+    for (const landing of [buyB(-1, 12_039), bank(-1, 12_039), inP2(buyB(-1, 12_039))]) {
+      newContext();
+      record(buyA(400), sellA(5), landing);
+      expect(await balances()).toEqual([12_039, 0]);
+      expect(await screen()).toMatchObject({ gain: 396 });
+    }
+  });
+
+  it("is in the balance when the sale is dated tomorrow in UTC", async () => {
+    record(buyA(400), sellA(-1));
+    expect(await balances()).toEqual([12_039, 12_039]);
+  });
+
+  it("is counted once when part of it lands in another portfolio", async () => {
+    record(buyA(400), sellA(10), inP2(bank(5, 5000)));
+    expect(await balances()).toEqual([12_039, 7039]);
+  });
+
+  it("stays whole when the other portfolio moved its own money, or added it before the sale", async () => {
+    const own = (kind: string, ago: number, units: number, amount: number) =>
+      inP2(row("Bank", kind, ago, { quoteSource: "cash", units, amount }));
+    record(buyA(400), inP2(bank(20, 9000)), sellA(10), own("withdraw", 5, 9000, 9000));
+    record(inP2(buyB(5, 9000)));
+    expect(await balances()).toEqual([12_039 + 9000, 12_039]);
   });
 });
 

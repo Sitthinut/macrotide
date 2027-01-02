@@ -15,6 +15,7 @@ import {
 } from "@/lib/fetchers/legacy";
 import { useSymbolLabels } from "@/lib/fetchers/portfolio";
 import { invalidate } from "@/lib/fetchers/swr";
+import { balanceOf } from "@/lib/portfolio/cash-mode";
 import { healthAgainst, summarizeHealth } from "@/lib/portfolio/health";
 import type { Portfolio } from "@/lib/static/types";
 import { usePortfolioUi } from "@/lib/stores/portfolio-ui";
@@ -147,7 +148,7 @@ function SortableBucketRow({
         </div>
         <div style={{ textAlign: "right" }}>
           <div className="num" style={{ fontSize: 12.5 }}>
-            {fmtBaht(p.totalValue)}
+            {fmtBaht(balanceOf(p))}
           </div>
           <div className={`delta num ${p.perfPct.ytd >= 0 ? "up" : "down"}`}>
             {p.perfPct.ytd >= 0 ? "+" : ""}

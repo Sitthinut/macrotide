@@ -134,6 +134,8 @@ export interface SettlementCashResult {
   returnFlows: ExternalFlow[];
   /** Cash still in transit as of `today` (sells younger than the window). */
   terminalCash: number;
+  /** The sales `terminalCash` is from, oldest first, each at what is left of it. */
+  pendingSales: { date: string; amount: number }[];
   /**
    * Per-buy UNCOVERED shortfall, keyed by txn id — the part of each buy the live
    * in-transit lots could not fund (exactly the external inflow it pushed). This is
@@ -438,6 +440,7 @@ export function foldSettlementCash(
   // Terminal sweep: lots past the window expired (capital withdrawn at their sell
   // date); younger lots are genuinely in transit and stay on the chart.
   let terminalCash = 0;
+  const pendingSales: { date: string; amount: number }[] = [];
   for (const lot of queue) {
     if (lot.remaining <= CASH_EPSILON) continue;
     if (addDays(lot.date, windowDays) < today) {
@@ -448,6 +451,7 @@ export function foldSettlementCash(
     } else {
       spans.push({ from: lot.date, to: null, amount: lot.remaining });
       terminalCash += lot.remaining;
+      pendingSales.push({ date: lot.date, amount: lot.remaining });
     }
   }
 
@@ -476,6 +480,7 @@ export function foldSettlementCash(
     externalFlows: flows,
     returnFlows,
     terminalCash,
+    pendingSales,
     buyShortfallById,
     absorbedByTxnId,
     cashEventFlows,
@@ -556,6 +561,50 @@ export function foldCashEvents(
     contributions.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   }
   return { contributions, landedSales };
+}
+
+/**
+ * Sale money still in transit in one portfolio that another has since taken in, by the
+ * date it arrived. Each portfolio is right on its own: the seller can't see where the
+ * money went, and to the other it is new money. Together they hold it twice, so the
+ * all-portfolios view takes these amounts off both its value and its money in.
+ *
+ * The rule is the one a single portfolio follows: money coming in after a sale is the
+ * sale's first. Money some portfolio paid out since the sale is used up before that, so
+ * moving an account's own money around isn't read as the sale arriving.
+ */
+export function salesTakenInElsewhere(
+  portfolios: readonly Pick<SettlementCashResult, "pendingSales" | "returnFlows">[],
+): ExternalFlow[] {
+  const sales = portfolios
+    .flatMap((p, from) => p.pendingSales.map((s) => ({ ...s, from })))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  if (sales.length === 0) return [];
+  const flows = portfolios
+    .flatMap((p, to) => p.returnFlows.map((f) => ({ ...f, to })))
+    .filter((f) => f.date >= sales[0].date)
+    .sort((a, b) => (a.date === b.date ? a.amount - b.amount : a.date < b.date ? -1 : 1));
+
+  const arrivals: ExternalFlow[] = [];
+  let paidOut = 0;
+  for (const { date, amount, to } of flows) {
+    if (amount < 0) {
+      paidOut -= amount;
+      continue;
+    }
+    const moved = Math.min(paidOut, amount);
+    paidOut -= moved;
+    let need = amount - moved;
+    for (const sale of sales) {
+      if (sale.from === to || sale.date > date) continue;
+      const take = Math.min(sale.amount, need);
+      if (take <= CASH_EPSILON) continue;
+      sale.amount -= take;
+      need -= take;
+      arrivals.push({ date, amount: take });
+    }
+  }
+  return arrivals;
 }
 
 /**

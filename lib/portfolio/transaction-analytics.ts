@@ -15,6 +15,7 @@ import {
   isLaterRecordedPrice,
   retiredFallbackPrice,
 } from "./estimated-price";
+import { addDays } from "./fund-windows";
 import {
   type BasisPoint,
   type BucketPosition,
@@ -26,6 +27,7 @@ import {
   type TxnKind,
 } from "./lots";
 import { ADD_COST_NOTE } from "./return-view";
+import { foldSettlementCash, salesTakenInElsewhere } from "./settlement-cash";
 import { isTxnKind } from "./txn-import";
 import { type CashFlow, cashAccountFlows, txnsToCashFlows, xirr } from "./xirr";
 
@@ -294,6 +296,41 @@ export async function computeTransactionAnalytics(
     noCostFunds: [...new Set(noCostFunds.map((ticker) => codeOf({ ticker }).ticker))],
     missingFx,
     estimatedPrices: estimatedPrices.map(codeOf),
+  };
+}
+
+/**
+ * The day to value a ledger on. Trades carry their user's own date, which east of UTC is a
+ * day ahead of the server's for some hours. A trade dated then is already in the holdings,
+ * so stopping at the server's day would count the money that paid for it twice.
+ */
+export function ledgerToday(ledger: readonly { tradeDate: string }[], utcToday: string): string {
+  const next = addDays(utcToday, 1);
+  return ledger.some((r) => r.tradeDate === next) ? next : utcToday;
+}
+
+/**
+ * Sale money no holding has yet, in THB, for each portfolio in `ledger` and for all of
+ * them together: what the chart carries today, worked out without any prices.
+ */
+export function saleMoneyWaiting(
+  ledger: readonly Transaction[],
+  utcToday: string,
+): { total: number; byBucket: ReadonlyMap<string, number> } {
+  const today = ledgerToday(ledger, utcToday);
+  const rows = new Map<string, LedgerTxn[]>();
+  for (const r of foldableEvents(keyByFund(ledger))) {
+    const list = rows.get(r.bucketId);
+    if (list) list.push(toLedgerTxn(r));
+    else rows.set(r.bucketId, [toLedgerTxn(r)]);
+  }
+  const folds = new Map([...rows].map(([id, txns]) => [id, foldSettlementCash(txns, today)]));
+  const all = [...folds.values()];
+  const waiting = all.reduce((s, f) => s + f.terminalCash, 0);
+  const elsewhere = salesTakenInElsewhere(all).reduce((s, f) => s + f.amount, 0);
+  return {
+    total: Math.max(0, waiting - elsewhere),
+    byBucket: new Map([...folds].map(([id, f]) => [id, f.terminalCash])),
   };
 }
 
