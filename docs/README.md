@@ -62,7 +62,19 @@ Staleness is the #1 documentation failure mode. The conventions that fight it:
   [README features list](../README.md#features) (built) + the
   [project board](https://github.com/users/Sitthinut/projects/2) (planned).
   Docs here **link**, they don't copy.
+- **The Features list is a pitch**, not an inventory: see [below](#the-features-list).
 - **Docs travel with code.** Update the doc in the same commit as the change.
 - **Docs link to code paths** (`see lib/db/schema.ts`) so a moved file is an
   obvious review flag. Many source files reciprocate with `see docs/...`.
 - **Last-updated stamps** appear on `explanation/` docs that can drift.
+
+### The Features list
+
+The [README features list](../README.md#features) gives a visitor the key capabilities in
+one read. It names what has shipped, with no status.
+
+- **A new bullet only for a new capability** (such as broker sync). An enhancement adds a
+  short clause to the bullet it improves, and minor or unfinished work stays out.
+- **One line per bullet, about the benefit.** Mechanics, internal guarantees and UI behavior
+  ("replays the ledger", "taps open", "rebases to this period") stay out.
+- **Mention each capability once**, with no cross-references from other bullets.

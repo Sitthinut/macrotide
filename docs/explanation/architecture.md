@@ -1,10 +1,10 @@
 # Architecture
 
-*Last updated: 2026-12-31*
+*Last updated: 2027-01-02*
 
 How Macrotide is put together, and why it's shaped this way. For the working
-rules an agent must follow when editing (the `withDb` contract, the
-`server-only` boundary), see [AGENTS.md](../../AGENTS.md) —
+rules an agent must follow when editing (the `withDb` contract, what a
+component may import), see [AGENTS.md](../../AGENTS.md) —
 this page builds the mental model those rules sit on.
 
 ## The shape: one process, local SQLite
@@ -132,8 +132,13 @@ Holdings carry a `quote_source` routing key. A provider **registry**
 ([lib/market/registry.ts](../../lib/market/registry.ts)) dispatches NAV/price
 fetches to the matching provider, with a cache layer in front. The routing key
 names the *asset class*, not the provider, so swapping a provider only touches
-the registry. Adding one is a documented four-step recipe in
+the registry. The rules for it are in
 [AGENTS.md § Provider routing](../../AGENTS.md#provider-routing-via-holdingsquote_source).
+
+To add a provider, implement a `Provider` with `matches(source, ticker)` in
+[lib/market/providers/](../../lib/market/providers) and register it ahead of Yahoo in the
+registry. A new asset class also needs a value in `QUOTE_SOURCES` and its label in
+`QUOTE_SOURCE_LABELS` ([lib/market/sources.ts](../../lib/market/sources.ts)).
 
 For index/FX/stock symbols (the `market` source) the registry tries a **graceful
 chain**: FMP and EODHD (keyed; **real** index levels where a free source exists)

@@ -78,6 +78,21 @@ Shared formatters live in [`lib/format.ts`](../../lib/format.ts) (exported, reus
 > UTC). Reuse the `lib/format.ts` exports; lift a component-local helper into
 > `lib/format.ts` only when a second caller needs it.
 
+### Dates and times
+
+Store UTC and render in the viewer's **device-local** timezone
+(`Intl.DateTimeFormat().resolvedOptions().timeZone`). Resolve it on the client and keep
+timezone-dependent rendering client-only, or hydration won't match the server's HTML.
+Market-context labels may hardcode `Asia/Bangkok`.
+
+- **Never print the timezone:** no `timeZoneName`, no "GMT+7" or "ICT" suffix. The device
+  already shows local time.
+- **Date-only values** (a NAV, trade or calendar date, with no clock) render as a plain date,
+  pinned to UTC so the offset can't shift the day: parse as `…T00:00:00Z` with
+  `timeZone: "UTC"`. Only true instants (created-at, updated-at) render device-local.
+- **Client "today" is the local day:** build it from `getFullYear`/`getMonth`/`getDate`, not
+  `toISOString().slice(0, 10)`, which is UTC and a day off near midnight.
+
 ## Screen shell
 
 | Class | Purpose / key CSS |

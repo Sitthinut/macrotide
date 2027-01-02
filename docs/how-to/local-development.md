@@ -54,9 +54,9 @@ and the code that reads each one — is the env-var table in
 - Demo sessions use a separate per-session **in-memory** SQLite — never the file
   on disk. See [architecture](../explanation/architecture.md#owner-vs-demo-databases).
 
-> Adding a column to an app table? Most app tables will gain a `user_id` as
-> multi-user matures — design with that in mind (see
-> [AGENTS.md § Migrations](../../AGENTS.md#migrations-drizzle)).
+> Adding a table that holds user data? Give it a nullable `user_id`, as most app tables
+> have, and scope its queries with `ownedBy`
+> ([scope.ts](../../lib/db/queries/scope.ts)). Demo and built-in rows keep it `NULL`.
 
 ## Working in a git worktree
 
@@ -87,8 +87,8 @@ A worktree shares the repo but not its untracked files, so it starts without
 
 [Vitest](https://vitest.dev/). Tests live next to the code they cover
 (`*.test.ts`) plus a few integration tests under `tests/`. Run `npm test` (or
-`npm run test:watch` while iterating). CI runs typecheck + lint + build on
-every push.
+`npm run test:watch` while iterating). CI runs typecheck, lint, tests and build on
+pull requests and on pushes to `main`.
 
 Unit tests can't reach the network: `tests/setup-network.ts` replaces `fetch` with
 one that throws the URL, so a test that needs a response stubs `fetch` itself
@@ -108,14 +108,13 @@ hook is installed by `npm install` (via the `prepare` script).
 
 ## Where things live
 
-For the "where do I put X?" question — editorial content, pure helpers, user
-state, mock seeds, shared types — see the table in
-[AGENTS.md § Where things live](../../AGENTS.md#where-things-live)
-and the layer map in [architecture](../explanation/architecture.md#where-it-lives).
+For the "where do I put X?" question, see the layer map in
+[architecture](../explanation/architecture.md#where-it-lives). What a component may
+import is in [AGENTS.md § Where things live](../../AGENTS.md#where-things-live).
 
 ## Before you change code
 
 If you're an AI agent, read [AGENTS.md](../../AGENTS.md) in full — it covers the
 non-obvious rules: the `withDb` requirement on every route that queries, the
-streaming-callback context re-entry, the `server-only` boundary, the
+context re-entry for work that finishes later, what a component may import, the
 `quote_source` provider routing, and the product-copy vocabulary.
