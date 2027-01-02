@@ -10,6 +10,8 @@
 // `transactions.amount`):
 //   • buys / contributions / fees → NEGATIVE (cash out)
 //   • sells / cash dividends / withdrawals → POSITIVE (cash in)
+//   • sale proceeds a cash account took in → NEGATIVE on the sale's date, which cancels
+//     that part of the sale: the money is still in the final value
 //   • reinvested (accumulating) dividends → EXCLUDED (internal, no external cash)
 //   • a Balance → NEGATIVE by the increase in cost basis it states, so a restatement
 //     at the same cost is no flow
@@ -23,6 +25,7 @@
 // empty state, never let a missing price masquerade as a zero terminal value.
 
 import { isBalanceKind, type LedgerTxn, reduceLots } from "./lots";
+import { foldCashEvents } from "./settlement-cash";
 
 const MS_PER_DAY = 86_400_000;
 const DAYS_PER_YEAR = 365;
@@ -44,12 +47,10 @@ export interface CashFlow {
  * otherwise come in with no cost against them.
  *
  * `reinvest`, `split` and the explicit-cash kinds (`deposit` / `withdraw` /
- * `cash_balance`) are dropped. Cash CONTRIBUTION flows come from
- * `cashContributionFlows` (settlement-cash.ts), the single shared definition, so a Set
- * balance reaches XIRR (it carries no `amount`, only an asserted balance) and the
- * contribution paths can't diverge. Everything else passes through with its
- * already-signed `amount` (buys/fees negative, sells/cash dividends positive). The
- * caller appends the cash contribution flows and the terminal market-value flow.
+ * `cash_balance`) are dropped: their flows come from `cashAccountFlows`. Everything else
+ * passes through with its already-signed `amount` (buys/fees negative, sells/cash
+ * dividends positive). The caller appends the cash account flows and the terminal
+ * market-value flow.
  */
 export function txnsToCashFlows(txns: readonly LedgerTxn[]): CashFlow[] {
   const flows: CashFlow[] = [];
@@ -70,6 +71,26 @@ export function txnsToCashFlows(txns: readonly LedgerTxn[]): CashFlow[] {
     flows.push({ date: txn.tradeDate, amount: txn.amount });
   }
   return flows;
+}
+
+/**
+ * The cash accounts' side of the same flows, for a return whose closing value includes
+ * them: the shared contribution definition (`cashContributionFlows`), and sale proceeds
+ * that landed in an account. `txnsToCashFlows` counts every sale as money out, so those
+ * proceeds come back in on the sale's own date: they were in the portfolio throughout.
+ *
+ * @param excludeAccounts accounts (`cashAccountKey`s) the return leaves out
+ */
+export function cashAccountFlows(
+  txns: readonly LedgerTxn[],
+  excludeAccounts?: ReadonlySet<string>,
+): CashFlow[] {
+  const { contributions, landedSales } = foldCashEvents(txns, excludeAccounts);
+  return [
+    ...contributions.map((f) => ({ date: f.date, amount: -f.amount })),
+    // `txnsToCashFlows` leaves the other sales out, and `contributions` has their money.
+    ...landedSales.filter((s) => !s.leftOut).map((s) => ({ date: s.date, amount: -s.amount })),
+  ];
 }
 
 export interface XirrOptions {

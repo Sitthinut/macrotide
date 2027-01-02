@@ -155,8 +155,25 @@ export interface SettlementCashResult {
    * sale, this slice when it reaches the account.
    */
   cashEventFlows: ExternalFlow[];
+  /** Sale proceeds a Set balance took into an account, one entry per sale drawn on. */
+  landedSales: LandedSale[];
   /** Per-account running balance (THB) after the last folded event. */
   balancesByTicker: Map<string, number>;
+}
+
+/**
+ * Sale proceeds now held in a cash account. The money never left the portfolio, so a sum
+ * that counts every sale as money out has to take this much back at the sale.
+ */
+export interface LandedSale {
+  /** The sale's date. */
+  date: string;
+  /** THB of its proceeds that reached the account. */
+  amount: number;
+  /** The date of the Set balance that took them in. */
+  landedOn: string;
+  /** The sale of a fund with no known cost: `cashEventFlows` counts it in at `landedOn`. */
+  leftOut: boolean;
 }
 
 interface CashLot {
@@ -249,6 +266,7 @@ export function foldSettlementCash(
   const cashEventFlows: ExternalFlow[] = [];
   const buyShortfallById = new Map<number, number>();
   const absorbedByTxnId = new Map<number, number>();
+  const landedSales: LandedSale[] = [];
   const balancesByTicker = new Map<string, number>();
 
   const pushCashFlow = (date: string, amount: number): void => {
@@ -279,14 +297,13 @@ export function foldSettlementCash(
   // (cost) share — the caller decides whether that capital is an external outflow
   // (a withdraw, or a buy of a fund left out of the return) or an internal
   // reinvestment (a buy or an absorbing Set balance: no contribution change).
-  // `leftOutDrawn` is the part that came from selling a fund with no known cost.
   const drawCash = (
     need: number,
     onDate: string,
-  ): { drawn: number; costDrawn: number; leftOutDrawn: number } => {
+  ): { drawn: number; costDrawn: number; taken: { lot: CashLot; amount: number }[] } => {
     let drawn = 0;
     let costDrawn = 0;
-    let leftOutDrawn = 0;
+    const taken: { lot: CashLot; amount: number }[] = [];
     while (need > CASH_EPSILON && queue.length > 0) {
       const lot = queue[0];
       const take = Math.min(lot.remaining, need);
@@ -296,11 +313,24 @@ export function foldSettlementCash(
       lot.remaining -= take;
       drawn += take;
       costDrawn += costTake;
-      if (lot.leftOut) leftOutDrawn += take;
+      taken.push({ lot, amount: take });
       need -= take;
       if (lot.remaining <= CASH_EPSILON) queue.shift();
     }
-    return { drawn, costDrawn, leftOutDrawn };
+    return { drawn, costDrawn, taken };
+  };
+
+  // Move up to `raise` of live proceeds into the account a Set balance raised on `onDate`.
+  // Returns how much moved.
+  const landSales = (raise: number, onDate: string): number => {
+    const { drawn, taken } = drawCash(raise, onDate);
+    for (const { lot, amount } of taken) {
+      const { date, leftOut } = lot;
+      landedSales.push({ date, amount, landedOn: onDate, leftOut });
+      // Counted in at the sale on the chart line, so only this slice still needs it.
+      if (leftOut) cashEventFlows.push({ date: onDate, amount });
+    }
+    return drawn;
   };
 
   for (const { txn, leftOut, costAdded } of sorted) {
@@ -348,7 +378,9 @@ export function foldSettlementCash(
           // LEGACY "no money moved" (#149, entry UI retired in #232): a pure
           // restatement — no flow — that asserts any in-transit proceeds are now held
           // cash: close their spans and drop the lots, so the window heuristic can't
-          // retroactively withdraw deliberately-parked proceeds.
+          // retroactively withdraw deliberately-parked proceeds. What the raise covers
+          // did reach the account.
+          landSales(delta, txn.tradeDate);
           for (const lot of queue) {
             if (lot.remaining > CASH_EPSILON) {
               spans.push({ from: lot.date, to: txn.tradeDate, amount: lot.remaining });
@@ -366,10 +398,7 @@ export function foldSettlementCash(
           // raise skips exactly the phantom expiry the untouched lot would have
           // pushed, so lifetime contribution converges either way.
           expireBefore(txn.tradeDate);
-          const { drawn, leftOutDrawn } = drawCash(delta, txn.tradeDate);
-          // Counted in at the sale on the chart line, so only this slice still needs it.
-          if (leftOutDrawn > CASH_EPSILON)
-            cashEventFlows.push({ date: txn.tradeDate, amount: leftOutDrawn });
+          const drawn = landSales(delta, txn.tradeDate);
           if (drawn > CASH_EPSILON && txn.id != null) absorbedByTxnId.set(txn.id, drawn);
           const remainder = delta - drawn;
           if (remainder > CASH_EPSILON) pushCashFlow(txn.tradeDate, remainder);
@@ -450,6 +479,7 @@ export function foldSettlementCash(
     buyShortfallById,
     absorbedByTxnId,
     cashEventFlows,
+    landedSales,
     balancesByTicker,
   };
 }
@@ -484,6 +514,18 @@ export function cashContributionFlows(
    */
   excludeAccounts?: ReadonlySet<string>,
 ): ExternalFlow[] {
+  return foldCashEvents(txns, excludeAccounts).contributions;
+}
+
+/**
+ * `cashContributionFlows`, with the sale proceeds those cash events took in. Anything that
+ * counts each sale as money out (XIRR, the monthly totals) needs both: on the
+ * contributions alone, a sale that landed in an account is out and still held.
+ */
+export function foldCashEvents(
+  txns: readonly LedgerTxn[],
+  excludeAccounts?: ReadonlySet<string>,
+): { contributions: ExternalFlow[]; landedSales: LandedSale[] } {
   // PARTITION BY BUCKET before folding. The analytics path passes every owned
   // bucket's rows in one call; in-transit lots are a per-portfolio concept, so a
   // raise in one bucket must never absorb another bucket's sale proceeds (and two
@@ -497,17 +539,23 @@ export function cashContributionFlows(
     if (g) g.push(t);
     else groups.set(key, [t]);
   }
-  const flows: ExternalFlow[] = [];
+  const contributions: ExternalFlow[] = [];
+  const landedSales: LandedSale[] = [];
   for (const group of groups.values()) {
-    flows.push(
-      ...foldSettlementCash(group, ANY_TODAY, SETTLEMENT_WINDOW_DAYS, undefined, excludeAccounts)
-        .cashEventFlows,
+    const fold = foldSettlementCash(
+      group,
+      ANY_TODAY,
+      SETTLEMENT_WINDOW_DAYS,
+      undefined,
+      excludeAccounts,
     );
+    contributions.push(...fold.cashEventFlows);
+    landedSales.push(...fold.landedSales);
   }
   if (groups.size > 1) {
-    flows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    contributions.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   }
-  return flows;
+  return { contributions, landedSales };
 }
 
 /**

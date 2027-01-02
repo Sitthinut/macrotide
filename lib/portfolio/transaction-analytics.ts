@@ -26,9 +26,8 @@ import {
   type TxnKind,
 } from "./lots";
 import { ADD_COST_NOTE } from "./return-view";
-import { cashContributionFlows } from "./settlement-cash";
 import { isTxnKind } from "./txn-import";
-import { type CashFlow, txnsToCashFlows, xirr } from "./xirr";
+import { type CashFlow, cashAccountFlows, txnsToCashFlows, xirr } from "./xirr";
 
 // Server-side orchestrator for the Activity ledger's analytics.
 //
@@ -152,15 +151,8 @@ export async function computeTransactionAnalytics(
     excludeAccounts: reservedAccounts,
   });
 
-  // Explicit-cash contribution flows from the SHARED definition, negated to the XIRR sign
-  // (money into the portfolio = a negative, out-of-pocket flow). Reserved accounts are
-  // always dropped; mode B drops the rest too.
-  const cashFlows: CashFlow[] = countUninvestedCash
-    ? cashContributionFlows(txns, reservedAccounts).map((f) => ({
-        date: f.date,
-        amount: -f.amount,
-      }))
-    : [];
+  // Reserved accounts are always dropped; mode B drops the rest too.
+  const cashFlows: CashFlow[] = countUninvestedCash ? cashAccountFlows(txns, reservedAccounts) : [];
 
   // Price still-held positions → THB, to form the terminal cash flow.
   // Each portfolio's position is priced on its own (two portfolios can give one name
@@ -311,8 +303,7 @@ function solveIrr(
   asOf: string,
   cashFlows: CashFlow[],
 ): { irr: number | null; irrUnavailable: string | null } {
-  // Fund flows (buys/sells/dividends) + the explicit-cash contribution flows (the shared
-  // definition, already XIRR-signed) + the terminal value.
+  // Fund flows (buys/sells/dividends) + the cash account flows + the terminal value.
   const flows = [...txnsToCashFlows(txns), ...cashFlows];
   if (terminal) flows.push(terminal);
   if (flows.length < 2)

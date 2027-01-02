@@ -1,6 +1,6 @@
 # Cash
 
-*Last updated: 2026-12-22*
+*Last updated: 2027-01-02*
 
 How Macrotide tracks real cash — bank balances, parked sale proceeds, dry
 powder — as a first-class part of the portfolio, and how it keeps cash from
@@ -123,6 +123,13 @@ it at exactly one seam, kept clean so proceeds never live in two places:
   by a corrective assert. Rows saved with the retired "no money moved" override
   (`reconcile`) keep their meaning — a pure restatement, no flow, clears the
   lots — and History tags them "no money moved".
+- **Landed proceeds never left.** The money-weighted return and the monthly totals in
+  History start from each trade, so they count a sale as money out. The part that
+  landed in an account is taken back on the sale's own date: selling a fund and
+  recording the money in your bank leaves the return where it was. Only what no
+  balance took in stays money out. Money that lands in a Reserved account, or in any
+  account under Funds only, is outside that return, so there the sale is still money
+  out.
 
 The two streams **compose** rather than collide: with no cash accounts the
 heuristic runs alone (today's behavior), and where they meet, the reconcile clears
@@ -260,7 +267,8 @@ net-invested line, and `contributions.ts` — so they **cannot silently diverge*
 Since proceeds absorption made an assert's flow depend on the live lot state, the
 definition is literally one pass: `cashContributionFlows` is a view over the same
 settlement-cash fold that drives the chart, so the discipline holds by
-construction, not by convention.
+construction, not by convention. `foldCashEvents` returns it together with the sale
+proceeds that landed in an account, for the two paths that count each sale as money out.
 
 ## What's deferred
 

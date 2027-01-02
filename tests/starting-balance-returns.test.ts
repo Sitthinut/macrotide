@@ -12,10 +12,15 @@ import {
 } from "@/lib/db/queries/transactions";
 import { fundQuotes, navHistory } from "@/lib/db/schema";
 import { adaptAggregate, adaptPortfolios } from "@/lib/portfolio/adapter";
+import { cashAccountKey } from "@/lib/portfolio/earmarks";
 import { type LedgerTxn, reduceLots } from "@/lib/portfolio/lots";
 import { noCostNote, portfolioReturn } from "@/lib/portfolio/return-view";
-import { computeTransactionAnalytics } from "@/lib/portfolio/transaction-analytics";
+import {
+  type AnalyticsOptions,
+  computeTransactionAnalytics,
+} from "@/lib/portfolio/transaction-analytics";
 import { periodTwr } from "@/lib/portfolio/twr";
+import { xirr } from "@/lib/portfolio/xirr";
 import { makeTestDbContext } from "./db-helpers";
 
 // A Balance (a starting balance, or a later one) states what was held; it is never
@@ -265,6 +270,118 @@ describe("money from a sale still waiting to be used", () => {
   it("stays in the headline, as it does in the chart", async () => {
     record(buyA(400), row(A, "sell", 10, { units: 1000, amount: 12_039 }));
     expect(await screen()).toMatchObject({ gain: 396, gainPct: 3.4 });
+  });
+});
+
+describe("money from a sale, recorded in a cash account", () => {
+  const sellA = (ago: number, units = 1000) =>
+    row(A, "sell", ago, { units, amount: units * navOn(PATHS[A], ago) });
+  const irr = async (opts: Partial<AnalyticsOptions> = {}) =>
+    (
+      await run(() =>
+        computeTransactionAnalytics(listTransactionsForBuckets(["p1", "p2"]), {
+          asOf: TODAY,
+          ...opts,
+        }),
+      )
+    ).irr;
+  /** The return on these dated amounts, money in below zero. */
+  const returnOn = (...flows: [ago: number, amount: number][]) =>
+    xirr(flows.map(([ago, amount]) => ({ date: daysAgo(ago), amount }))) as number;
+  const totals = async () => (await history()).contributions;
+
+  it("in full: nothing left the portfolio, so the return is the same", async () => {
+    record(buyA(400), sellA(10), bank(5, 12_039));
+    expect(await irr()).toBeCloseTo(returnOn([400, -11_643], [0, 12_039]), 9);
+    expect(await screen()).toMatchObject({ gain: 396, gainPct: 3.4 });
+    expect(await totals()).toMatchObject({ totalInvested: 11_643, totalWithdrawn: 0 });
+    expect((await agent("read_portfolio", {})).output.ledger).toMatchObject({ irrPct: 3.1 });
+  });
+
+  it("in part: the rest left at the sale", async () => {
+    record(buyA(400), sellA(100), bank(95, 5000));
+    expect(await irr()).toBeCloseTo(returnOn([400, -11_643], [100, 6800], [0, 5000]), 9);
+    expect(await totals()).toMatchObject({ totalInvested: 11_643, totalWithdrawn: 6800 });
+  });
+
+  it("with more money beside it: only the extra is money in", async () => {
+    record(buyA(400), sellA(100), bank(95, 20_000));
+    expect(await irr()).toBeCloseTo(returnOn([400, -11_643], [95, -8200], [0, 20_000]), 9);
+    expect(await totals()).toMatchObject({ totalInvested: 19_843, totalWithdrawn: 0 });
+  });
+
+  it("from two sales, over two balances", async () => {
+    record(buyA(400), sellA(100, 500), sellA(90, 500), bank(85, 7000), bank(80, 11_800));
+    expect(await irr()).toBeCloseTo(returnOn([400, -11_643], [0, 11_800]), 9);
+    expect(await totals()).toMatchObject({ totalInvested: 11_643, totalWithdrawn: 0 });
+  });
+
+  it("then spent on another fund from that account", async () => {
+    record(
+      buyA(400),
+      sellA(100),
+      bank(95, 11_800),
+      row("Bank", "withdraw", 50, { quoteSource: "cash", units: 11_800, amount: 11_800 }),
+      row(B, "buy", 50, { units: 11_800 / 34, amount: -11_800 }),
+    );
+    expect(await irr()).toBeCloseTo(returnOn([400, -11_643], [0, (11_800 / 34) * 35.927]), 9);
+  });
+
+  it("and partly spent on another fund before that", async () => {
+    record(buyA(400), sellA(100), row(B, "buy", 98, { units: 200, amount: -6800 }), bank(95, 5000));
+    expect(await irr()).toBeCloseTo(
+      returnOn([400, -11_643], [100, 6800], [98, -6800], [0, 5000 + 200 * 35.927]),
+      9,
+    );
+  });
+
+  it("set aside as reserved: that money left", async () => {
+    record(buyA(400), sellA(100), bank(95, 11_800));
+    const reservedAccounts = new Set([cashAccountKey("p1", "Bank")]);
+    expect(await irr({ reservedAccounts })).toBeCloseTo(returnOn([400, -11_643], [100, 11_800]), 9);
+  });
+
+  it("with cash left out of the return: that money left", async () => {
+    record(buyA(400), sellA(100), bank(95, 11_800));
+    expect(await irr({ countUninvestedCash: false })).toBeCloseTo(
+      returnOn([400, -11_643], [100, 11_800]),
+      9,
+    );
+  });
+
+  it("in another portfolio: out of one and into the other", async () => {
+    record(buyA(400), sellA(100), { ...bank(95, 11_800), bucketId: "p2" });
+    expect(await irr()).toBeCloseTo(
+      returnOn([400, -11_643], [100, 11_800], [95, -11_800], [0, 11_800]),
+      9,
+    );
+  });
+
+  describe('on a row saved as "no money moved"', () => {
+    const noMove = (ago: number, balance: number) => ({ ...bank(ago, balance), reconcile: true });
+
+    it("is still held, like any other", async () => {
+      record(buyA(400), sellA(100), noMove(95, 11_800));
+      expect(await irr()).toBeCloseTo(returnOn([400, -11_643], [0, 11_800]), 9);
+      expect(await totals()).toMatchObject({ totalInvested: 11_643, totalWithdrawn: 0 });
+    });
+
+    it("counts only what the balance went up by", async () => {
+      record(buyA(400), bank(200, 3000), sellA(100), noMove(95, 8000));
+      expect(await irr()).toBeCloseTo(
+        returnOn([400, -11_643], [200, -3000], [100, 6800], [0, 8000]),
+        9,
+      );
+    });
+
+    it("from a fund with no cost, is money in when it lands", async () => {
+      record(buyA(400), balanceB(200, null), sellB(100, 34_000), noMove(95, 34_000));
+      expect(await irr()).toBeCloseTo(
+        returnOn([400, -11_643], [95, -34_000], [0, 12_039 + 34_000]),
+        9,
+      );
+      expect(await totals()).toMatchObject({ totalInvested: 11_643, totalWithdrawn: 0 });
+    });
   });
 });
 

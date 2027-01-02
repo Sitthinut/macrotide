@@ -9,14 +9,14 @@
 // why `amount` is the authoritative money field and FX is never re-applied).
 
 import { type LedgerTxn, reduceLots } from "./lots";
-import { cashContributionFlows } from "./settlement-cash";
+import { foldCashEvents } from "./settlement-cash";
 
 export interface MonthlyContribution {
   /** Calendar month, "YYYY-MM". */
   month: string;
   /** THB put in (buys, reinvested dividends, cost a Balance adds) this month. */
   invested: number;
-  /** THB taken out (sells, cost a Balance takes away) this month. */
+  /** THB taken out (sells not kept in a cash account, cost a Balance takes away) this month. */
   withdrawn: number;
   /** invested − withdrawn. */
   net: number;
@@ -79,19 +79,18 @@ export function summarizeContributions(
     byMonth.set(month, row);
   }
 
-  const addFlow = (date: string, amount: number): void => {
+  const add = (date: string, invested: number, withdrawn: number): void => {
     const month = date.slice(0, 7);
     const row = byMonth.get(month) ?? { month, invested: 0, withdrawn: 0, net: 0 };
-    if (amount > 0) {
-      row.invested += amount;
-      totalInvested += amount;
-    } else {
-      row.withdrawn += -amount;
-      totalWithdrawn += -amount;
-    }
+    row.invested += invested;
+    row.withdrawn += withdrawn;
+    totalInvested += invested;
+    totalWithdrawn += withdrawn;
     row.net = row.invested - row.withdrawn;
     byMonth.set(month, row);
   };
+  const addFlow = (date: string, amount: number): void =>
+    add(date, Math.max(0, amount), Math.max(0, -amount));
 
   // A Balance adds its increase in cost, by the same rule as reduceLots. Kept out of
   // the cadence and average figures: it isn't a purchase.
@@ -102,9 +101,18 @@ export function summarizeContributions(
   // invested, a withdraw / Set-balance drop to withdrawn — the SAME shared definition the
   // chart line and XIRR use, so the three agree. Deliberately kept OUT of the cadence /
   // average figures (those measure investment-purchase rhythm, which idle cash isn't).
-  // Mode B (countUninvestedCash false) excludes cash from the contribution totals entirely.
+  // Sale proceeds that landed in an account never left, so they come off the sale counted
+  // above. Mode B (countUninvestedCash false) excludes cash from the contribution totals
+  // entirely.
   if (opts.countUninvestedCash ?? true) {
-    for (const f of cashContributionFlows(txns, opts.excludeAccounts)) addFlow(f.date, f.amount);
+    const { contributions, landedSales } = foldCashEvents(txns, opts.excludeAccounts);
+    for (const f of contributions) addFlow(f.date, f.amount);
+    for (const s of landedSales) {
+      add(s.date, 0, -s.amount);
+      // `contributions` counts this money in when it lands, for a return that leaves the
+      // fund out. These totals have every fund in them.
+      if (s.leftOut) add(s.landedOn, -s.amount, 0);
+    }
   }
 
   const months = [...byMonth.values()].sort((a, b) => (a.month < b.month ? -1 : 1));
