@@ -2057,8 +2057,8 @@ button.score-row {
   color: var(--muted);
 }
 
-/* Adaptive chart caption — one short line per view; jargon renders as `.term`
-   (dotted-underline) words that open their definition in the `.chart-info` card. */
+/* Adaptive chart caption — a sentence per view, then one for its notes; key words
+   render as `.term` (dotted underline) and open in the `.chart-info` card. */
 .chart-caption-line {
   margin: 8px 4px 0;
   font-size: 11.5px;

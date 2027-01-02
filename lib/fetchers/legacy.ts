@@ -137,12 +137,16 @@ export function usePortfolioView(range: SeriesRange = "6mo") {
   return {
     portfolios,
     aggregate,
-    // Portfolio-wide: does the book hold a dividend-paying fund? Used by the
-    // performance-vs-index disclaimer. Defaults false until the series loads.
-    hasDistributingHolding: series?.hasDistributingHolding ?? false,
-    // Latest date partly valued from trade-implied prices — drives the chart's
-    // estimate caption. Null = every plotted point is cache-priced.
-    estimatedThrough: series?.estimatedThrough ?? null,
+    // The notes under the chart, for one portfolio or (null) all of them: does it hold
+    // a dividend-paying fund, and the latest date partly valued from trade-implied
+    // prices (null = every plotted point is cache-priced). Empty until the series loads.
+    chartNotes: (bucketId: string | null) => ({
+      paysDividends: bucketId
+        ? !!series?.distributingBuckets.includes(bucketId)
+        : (series?.hasDistributingHolding ?? false),
+      estimatedThrough:
+        (bucketId ? series?.estimatedThroughByBucket[bucketId] : series?.estimatedThrough) ?? null,
+    }),
     // In-transit settlement cash per date (aggregate) for the tooltip note.
     cashSeries: series?.cash ?? null,
     // Inception date (first ledger trade), window-independent — lets the UI hide

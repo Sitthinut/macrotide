@@ -154,8 +154,11 @@ export interface PortfolioSeriesResponse {
   historyStart: string | null;
   /** True if the book holds a dividend-paying fund (price line drops payouts). */
   hasDistributingHolding: boolean;
+  /** The portfolios that hold such a fund. */
+  distributingBuckets: string[];
   /** Latest plotted date partly valued from trade-implied prices (estimate caption). */
   estimatedThrough: string | null;
+  estimatedThroughByBucket: Record<string, string | null>;
   /** Today's FX into baht by held foreign currency ("1 USD, in THB"); THB omitted. */
   fxRates?: Record<string, number>;
 }

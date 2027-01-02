@@ -141,6 +141,8 @@ export interface PortfolioSeriesResult {
    * and correctly don't trigger it.
    */
   hasDistributingHolding: boolean;
+  /** The portfolios that hold such a fund now. */
+  distributingBuckets: string[];
   /**
    * Latest plotted date on which some position was valued from the ledger's own
    * trade-implied prices (or carried at cost) rather than a cached NAV — i.e.
@@ -148,6 +150,8 @@ export interface PortfolioSeriesResult {
    * Drives the chart's disclosure caption.
    */
   estimatedThrough: string | null;
+  /** The same for each portfolio on its own. */
+  estimatedThroughByBucket: Record<string, string | null>;
   /**
    * Tickers that had held-but-unpriceable dates with no cost basis to carry —
    * those positions contributed nothing on those dates. Rare (a derived-units
@@ -170,28 +174,47 @@ const EMPTY_CASH_DECOMP: CashDecomp = {
   reservedCashContrib: [],
 };
 
-const EMPTY_RESULT: Omit<PortfolioSeriesResult, "hasDistributingHolding"> = {
-  aggregate: [],
-  perBucket: {},
-  netInvested: [],
-  netInvestedByBucket: {},
-  netInvestedForReturn: [],
-  netInvestedForReturnByBucket: {},
-  noCostValue: [],
-  noCostValueByBucket: {},
-  costCoverage: { noCostFunds: [], hasKnownCost: false },
-  costCoverageByBucket: {},
-  cash: [],
-  cashDecomp: EMPTY_CASH_DECOMP,
-  cashDecompByBucket: {},
-  asOf: null,
-  historyStart: null,
-  missingFx: [],
-  estimatedThrough: null,
-  unpriced: [],
-};
+const EMPTY_RESULT: Omit<PortfolioSeriesResult, "hasDistributingHolding" | "distributingBuckets"> =
+  {
+    aggregate: [],
+    perBucket: {},
+    netInvested: [],
+    netInvestedByBucket: {},
+    netInvestedForReturn: [],
+    netInvestedForReturnByBucket: {},
+    noCostValue: [],
+    noCostValueByBucket: {},
+    costCoverage: { noCostFunds: [], hasKnownCost: false },
+    costCoverageByBucket: {},
+    cash: [],
+    cashDecomp: EMPTY_CASH_DECOMP,
+    cashDecompByBucket: {},
+    asOf: null,
+    historyStart: null,
+    missingFx: [],
+    estimatedThrough: null,
+    estimatedThroughByBucket: {},
+    unpriced: [],
+  };
 
 const UNIT_EPSILON = 1e-9;
+
+/**
+ * Latest date where estimate-priced positions are a MATERIAL share (>2%) of the day's
+ * value. Gating by share (not "any position") stops a tiny late-covered holding from
+ * captioning the whole chart as estimated, while still flagging the genuine
+ * pre-NAV-coverage era when major holdings were trade-priced.
+ */
+const ESTIMATE_MATERIALITY = 0.02;
+function lastEstimated(
+  series: readonly SeriesPoint[],
+  estimatedByDate: ReadonlyMap<string, number>,
+): string | null {
+  let last: string | null = null;
+  for (const { date, value } of series)
+    if (value > 0 && (estimatedByDate.get(date) ?? 0) / value > ESTIMATE_MATERIALITY) last = date;
+  return last;
+}
 
 /**
  * Demo-mode replacement for the market.db `nav_history` read. Builds the same
@@ -268,17 +291,17 @@ function marketNavRows(
  * True if any of the given holding tickers is a catalog fund with a "dividend"
  * distribution policy. The user-visible ticker is the fund's `abbr_name` in
  * `fund_catalog` (same bare-ticker mapping the fund-detail route uses), so we
- * match held tickers against `abbr_name` and ask whether any matched row pays
- * dividends out. One indexed query over the held tickers; works in demo mode
- * too since the catalog lives in the shared market.db. Empty input → false.
+ * match held tickers against `abbr_name` and keep those whose row pays dividends
+ * out, as `tickerKey`s. One indexed query over the held tickers; works in demo mode
+ * too since the catalog lives in the shared market.db.
  */
-function holdsDistributingFund(marketDb: MarketDb, tickers: string[]): boolean {
-  if (tickers.length === 0) return false;
+function distributingFunds(marketDb: MarketDb, tickers: string[]): Set<string> {
+  if (tickers.length === 0) return new Set();
   // Case-fold (#235): held tickers are stored in catalog case but the catalog has
   // lowercase-coded funds (the ttb family), so compare upper() on both sides.
   const keys = tickers.map((t) => tickerKey(t));
-  const row = marketDb
-    .select({ n: sql<number>`count(*)` })
+  const rows = marketDb
+    .select({ ticker: fundCatalog.abbrName })
     .from(fundCatalog)
     .where(
       and(
@@ -286,8 +309,8 @@ function holdsDistributingFund(marketDb: MarketDb, tickers: string[]): boolean {
         eq(fundCatalog.distributionPolicy, "dividend"),
       ),
     )
-    .get();
-  return (row?.n ?? 0) > 0;
+    .all();
+  return new Set(rows.flatMap((r) => (r.ticker ? [tickerKey(r.ticker)] : [])));
 }
 
 /**
@@ -474,8 +497,12 @@ export async function getPortfolioSeries(
   const allHoldings = listHoldings();
 
   const heldTickers = Array.from(new Set(allHoldings.map((h) => h.ticker)));
-  const hasDistributingHolding = holdsDistributingFund(marketDb, heldTickers);
-  if (ledger.length === 0) return { ...EMPTY_RESULT, hasDistributingHolding };
+  const payers = distributingFunds(marketDb, heldTickers);
+  const distributingBuckets = [
+    ...new Set(allHoldings.filter((h) => payers.has(tickerKey(h.ticker))).map((h) => h.bucketId)),
+  ];
+  const distributing = { hasDistributingHolding: payers.size > 0, distributingBuckets };
+  if (ledger.length === 0) return { ...EMPTY_RESULT, ...distributing };
   // Started now, awaited at the end: it overlaps the fold below.
   const fxRatesToday = fxRatesForHoldings(allHoldings);
 
@@ -571,7 +598,7 @@ export async function getPortfolioSeries(
   }
   const dates = Array.from(dateSet).sort();
   if (dates.length === 0) {
-    return { ...EMPTY_RESULT, hasDistributingHolding, fxRates: await fxRatesToday };
+    return { ...EMPTY_RESULT, ...distributing, fxRates: await fxRatesToday };
   }
 
   // Native-currency → THB converter for the shared dates. THB-only books need
@@ -604,6 +631,7 @@ export async function getPortfolioSeries(
   // date — drives a MATERIALITY-gated `estimatedThrough` so one dust position
   // with shallow NAV coverage can't imply the whole history is estimated.
   const estimatedByDate = new Map<string, number>();
+  const estimatedThroughByBucket: Record<string, string | null> = {};
   const emittedDates = new Set<string>();
   const unpriced = new Set<string>();
   const cashFolds: SettlementCashResult[] = [];
@@ -744,6 +772,7 @@ export async function getPortfolioSeries(
     const invested: SeriesPoint[] = [];
     const investedForReturn: SeriesPoint[] = [];
     const bNoCostValue: SeriesPoint[] = [];
+    const bEstimated = new Map<string, number>();
     const bCashValue: SeriesPoint[] = [];
     const bHeldCashValue: SeriesPoint[] = [];
     const bReservedCashValue: SeriesPoint[] = [];
@@ -778,7 +807,7 @@ export async function getPortfolioSeries(
           basis === "cost" ||
           (basis === "price" && (w.firstCached === undefined || d < w.firstCached))
         )
-          estimatedByDate.set(d, (estimatedByDate.get(d) ?? 0) + thb);
+          bEstimated.set(d, (bEstimated.get(d) ?? 0) + thb);
       }
       series.push({ date: d, value });
       const contributed = contribAt(d)?.value ?? 0;
@@ -813,6 +842,8 @@ export async function getPortfolioSeries(
       emittedDates.add(d);
     }
     perBucket[bucketId] = series;
+    estimatedThroughByBucket[bucketId] = lastEstimated(series, bEstimated);
+    for (const [d, thb] of bEstimated) estimatedByDate.set(d, (estimatedByDate.get(d) ?? 0) + thb);
     netInvestedByBucket[bucketId] = invested;
     netInvestedForReturnByBucket[bucketId] = investedForReturn;
     noCostValueByBucket[bucketId] = bNoCostValue;
@@ -842,20 +873,6 @@ export async function getPortfolioSeries(
     for (const d of plotted) {
       if (d < from) continue;
       for (const byDate of lines) byDate.set(d, (byDate.get(d) ?? 0) - amount);
-    }
-  }
-
-  // Latest date where estimate-priced positions are a MATERIAL share (>2%) of
-  // the day's value. Gating by share (not "any position") stops a tiny
-  // late-covered holding from captioning the whole chart as estimated, while
-  // still flagging the genuine pre-NAV-coverage era when major holdings were
-  // trade-priced. `plotted` is date-ascending, so the last match wins.
-  const ESTIMATE_MATERIALITY = 0.02;
-  let estimatedThrough: string | null = null;
-  for (const d of plotted) {
-    const total = aggregateByDate.get(d) ?? 0;
-    if (total > 0 && (estimatedByDate.get(d) ?? 0) / total > ESTIMATE_MATERIALITY) {
-      estimatedThrough = d;
     }
   }
 
@@ -914,8 +931,9 @@ export async function getPortfolioSeries(
     // it's the true history start regardless of the requested window.
     historyStart: ledger[0]?.tradeDate ?? null,
     missingFx: Array.from(fx.missing).sort(),
-    hasDistributingHolding,
-    estimatedThrough,
+    ...distributing,
+    estimatedThrough: lastEstimated(aggregate, estimatedByDate),
+    estimatedThroughByBucket,
     unpriced: Array.from(unpriced).sort(),
     fxRates: await fxRatesToday,
   };

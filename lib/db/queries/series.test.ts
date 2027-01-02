@@ -273,6 +273,23 @@ describe("getPortfolioSeries — hasDistributingHolding flag", () => {
     expect(hasDistributingHolding).toBe(true);
   });
 
+  it("names only the portfolios that hold one", async () => {
+    seedBucket(appDb);
+    seedBucket(appDb, "other");
+    seedHolding(appDb, { ticker: "EXAMPLE-FUND-A", quoteSource: "thai_mutual_fund", units: 100 });
+    seedHolding(appDb, {
+      bucketId: "other",
+      ticker: "EXAMPLE-FUND-B",
+      quoteSource: "thai_mutual_fund",
+      units: 50,
+    });
+    seedCatalogFund(marketDb, "EXAMPLE-FUND-A", "dividend");
+    seedCatalogFund(marketDb, "EXAMPLE-FUND-B", "accumulating");
+
+    const { distributingBuckets } = await run(() => getPortfolioSeries("1mo"));
+    expect(distributingBuckets).toEqual(["core"]);
+  });
+
   it("is false when held funds are accumulating or have an unknown policy", async () => {
     seedBucket(appDb);
     seedHolding(appDb, { ticker: "EXAMPLE-FUND-A", quoteSource: "thai_mutual_fund", units: 100 });
@@ -516,6 +533,19 @@ describe("getPortfolioSeries — ledger replay (#140)", () => {
     expect(aggregate.at(-1)?.value).toBe(1200);
     // The pre-coverage stretch is flagged so the UI can caption it.
     expect(estimatedThrough).toBe("2020-06-01");
+  });
+
+  it("flags estimated history only for the portfolio that has it", async () => {
+    seedBucket(appDb);
+    seedBucket(appDb, "other");
+    seedNav(marketDb, KEY_A, [12, 12, 12]);
+    const buy = { ticker: "EXAMPLE-FUND-A", kind: "buy", units: 100, amount: -1000 };
+    seedTxn(appDb, { ...buy, tradeDate: "2020-06-01" });
+    seedTxn(appDb, { ...buy, bucketId: "other", tradeDate: DATES[0] });
+
+    const r = await run(() => getPortfolioSeries("max"));
+    expect(r.estimatedThroughByBucket).toEqual({ core: "2020-06-01", other: null });
+    expect(r.estimatedThrough).toBe("2020-06-01");
   });
 
   it("derives a value-only Balance's units at its date and replays forward", async () => {

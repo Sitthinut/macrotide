@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BrandMark } from "@/components/BrandMark";
 import { ModelDonut } from "@/components/charts";
@@ -933,15 +933,8 @@ function PortfolioScreenInner({
     }
   }, [range]);
 
-  const {
-    portfolios,
-    aggregate,
-    hasDistributingHolding,
-    estimatedThrough,
-    cashSeries,
-    historyStart,
-    isLoading,
-  } = usePortfolioView(seriesRange);
+  const { portfolios, aggregate, chartNotes, cashSeries, historyStart, isLoading } =
+    usePortfolioView(seriesRange);
   // 5Y is offered only once the book is ~5y old; below that it just duplicates
   // "All", so it stays hidden until it would show something distinct.
   const hasFiveYears =
@@ -1743,19 +1736,21 @@ function PortfolioScreenInner({
             </>
           )}
         </div>
-        {/* One adaptive caption line: a short sentence for the current view with the
-            jargon as dotted-underline TERMS that open their definition in place. One
-            visible line (teaches at a glance, discoverable), depth on the word — vs a
-            caption stack or an opaque catch-all icon. The actionable cash nudge stays
-            its own inline line below. */}
+        {/* One adaptive caption: a sentence for the current view, then one for what the
+            chart leaves out or estimates. Key words are dotted-underline TERMS that open
+            their explanation in place. The actionable cash nudge stays its own inline
+            line below. */}
         {(() => {
-          // The base sentence for the current mode, then any active caveat clauses
-          // joined into ONE flowing sentence (commas + a final "and", no dashes).
-          // Jargon renders as tappable TermTips.
+          const scale = logApplied && (
+            <>
+              {" "}
+              on a <TermTip label="log scale" def={TERM_DEFS.scale} />
+            </>
+          );
           const core =
             chartMode === "performance" ? (
               <>
-                Your <TermTip label="time-weighted" def={TERM_DEFS.twr} /> return over time
+                Your <TermTip label="time-weighted" def={TERM_DEFS.twr} /> return over time{scale}
               </>
             ) : chartMode === "breakdown" ? (
               <>
@@ -1763,71 +1758,45 @@ function PortfolioScreenInner({
                 over time
               </>
             ) : !hero ? (
-              "Your balance over time, since a gain needs an average cost"
+              <>Your balance over time{scale}, since a gain needs an average cost</>
             ) : balanceOnly ? (
-              "Your balance over time, since cash left out of returns has no gain or loss"
+              <>Your balance over time{scale}, since cash left out of returns has no gain or loss</>
             ) : (
               <>
-                Your value over time, compared with what you've{" "}
+                Your value over time{scale}, compared with what you've{" "}
                 <TermTip label="put in" def={TERM_DEFS.invested} />
               </>
             );
+          const { paysDividends, estimatedThrough } = chartNotes(activePf?.id ?? null);
           const dividendNote =
             chartMode !== "breakdown"
-              ? performanceDisclaimer(benchmark !== "none", hasDistributingHolding)
+              ? performanceDisclaimer(benchmark !== "none", paysDividends)
               : null;
-          const clauses: { k: string; node: ReactNode }[] = [];
-          if (chartMode !== "breakdown" && logApplied)
-            clauses.push({
-              k: "scale",
-              node: (
-                <>
-                  shown on a <TermTip label="log scale" def={TERM_DEFS.scale} />
-                </>
-              ),
-            });
+          const notes: { what: string; term: string; def: string }[] = [];
           if (chartMode === "value" && hero && noCostFunds.length > 0)
-            clauses.push({
-              k: "cost",
-              node: (
-                <>
-                  leaving out {noCostFunds.length} {noCostFunds.length === 1 ? "fund" : "funds"}{" "}
-                  with <TermTip label="no cost" def={TERM_DEFS.noCost} />
-                </>
-              ),
+            notes.push({
+              what: `${noCostFunds.length} ${noCostFunds.length === 1 ? "fund" : "funds"}`,
+              term: "left out",
+              def: TERM_DEFS.noCost,
             });
           if (dividendNote)
-            clauses.push({
-              k: "div",
-              node: (
-                <>
-                  with some <TermTip label="dividends" def={dividendNote} /> paid out
-                </>
-              ),
-            });
+            notes.push({ what: "dividends", term: "not counted", def: dividendNote });
           if (estimatedThrough)
-            clauses.push({
-              k: "est",
-              node: (
-                <>
-                  older values{" "}
-                  <TermTip
-                    label="estimated"
-                    def={`Values before ${formatTooltipDate(estimatedThrough)} are estimated from your recorded prices.`}
-                  />
-                </>
-              ),
+            notes.push({
+              what: "older values",
+              term: "estimated",
+              def: `Values before ${formatTooltipDate(estimatedThrough)} are estimated from your recorded prices.`,
             });
           return (
             <div className="chart-caption-line">
-              {core}
-              {clauses.map((c, i) => (
-                <span key={c.k}>
-                  {i === clauses.length - 1 && clauses.length > 1 ? ", and " : ", "}
-                  {c.node}
-                </span>
+              {core}.
+              {notes.map(({ what, term, def }, i) => (
+                <Fragment key={term}>
+                  {i === 0 ? ` ${what[0].toUpperCase()}${what.slice(1)} ` : `, ${what} `}
+                  <TermTip label={term} def={def} />
+                </Fragment>
               ))}
-              .
+              {notes.length > 0 && "."}
             </div>
           );
         })()}

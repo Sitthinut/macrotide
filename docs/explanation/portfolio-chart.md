@@ -66,12 +66,14 @@ row hides on "All" (it would just echo the all-time figure); the time-weighted r
 stays on "All" in Return, since it's a genuinely different number from the
 money-weighted headline.
 
-Below the chart sits one **adaptive caption** — a single plain-language sentence for
-the current view (e.g. *"Your time-weighted return over time"*). The jargon in it is
-a dotted-underline **term** you tap for a short definition; longer "how to read it"
-detail lives there and in the hover tooltip, keeping the always-visible line to one
-readable sentence. The one inline exception is the actionable *Exclude cash* / *Include
-cash* nudge, which appears when a benchmark is on and idle cash would skew the gap.
+Below the chart sits one **adaptive caption** — a plain-language sentence for the
+current view (e.g. *"Your time-weighted return over time"*), then one for what the chart
+leaves out or estimates, when that applies: *"1 fund left out, dividends not counted,
+older values estimated."* The notes are about the portfolio in view. Key words are a
+dotted-underline **term** you tap for a short explanation; longer "how to read it"
+detail lives there and in the hover tooltip, so what is always visible stays short. The
+one inline exception is the actionable *Exclude cash* / *Include cash* nudge, which
+appears when a benchmark is on and idle cash would skew the gap.
 
 ## Reading Value mode
 
