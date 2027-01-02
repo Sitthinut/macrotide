@@ -4772,7 +4772,9 @@ button.cur-prefix {
   .rec-edit.is-anchor,
   .rec-edit.is-flow,
   .rec-edit.is-balance {
-    grid-template-columns: 1fr 1fr;
+    /* A plain 1fr never goes below a money box's default width, which pushed the second
+       column past the card on a phone. */
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
   /* A sleeve row keeps its own line on a narrow card: symbol and label share the
      width, weight and remove stay compact. */
